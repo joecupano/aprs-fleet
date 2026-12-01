@@ -1,0 +1,36 @@
+RecipeFormatVersion: "2020-01-25"
+ComponentName: com.ne2z.aprs.Uploader
+ComponentVersion: "1.0.0"
+ComponentDescription: Uploads Direwolf CSV logs to S3 using TES credentials.
+ComponentPublisher: NE2Z
+ComponentDependencies:
+  aws.greengrass.TokenExchangeService:
+    VersionRequirement: ">=2.0.0"
+    DependencyType: HARD
+  com.ne2z.aprs.Receiver:
+    VersionRequirement: ">=1.0.0"
+    DependencyType: SOFT
+ComponentConfiguration:
+  DefaultConfiguration:
+    Bucket: "CHANGE_ME"
+    Prefix: "aprs"
+    LogDir: "/var/lib/aprs/logs"
+    IntervalSec: "300"
+    RetentionDays: "7"
+Manifests:
+  - Platform:
+      os: linux
+    Lifecycle:
+      Install:
+        RequiresPrivilege: true
+        Script: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update && apt-get install -y python3-boto3
+      Run:
+        Script: >-
+          python3 -u {artifacts:path}/uploader.py
+          --bucket {configuration:/Bucket} --prefix {configuration:/Prefix}
+          --logdir {configuration:/LogDir} --interval {configuration:/IntervalSec}
+          --retention-days {configuration:/RetentionDays} --state {work:path}/state.json
+    Artifacts:
+      - URI: s3://ART_BUCKET/com.ne2z.aprs.Uploader/1.0.0/uploader.py

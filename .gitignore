@@ -1,0 +1,6 @@
+# Claim certificate + key let any device join the fleet: never commit
+device/claim-certs/
+
+# AWS CLI installer leftovers from 1_install_aws-cli.sh
+awscliv2.zip
+aws/

@@ -1,0 +1,43 @@
+RecipeFormatVersion: "2020-01-25"
+ComponentName: com.ne2z.aprs.Receiver
+ComponentVersion: "1.0.0"
+ComponentDescription: RTL-SDR + Direwolf APRS receiver on 144.390 MHz, writes daily CSV logs.
+ComponentPublisher: NE2Z
+ComponentConfiguration:
+  DefaultConfiguration:
+    Frequency: "144.39M"
+    Gain: "42"
+    PPM: "0"
+    DeviceIndex: "0"
+    MyCall: "N0CALL"
+    LogDir: "/var/lib/aprs/logs"
+Manifests:
+  - Platform:
+      os: linux
+      architecture: aarch64
+    Lifecycle:
+      Install:
+        RequiresPrivilege: true
+        Timeout: 900
+        Script: |
+          set -e
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y rtl-sdr direwolf
+          # Keep the DVB-T TV driver off the dongle
+          printf 'blacklist dvb_usb_rtl28xxu\nblacklist rtl2832\nblacklist rtl2830\n' > /etc/modprobe.d/blacklist-rtlsdr.conf
+          modprobe -r dvb_usb_rtl28xxu 2>/dev/null || true
+          # USB access for the component user (rtl-sdr udev rules grant plugdev)
+          usermod -aG plugdev ggc_user
+          udevadm control --reload-rules && udevadm trigger
+          install -d -o ggc_user -g ggc_group -m 0750 {configuration:/LogDir}
+      Run:
+        Script: >-
+          bash {artifacts:path}/run-receiver.sh
+          {configuration:/Frequency} {configuration:/Gain} {configuration:/PPM}
+          {configuration:/DeviceIndex} {configuration:/MyCall} {configuration:/LogDir} {work:path}
+    Artifacts:
+      - URI: s3://ART_BUCKET/com.ne2z.aprs.Receiver/1.0.0/run-receiver.sh
+        Permission:
+          Read: OWNER
+          Execute: OWNER
