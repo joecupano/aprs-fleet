@@ -19,7 +19,7 @@ Used by bootstrap steps 1 and 2 (`aws configure sso`, `aws sso login`). The admi
 
 ### 1.2 Management station credentials: EC2 instance profile
 
-Used by step 8 with `ec2` and `CRED_MODE=ec2`. The station receives `APRSFleetStationRole` through the instance profile, and no access keys are created.
+Used by step 8 with `ec2` and `CRED_MODE=ec2`. The management station receives `APRSFleetStationRole` through the instance profile, and no access keys are created.
 
 - [IAM roles for Amazon EC2](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/iam-roles-for-amazon-ec2.html)
 - [Using instance profiles](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_switch-role-ec2_instance-profiles.html)
@@ -34,7 +34,7 @@ Used by step 8 with `ec2` and `CRED_MODE=ec2`. The station receives `APRSFleetSt
 
 ### 1.3 Management station credentials: IAM Roles Anywhere (on-premises)
 
-Used by step 8 with `rolesanywhere <ca.pem>` and `CRED_MODE=rolesanywhere`. The station's private CA signs a certificate that the station exchanges for temporary role credentials. The CA certificate is the only item handed to the administrator, and it contains no secrets.
+Used by step 8 with `rolesanywhere <ca.pem>` and `CRED_MODE=rolesanywhere`. The management station's private CA signs a certificate that the management station exchanges for temporary role credentials. The CA certificate is the only item handed to the administrator, and it contains no secrets.
 
 - [What is IAM Roles Anywhere](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/introduction.html)
 - [Getting started: trust anchor, profile, role](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/getting-started.html)
@@ -205,5 +205,5 @@ The buckets block public access, use encryption, versioning and HTTPS-only polic
 - [IAM policy reference (JSON elements)](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies.html)
 - [IAM Access Analyzer policy validation](https://docs.aws.amazon.com/IAM/latest/UserGuide/access-analyzer-policy-validation.html)
 - [Service Authorization Reference (actions, resources, condition keys per service)](https://docs.aws.amazon.com/service-authorization/latest/reference/reference.html)
-- [Amazon EC2 security groups (station network rules)](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-security-groups.html)
+- [Amazon EC2 security groups (management station network rules)](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-security-groups.html)
 - [AWS CloudTrail (audit of API calls)](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-user-guide.html)

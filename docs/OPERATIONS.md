@@ -13,20 +13,20 @@ All administration happens on the management station as `iotctl …` from a pers
 
 | Identity | Where | Holds | Used for |
 |---|---|---|---|
-| Person (for example `alice`) | station, own account | nothing secret | `iotctl` through `sudo -u iot-manager`; every command is logged with the name |
-| `iot-manager` (station service account) | `/var/lib/iot-fleet` (0700) | station CA key, device SSH key, broker login, Roles Anywhere key (if used), enrollment state | all AWS calls (short-lived role credentials) and all device sessions |
+| Person (for example `alice`) | management station, own account | nothing secret | `iotctl` through `sudo -u iot-manager`; every command is logged with the name |
+| `iot-manager` (management station service account) | `/var/lib/iot-fleet` (0700) | management station CA key, device SSH key, broker login, Roles Anywhere key (if used), enrollment state | all AWS calls (short-lived role credentials) and all device sessions |
 | `APRSFleetStationRole` | AWS IAM | — | least-privilege fleet operations (`build/policies/station.json`) |
 | Device certificate | Pi `/etc/greengrass/device.key` | private key generated on the Pi | AWS IoT Core, Greengrass, the device role (own S3 prefix) |
-| `iot-manager` (Pi) | Pi | the station's public key only | SSH from localhost (secure tunnel), `sudo` |
-| Enrollment token | SD card boot partition, then Pi private state | one-time secret; the station keeps only hashes | the first MQTT/TLS login to the station |
+| `iot-manager` (Pi) | Pi | the management station's public key only | SSH from localhost (secure tunnel), `sudo` |
+| Enrollment token | SD card boot partition, then Pi private state | one-time secret; the management station keeps only hashes | the first MQTT/TLS login to the management station |
 
 **What the Pi trusts:**
-- the station CA, from the image, for enrollment
+- the management station CA, from the image, for enrollment
 - Amazon Root CA 1, also from the image, for AWS
 
-AWS traffic passes through the station's TLS pass-through unmodified. The station can route it and log the hostnames, but it cannot read or impersonate it.
+AWS traffic passes through the management station's TLS pass-through unmodified. The management station can route it and log the hostnames, but it cannot read or impersonate it.
 
-**What the Pi may reach:** only the station. Inbound traffic is dropped; outbound traffic goes to the station on TCP 443/8443/8883/8884 and UDP 53/123. The one exception is the very first boot of an image that names the station by DNS name instead of IP: DNS to the DHCP-provided resolvers is allowed just long enough to learn the station address, then closed. To avoid even that, use an IP address in `STATION_HOST`.
+**What the Pi may reach:** only the management station. Inbound traffic is dropped; outbound traffic goes to the management station on TCP 443/8443/8883/8884 and UDP 53/123. The one exception is the very first boot of an image that names the management station by DNS name instead of IP: DNS to the DHCP-provided resolvers is allowed just long enough to learn the management station address, then closed. To avoid even that, use an IP address in `STATION_HOST`.
 
 ## Building the SD-card image
 
@@ -62,7 +62,7 @@ PIGEN_REF=<pi-gen tag or commit> image/build-pi-gen.sh --bundle aprs-image-bundl
 ```
 
 - **Version:** the pi-gen ref is required and has no default. For 64-bit images, use a release from pi-gen's arm64 line.
-- **Accounts:** `iot-manager` is the image's only user. It has no password (`FIRST_USER_PASS` unset, `PUBKEY_ONLY_SSH=1`), and its only key is the station's.
+- **Accounts:** `iot-manager` is the image's only user. It has no password (`FIRST_USER_PASS` unset, `PUBKEY_ONLY_SSH=1`), and its only key is the management station's.
 - **Records:** the build writes `build/image/<image>.manifest` and `/etc/iot-fleet/image-release` with the pi-gen commit, the `host-prep.sh` sha256 and the bundle checksum.
 - **Reproducibility:** packages come from the live archives at build time. Point `APT_PROXY` at a snapshot mirror for bit-for-bit reproducibility.
 
@@ -83,7 +83,7 @@ iotctl token create --note "<where this card goes>" > /media/$USER/bootfs/iot-en
 | Component (Receiver, Uploader) or AWS component versions | release manifest → canary → production (`iotctl release`) |
 | OS packages, rtl-sdr/direwolf/boto3, udev/modprobe, firewall, sshd, first-boot agent, rotation helper | edit `device/host-prep.sh` (bump `HOST_PREP_VERSION`) → `iotctl patch scan` on a canary → `apply` → `verify` → production |
 | Greengrass nucleus lite | pin with `iotctl image pin-greengrass` for new images. On running devices, deploy `aws.greengrass.NucleusLite` in a release |
-| Station key, station CA, station address | rebuild the image. Running devices: see "Station key or CA change" |
+| Management station key, CA and address | rebuild the image. Running devices: see "Management station key or CA change" |
 
 ## Patch recovery
 
@@ -113,24 +113,24 @@ Greengrass deployments never revert package or baseline changes.
 2. Either retire the device (`iotctl retire <thing> --apply --confirm <thing> --skip-drain`), or reflash it and enroll it again with a new token.
 3. Review CloudTrail and the S3 access history for `aprs/thing=<thing>/`.
 
-## Station key or CA change
+## Management station key or CA change
 
-Every Pi's `iot-manager` accepts exactly one key: the station's.
+Every Pi's `iot-manager` accepts exactly one key: the management station's.
 
-To replace the station SSH key:
+To replace the management station SSH key:
 1. Add the new public key as a second line through a baseline change, and roll it out with `iotctl patch`, canary first.
-2. Switch the station to the new key.
+2. Switch the management station to the new key.
 3. Remove the old line with another baseline change.
 
 The baseline check accepts exactly one localhost-only key, so this is the one change that needs a deliberate two-step baseline edit.
 
-The station CA matters only for enrollment, so rebuild the image to change it. Enrolled devices are unaffected.
+The management station CA matters only for enrollment, so rebuild the image to change it. Enrolled devices are unaffected.
 
-If the station host is lost:
-1. Restore `/var/lib/iot-fleet` and `/etc/iot-fleet` from backup onto a new station.
+If the management station host is lost:
+1. Restore `/var/lib/iot-fleet` and `/etc/iot-fleet` from backup onto a new management station.
 2. Run `station/install.sh` again.
 
-Back up both directories, encrypted, because they contain the station's secrets.
+Back up both directories, encrypted, because they contain the management station's secrets.
 
 ## Retirement
 
@@ -153,13 +153,13 @@ S3 data is kept, with Glacier Instant Retrieval after 90 days and no expiration.
 
 ## Sandbox acceptance sequence (two Pis)
 
-Run this only when an AWS sandbox account, a sandbox station and two test Pis are explicitly available for changes.
+Run this only when an AWS sandbox account, a sandbox management station and two test Pis are explicitly available for changes.
 - Use synthetic callsigns.
 - Record results without secrets: no tokens, keys or account IDs. Certificate IDs may be truncated.
 
 **Setup:**
 1. AWS bootstrap steps 1–11 in the sandbox account.
-2. Install the station. Add two administrators, `alice` and `bob`.
+2. Install the management station. Add two administrators, `alice` and `bob`.
 3. Run `iotctl endpoints`.
 4. Build two images: Pi A from the build-Pi path, Pi B from pi-gen.
 5. `iotctl release prepare r1`, then `publish-release r1`.
@@ -171,7 +171,7 @@ Run this only when an AWS sandbox account, a sandbox station and two test Pis ar
 | 3 | Copy Pi A's token to a third card and boot it in another Pi | Its request is refused (token bound to A) or held as a conflict. It never gets a certificate |
 | 4 | `alice` approves A into Ring0 and B into Ring0; `iotctl enroll verify` both | Two things with distinct, exclusively attached certificates. Tokens consumed, and their broker logins gone (`mosquitto_sub` with the old token fails) |
 | 5 | **Pi isolation:** from a laptop on the Pi network, `nmap` Pi A | All ports filtered. On Pi A (via tunnel), `curl https://example.com` fails and `curl https://<s3 bucket>.s3.<region>.amazonaws.com` reaches AWS |
-| 6 | **Station gateway:** from outside `PI_NETWORKS`, connect to station 443/8883/53 | Refused. From a Pi network, a non-allow-listed SNI is closed |
+| 6 | **Management station gateway:** from outside `PI_NETWORKS`, connect to management station 443/8883/53 | Refused. From a Pi network, a non-allow-listed SNI is closed |
 | 7 | Deploy r1 to Ring0 and run `verify-canary r1 <A>` | Passes, with all five components running. CloudWatch logs and an S3 object for A exist |
 | 8 | **Cross-device:** with A's certificate, subscribe to `$aws/things/<B>/tunnels/notify` and publish `$aws/things/<B>/jobs/x`. With A's TES credentials, write `aprs/thing=<B>/x` and the artifact bucket | All denied |
 | 9 | `iotctl tunnel ssh <A>`: `id`, `sudo -n true`, try `ssh-add -l`, try `~C` | Session as `iot-manager` with working sudo. No agent, no escape. Audit shows `actor=alice` and the tunnel is tagged `actor=alice` |
@@ -202,7 +202,7 @@ These are implemented to the documentation available, but only a sandbox can pro
    - `aws.greengrass.SecureTunneling` and `aws.greengrass.SystemLogForwarder` deploy and run
    - the Uploader's dependency on `aws.greengrass.TokenExchangeService` resolves to nucleus lite's built-in token service
    - the CloudWatch log group naming used by SystemLogForwarder, against the device role's log scopes
-3. **Station gateway:**
+3. **Management station gateway:**
    - Greengrass, the credentials provider, S3 (including AWS-owned artifact buckets) and secure tunneling all work through the nginx SNI pass-through with dnsmasq answering `*.amazonaws.com`
    - the allow-list covers every hostname actually used
 4. **Mosquitto:**
@@ -210,6 +210,6 @@ These are implemented to the documentation available, but only a sandbox can pro
    - reloads them on `systemctl reload`
    - the `pattern` ACLs isolate tokens from each other
 5. **IoT policy variables:** `${iot:Connection.Thing.ThingName}` resolves for all of the nucleus's connections with the `EXCLUSIVE_THING` association. `${credentials-iot:ThingName}` is present in token-service credentials.
-6. **Station role:** the `iot:TunnelDestinationService` condition on `iot:OpenTunnel`, and the resource ARN formats in `station.json` for Greengrass deployments and core devices, are accepted by IAM.
+6. **Management station role:** the `iot:TunnelDestinationService` condition on `iot:OpenTunnel`, and the resource ARN formats in `station.json` for Greengrass deployments and core devices, are accepted by IAM.
 7. **pi-gen:** `FIRST_USER_NAME=iot-manager` with `PUBKEY_ONLY_SSH`, and no `FIRST_USER_PASS`, behaves as expected at the chosen `PIGEN_REF`. `host-prep.sh apply --image` passes its final check in the chroot.
 8. **Firewall:** the nftables ruleset loads early (`iot-firewall.service`), the first-boot DNS exception closes, and NetworkManager leaves `resolv.conf` alone (`dns=none`).
