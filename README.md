@@ -179,10 +179,29 @@ sudo usermod -aG iot-management alice          # each administrator, with their 
 iotctl endpoints                               # (as alice) record the IoT endpoints
 ```
 
-- **Tools the management station needs first.** `install.sh` stops with an error if any of these is missing from `/usr/local/bin` (or, for the AWS CLI, from the path). Install them before the first run:
-  - **AWS CLI v2:** run `./1_install_aws-cli.sh` on the management station as your normal user (it uses `sudo`). This is the same script as bootstrap step 1, run on a second machine.
-  - **`localproxy`:** AWS IoT Secure Tunneling's local proxy. Build or download it from [aws-iot-securetunneling-localproxy](https://github.com/aws-samples/aws-iot-securetunneling-localproxy) and place the binary at `/usr/local/bin/localproxy`.
-  - **`aws_signing_helper`** (Roles Anywhere only): download it from the [credential helper page](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html) and place it at `/usr/local/bin/aws_signing_helper`.
+- **Tools the management station needs first.** `install.sh` stops with an error if any of these is missing. The management station is not a development machine: **never install compilers, `cmake`, `-dev` packages or other build tools on it.** Anything that must be compiled is built on the administrator's workstation and only the finished binary is copied over.
+  - **AWS CLI v2** (prebuilt, nothing to compile): run `./1_install_aws-cli.sh` on the management station as your normal user (it uses `sudo`). It needs only `curl` and `unzip`.
+  - **`aws_signing_helper`** (Roles Anywhere only; prebuilt, nothing to compile): download it from the [credential helper page](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html), compare its SHA-256 with the value on that page, and install it with `sudo install -m 0755 aws_signing_helper /usr/local/bin/aws_signing_helper`.
+  - **`localproxy`** (AWS IoT Secure Tunneling; must be **built on the workstation**, then copied):
+    1. The binary must match the management station's CPU and OS, because it links to the system's shared libraries. Check `uname -m` on both machines. Build on Ubuntu 24.04 of the same architecture as the management station. If your workstation differs, build in a throwaway Ubuntu 24.04 VM or container of the management station's architecture, not on the management station.
+    2. On the workstation, outside this repository (for example in your home directory), follow the project's [build instructions](https://github.com/aws-samples/aws-iot-securetunneling-localproxy/blob/main/docs/BUILD.md). On Ubuntu:
+
+       ```bash
+       sudo apt install -y build-essential cmake git curl libssl-dev zlib1g-dev
+       git clone https://github.com/aws-samples/aws-iot-securetunneling-localproxy
+       cd aws-iot-securetunneling-localproxy && mkdir -p build && cd build
+       cmake .. -DLINK_STATIC_OPENSSL=OFF
+       make -j2                       # takes a while; downloads about 140 MB of dependencies
+       ```
+       The result is `build/bin/localproxy`.
+    3. Copy only that file to the management station and install it:
+
+       ```bash
+       scp build/bin/localproxy <you>@<management-station>:/tmp/localproxy     # on the workstation
+       sudo install -m 0755 /tmp/localproxy /usr/local/bin/localproxy          # on the management station
+       ldd /usr/local/bin/localproxy | grep 'not found'                        # prints nothing if all libraries are present
+       ```
+       If `ldd` lists a missing library, install the runtime package that provides it (for example `libssl3`, `zlib1g` or `libstdc++6`, which are normally already present on Ubuntu Server). Do not install `-dev` packages.
 
 - **Creating `station.env`.** Do this on the management station, in a checkout of this repository (`git clone` it there, as in "Clean checkout"), before the first `install.sh` run. `cp station/station.env.example station.env`, then edit it. The example's values (account `111122223333`, `iot-mgmt.example.net`, `192.0.2.x`) are placeholders and must all be replaced. The file holds no secrets. `install.sh` refuses it if it contains AWS access keys or a `PI_NETWORKS` of `0.0.0.0/0`.
 

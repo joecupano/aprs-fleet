@@ -57,7 +57,7 @@ if [ "$SKIP_SYSTEM" != 1 ]; then
   apt-get update -q
   apt-get install -y -q mosquitto nginx libnginx-mod-stream dnsmasq chrony python3 python3-paho-mqtt openssl openssh-client curl unzip git
   command -v aws >/dev/null || die "install AWS CLI v2 first: run ./1_install_aws-cli.sh from the repository root (as your normal user, it uses sudo)"
-  command -v localproxy >/dev/null || die "install AWS IoT localproxy to /usr/local/bin/localproxy first (https://github.com/aws-samples/aws-iot-securetunneling-localproxy)"
+  command -v localproxy >/dev/null || die "install localproxy to /usr/local/bin/localproxy first. Build it on the administrator workstation, never here, and copy only the binary (README, Setup step 2, \"Tools the management station needs first\")"
   [ "$MODE" != rolesanywhere ] || [ -x /usr/local/bin/aws_signing_helper ] || die "install aws_signing_helper to /usr/local/bin for Roles Anywhere (https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html)"
 fi
 

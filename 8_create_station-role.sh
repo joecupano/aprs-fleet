@@ -33,11 +33,17 @@ case "$mode" in
     ca="${2:?usage: $0 rolesanywhere <rolesanywhere-ca.pem>}"
     [ -f "$ca" ] || die "$ca not found. Copy the management station's /etc/iot-fleet/rolesanywhere-ca.pem to this machine first (README, Setup, \"Roles Anywhere handoff\")"
     openssl x509 -in "$ca" -noout -ext basicConstraints 2>/dev/null | grep -q 'CA:TRUE' || die "$ca is not a CA certificate"
+    cert_data="$(sed '/-----/d' "$ca" | tr -d '\n')"
     anchor="$(aws rolesanywhere list-trust-anchors --query "trustAnchors[?name=='aprs-fleet-station'].trustAnchorArn | [0]" --output text)"
     if [ -z "$anchor" ] || [ "$anchor" = None ]; then
       anchor="$(aws rolesanywhere create-trust-anchor --name aprs-fleet-station --enabled \
-        --source "sourceType=CERTIFICATE_BUNDLE,sourceData={x509CertificateData=$(sed '/-----/d' "$ca" | tr -d '\n')}" \
+        --source "sourceType=CERTIFICATE_BUNDLE,sourceData={x509CertificateData=$cert_data}" \
         --query trustAnchor.trustAnchorArn --output text)"
+    else
+      # Re-running with a different CA (for example after rebuilding the management station)
+      # must replace the trusted certificate, or the new station's credentials are refused.
+      aws rolesanywhere update-trust-anchor --trust-anchor-id "${anchor##*/}" \
+        --source "sourceType=CERTIFICATE_BUNDLE,sourceData={x509CertificateData=$cert_data}" >/dev/null
     fi
     fleetpy render-policy station-trust-rolesanywhere --trust-anchor-arn "$anchor" --out build/policies/station-trust.json ;;
   *) die "usage: $0 ec2 | rolesanywhere <rolesanywhere-ca.pem>" ;;
