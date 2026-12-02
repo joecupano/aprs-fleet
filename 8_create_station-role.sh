@@ -7,9 +7,9 @@
 # uses, with the least-privilege policy build/policies/station.json, and lets
 # the station obtain SHORT-LIVED credentials for it:
 #
-#   ./11_create_station-role.sh ec2
+#   ./8_create_station-role.sh ec2
 #       EC2 instance profile APRSFleetStationProfile; attach it to the station instance.
-#   ./11_create_station-role.sh rolesanywhere <rolesanywhere-ca.pem>
+#   ./8_create_station-role.sh rolesanywhere <rolesanywhere-ca.pem>
 #       On-premises VM: IAM Roles Anywhere trust anchor (the CA that
 #       station/install.sh created, /etc/iot-fleet/rolesanywhere-ca.pem) and a
 #       profile. Put the printed ARNs into station.env (RA_*).

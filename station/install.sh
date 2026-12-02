@@ -128,7 +128,7 @@ if [ "$MODE" = rolesanywhere ]; then
     chmod 600 "$RA"/*.key "$RA/key.pem"
   fi
   install -m 0644 "$RA/ca.pem" "$ROOT$ETC/rolesanywhere-ca.pem"
-  log "Roles Anywhere CA for the trust anchor: $ETC/rolesanywhere-ca.pem (give it to the AWS admin for step 11)"
+  log "Roles Anywhere CA for the trust anchor: $ETC/rolesanywhere-ca.pem (give it to the AWS admin for step 8)"
 fi
 own -R "$SVC:$SVC" "$ROOT$STATE"
 

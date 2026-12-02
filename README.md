@@ -41,7 +41,7 @@ flowchart LR
 
 ```
 aprs-fleet/
-├── 1_…sh 2_ 3_ 4_ 5_ 7_ 8_ 11_   # AWS bootstrap (one-time, AWS account administrator)
+├── 1_…sh through 8_…sh           # AWS bootstrap (one-time, AWS account administrator's workstation)
 ├── station/
 │   ├── install.sh            # installs/updates the management station (root)
 │   ├── iotctl                # the administration command (runs as iot-manager)
@@ -62,7 +62,7 @@ On the station: code in `/opt/iot-fleet` (read-only), state and secrets in `/var
 
 ## Prerequisites
 
-- **Management station:** a Debian 12 or Ubuntu 22.04+ host, either an EC2 instance or an on-premises VM, with:
+- **Management station:** a Debian 13 or Ubuntu 24.04+ host, either an EC2 instance or an on-premises VM, with:
   - outbound HTTPS to AWS, and reachable by the Pis
   - AWS CLI v2 and AWS IoT [`localproxy`](https://github.com/aws-samples/aws-iot-securetunneling-localproxy) in `/usr/local/bin`
   - for an on-premises VM: [`aws_signing_helper`](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html) in `/usr/local/bin`
@@ -85,7 +85,7 @@ Every script the docs invoke is committed executable (Git mode `100755`). On a f
 
 ### 1. AWS bootstrap (one-time, AWS account administrator)
 
-Run from a checkout with short-lived SSO credentials (`./2_configure_credentials.sh`, or AWS CloudShell).
+Run these on the **administrator's own workstation** (laptop or desktop), from a checkout of this repository, or in AWS CloudShell. Do **not** run them on the management station: it never holds administrator credentials, only the least-privilege `APRSFleetStationRole` that step 8 creates. The workstation needs only the checkout and a browser for the SSO login (`./2_configure_credentials.sh`). Nothing here touches a Pi.
 
 | Step | Script | What it does |
 |---|---|---|
@@ -94,9 +94,9 @@ Run from a checkout with short-lived SSO credentials (`./2_configure_credentials
 | 3 | `./3_create_folder-n-environment.sh` | Writes `env.sh` (resource names) |
 | 4 | `./4_create_s3-buckets-n-policy.sh` | Data and artifact buckets: public access blocked, encrypted, versioned, HTTPS-only, no device writes to artifacts; verified after each run |
 | 5 | `./5_create-token-exchange-role-n-alias.sh` | Device role (uploads only under the device's own `aprs/thing=<thing>/`) and IoT role alias |
-| 7 | `./7_create_iot-core-device-policy.sh` | Scoped IoT policy `APRSCoreDevicePolicy`, bound to each device's own thing |
-| 8 | `./8_create_iot-deployment-groups.sh` | `APRS-Ring0` (canary) and `APRS-Ring1` (production) |
-| 11 | `./11_create_station-role.sh ec2` or `./11_create_station-role.sh rolesanywhere <ca.pem>` | The station's role `APRSFleetStationRole` with the least-privilege policy `build/policies/station.json`, reached through an EC2 instance profile or IAM Roles Anywhere. No access keys are created |
+| 6 | `./6_create_iot-core-device-policy.sh` | Scoped IoT policy `APRSCoreDevicePolicy`, bound to each device's own thing |
+| 7 | `./7_create_iot-deployment-groups.sh` | `APRS-Ring0` (canary) and `APRS-Ring1` (production) |
+| 8 | `./8_create_station-role.sh ec2` or `./8_create_station-role.sh rolesanywhere <ca.pem>` | The station's role `APRSFleetStationRole` with the least-privilege policy `build/policies/station.json`, reached through an EC2 instance profile or IAM Roles Anywhere. No access keys are created |
 
 Run `ops/policy.sh render` to inspect every policy offline.
 
@@ -105,11 +105,19 @@ Run `ops/policy.sh render` to inspect every policy offline.
 ```bash
 cp station/station.env.example station.env     # fill in names, STATION_HOST, STATION_PI_IP, PI_NETWORKS, CRED_MODE
 sudo station/install.sh --env station.env
-# Roles Anywhere only: give /etc/iot-fleet/rolesanywhere-ca.pem to the AWS admin for step 11,
-# put the printed RA_* ARNs into station.env, and run install.sh again.
+# Roles Anywhere only: see "Roles Anywhere handoff" below, then run install.sh again.
 sudo usermod -aG iot-management alice          # each administrator, with their own account
 iotctl endpoints                               # (as alice) record the IoT endpoints
 ```
+
+- **Roles Anywhere handoff** (`CRED_MODE=rolesanywhere` only). The two machines exchange two things:
+  1. On the administrator's workstation, fetch the station's CA certificate (`<station>` is the station's hostname and `<you>` your account there; `sudo` is used in case the file is root-only):
+
+     ```bash
+     ssh <you>@<station> 'sudo cat /etc/iot-fleet/rolesanywhere-ca.pem' > ca.pem
+     ./8_create_station-role.sh rolesanywhere ca.pem     # prints RA_TRUST_ANCHOR_ARN, RA_PROFILE_ARN, RA_ROLE_ARN
+     ```
+  2. Put the three printed `RA_*` lines into `station.env` on the station (edit it there over `ssh`, or copy the lines across), then run `sudo station/install.sh --env station.env` again. Only the public CA certificate and ARNs cross; no secrets do.
 
 - **Removing someone** is one step: `sudo gpasswd -d alice iot-management`. Nothing on the Pis changes.
 - **Re-running** `install.sh` is safe and keeps the CA, keys, tokens and state.

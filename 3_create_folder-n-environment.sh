@@ -24,7 +24,7 @@ export DATA_BUCKET=aprs-sigint-data-${ACCOUNT_ID}
 export ART_BUCKET=aprs-gg-artifacts-${ACCOUNT_ID}
 export TES_ROLE=GreengrassV2TokenExchangeRole
 export TES_ALIAS=GreengrassV2TokenExchangeRoleAlias
-export DEVICE_POLICY=APRSCoreDevicePolicy         # scoped per-device IoT policy (step 7)
+export DEVICE_POLICY=APRSCoreDevicePolicy         # scoped per-device IoT policy (step 6)
 cd "$(dirname "${BASH_SOURCE[0]}")"               # repo root (this file's folder)
 ENV
 fi
