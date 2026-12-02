@@ -87,16 +87,70 @@ Every script the docs invoke is committed executable (Git mode `100755`). On a f
 
 Run these on the **administrator's own workstation** (laptop or desktop), from a checkout of this repository, or in AWS CloudShell. Do **not** run them on the management station: it never holds administrator credentials, only the least-privilege `APRSFleetStationRole` that step 8 creates. The workstation needs only the checkout and a browser for the SSO login (`./2_configure_credentials.sh`). Nothing here touches a Pi.
 
-| Step | Script | What it does |
-|---|---|---|
-| 1 | `./1_install_aws-cli.sh` | Installs AWS CLI v2 |
-| 2 | `./2_configure_credentials.sh` | `aws configure sso` for the bootstrap session |
-| 3 | `./3_create_folder-n-environment.sh` | Writes `env.sh` (resource names) |
-| 4 | `./4_create_s3-buckets-n-policy.sh` | Data and artifact buckets: public access blocked, encrypted, versioned, HTTPS-only, no device writes to artifacts; verified after each run |
-| 5 | `./5_create-token-exchange-role-n-alias.sh` | Device role (uploads only under the device's own `aprs/thing=<thing>/`) and IoT role alias |
-| 6 | `./6_create_iot-core-device-policy.sh` | Scoped IoT policy `APRSCoreDevicePolicy`, bound to each device's own thing |
-| 7 | `./7_create_iot-deployment-groups.sh` | `APRS-Ring0` (canary) and `APRS-Ring1` (production) |
-| 8 | `./8_create_station-role.sh ec2` or `./8_create_station-role.sh rolesanywhere <ca.pem>` | The management station's role `APRSFleetStationRole` with the least-privilege policy `build/policies/station.json`, reached through an EC2 instance profile or IAM Roles Anywhere. No access keys are created |
+Only steps 1 and 2 are interactive. Steps 3 to 8 ask nothing: they read `env.sh` and your `aprs` SSO session, and they can be re-run safely. Each stops at the first error. Some print little on success, so check AWS or re-run to confirm.
+
+#### Step 1: `./1_install_aws-cli.sh`
+
+- **Does:** downloads the official AWS CLI v2 installer for your CPU (x86_64 or aarch64) into a temporary folder, installs or updates it under `/usr/local`, prints `aws --version`, and deletes the temporary files. If `curl` or `unzip` is missing, it installs them with `apt-get` first.
+- **Asks:** your `sudo` password (for the install, and for `apt-get` if a tool is missing). Nothing else.
+- **Changes in AWS:** nothing. It does not need AWS credentials.
+
+#### Step 2: `./2_configure_credentials.sh`
+
+- **Does:** runs `aws configure sso --profile aprs` to create a CLI profile named `aprs` that uses IAM Identity Center. It opens your browser for you to approve the login, then runs `aws sts get-caller-identity` to prove the credentials work. If the `aprs` profile already exists, it only logs in again (`aws sso login`).
+- **Before you start:** get the **AWS access portal URL** from the AWS console under IAM Identity Center → Dashboard. The wizard cannot continue without it.
+- **Asks (in order):**
+
+  | Prompt | What to enter |
+  |---|---|
+  | SSO session name | any name, for example `aprs` |
+  | SSO start URL | the AWS access portal URL (`https://d-xxxxxxxxxx.awsapps.com/start`) |
+  | SSO region | the region where IAM Identity Center is enabled |
+  | SSO registration scopes | press Enter |
+  | *(browser)* | approve the request, then choose your account and the `AdministratorAccess` role |
+  | CLI default client Region | the region to deploy into, for example `us-east-1` |
+  | CLI default output format | `json` |
+
+- **Changes in AWS:** nothing. It only writes `~/.aws/config` and a short-lived token cache on your workstation. The session lasts several hours. When a later command fails with `Token has expired`, run `aws sso login --profile aprs`.
+
+#### Step 3: `./3_create_folder-n-environment.sh`
+
+- **Does:** creates the working folders (`iam/`, `iot/`, `releases/`, `build/`, and `ssh/` with mode 0700) and writes `env.sh`, which holds the resource names every later script uses: the `aprs` profile, the region (default `us-east-1`), your account ID (looked up with `aws sts get-caller-identity`), the two bucket names (`aprs-sigint-data-<account>` and `aprs-gg-artifacts-<account>`), the token-exchange role and alias names, and the device policy name. An existing `env.sh` is kept unless you pass `--force`.
+- **Asks:** nothing. To use a region other than `us-east-1`, run `export AWS_REGION=<region>` before this script, or edit `env.sh`.
+- **Changes in AWS:** nothing (read-only identity lookup).
+- **Note:** `env.sh` is not committed to Git, because it contains your account ID.
+
+#### Step 4: `./4_create_s3-buckets-n-policy.sh`
+
+- **Does:** creates the two S3 buckets (or keeps them if they exist) and applies the same settings to both: all public access blocked, default encryption (SSE-S3, AES-256), versioning on, and a bucket policy that refuses non-HTTPS requests. The artifact bucket also denies writes from the device role. The data bucket gets a lifecycle rule: CSVs under `aprs/` move to Glacier Instant Retrieval after 90 days and are kept, and overwritten versions expire after 30 days. It then reads every setting back and fails if any is missing.
+- **Asks:** nothing. `./4_create_s3-buckets-n-policy.sh --verify` only checks the settings and changes nothing.
+- **Creates in AWS:** two S3 buckets, their bucket policies and lifecycle rule.
+
+#### Step 5: `./5_create-token-exchange-role-n-alias.sh`
+
+- **Does:** creates the IAM role `GreengrassV2TokenExchangeRole`, which the Pis use to obtain short-lived AWS credentials from their certificates. Its inline policy `APRSFleetTESScoped` is the complete list of what device software can do in AWS: read fleet component artifacts only, upload only under its own `aprs/thing=<thing>/` prefix, and write only its own Greengrass log streams. It then creates the IoT role alias `GreengrassV2TokenExchangeRoleAlias` (credentials last 1 hour), which is the name devices use to ask for that role.
+- **Asks:** nothing.
+- **Creates in AWS:** one IAM role with one inline policy, and one IoT role alias.
+
+#### Step 6: `./6_create_iot-core-device-policy.sh`
+
+- **Does:** creates the IoT policy `APRSCoreDevicePolicy`, which is attached to each Pi's own certificate when it enrolls. Every permission is bound to the thing that certificate is attached to, so a Pi can connect, publish and subscribe only as itself, receive only its own secure-tunnel notifications, and use only the fleet role alias. If the policy exists and differs, it adds a new default version and prunes the oldest non-default version when the limit of 5 is reached.
+- **Asks:** nothing.
+- **Creates in AWS:** one IoT policy. It is attached to nothing yet.
+
+#### Step 7: `./7_create_iot-deployment-groups.sh`
+
+- **Does:** creates the two IoT thing groups used as deployment rings: `APRS-Ring0` (canary) and `APRS-Ring1` (production). A Pi belongs to exactly one ring. Existing groups are left unchanged.
+- **Asks:** nothing.
+- **Creates in AWS:** two empty thing groups.
+
+#### Step 8: `./8_create_station-role.sh ec2` or `./8_create_station-role.sh rolesanywhere <ca.pem>`
+
+- **Does:** creates the IAM role `APRSFleetStationRole` with the least-privilege policy `build/policies/station.json` (no IAM access, no policy authoring, and SSH tunnels to `aprs-pi-*` only). It then lets the management station obtain short-lived credentials for that role. Which form you run depends on where the management station lives:
+  - **`ec2`:** creates the instance profile `APRSFleetStationProfile`. Afterwards, attach it to the management station's EC2 instance, with IMDSv2 required (the script prints a reminder).
+  - **`rolesanywhere <ca.pem>`:** for an on-premises VM. Checks that `<ca.pem>` is a CA certificate, creates the IAM Roles Anywhere trust anchor `aprs-fleet-station` from it, and creates the profile `aprs-fleet-station`. It then prints three lines, `RA_TRUST_ANCHOR_ARN`, `RA_PROFILE_ARN` and `RA_ROLE_ARN`, which you put into `station.env` on the management station. The CA certificate comes from the management station, so run step 2 first (see "Roles Anywhere handoff" below).
+- **Asks:** nothing. It takes the CA certificate path as an argument, not as a prompt.
+- **Creates in AWS:** one IAM role with one inline policy, plus either an instance profile or a trust anchor and profile. No access keys are created.
 
 Run `ops/policy.sh render` to inspect every policy offline.
 
