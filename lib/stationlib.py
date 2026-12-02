@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render management-station configuration from /etc/iot-fleet/station.env.
 
-  check-env FILE                 validate station.env
+  check-env FILE [--allow-missing-ra]  validate station.env
   render KIND --env FILE         print one config (no system changes):
      mosquitto | mosquitto-acl | nginx | dnsmasq | chrony | sudoers |
      aws-config | enrolld-unit | pi-station-conf
@@ -67,7 +67,7 @@ def read_env(path):
     return env
 
 
-def check_env(env):
+def check_env(env, allow_missing_ra=False):
     problems = []
     for k, rx in KEYS.items():
         v = env.get(k, "")
@@ -86,7 +86,7 @@ def check_env(env):
     for k, rx in OPTIONAL.items():
         if env.get(k) and not re.match(rx, env[k]):
             problems.append(f"{k} malformed")
-    if env.get("CRED_MODE") == "rolesanywhere":
+    if env.get("CRED_MODE") == "rolesanywhere" and not allow_missing_ra:
         for k in ("RA_TRUST_ANCHOR_ARN", "RA_PROFILE_ARN", "RA_ROLE_ARN"):
             if not env.get(k):
                 problems.append(f"{k} required for CRED_MODE=rolesanywhere")
@@ -256,13 +256,16 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("check-env"); s.add_argument("file")
+    s.add_argument("--allow-missing-ra", action="store_true",
+                   help="first install of a Roles Anywhere station: the RA_* ARNs do not exist yet")
     s = sub.add_parser("render"); s.add_argument("kind"); s.add_argument("--env", required=True)
     s = sub.add_parser("check-creds"); s.add_argument("dir")
     a = p.parse_args()
     if a.cmd == "check-env":
-        check_env(read_env(a.file)); print("ok")
+        check_env(read_env(a.file), a.allow_missing_ra); print("ok")
     elif a.cmd == "render":
-        sys.stdout.write(render(a.kind, check_env(read_env(a.env))))
+        # only the AWS config needs the RA_* ARNs; everything else can be installed before they exist
+        sys.stdout.write(render(a.kind, check_env(read_env(a.env), a.kind != "aws-config")))
     else:
         check_creds(a.dir)
 

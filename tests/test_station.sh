@@ -71,8 +71,12 @@ test_reinstall_keeps_ca_keys_and_tokens() {
 test_rolesanywhere_uses_certificate_not_keys() {
   station_env
   sed 's/^CRED_MODE=ec2/CRED_MODE=rolesanywhere/' "$SENV" > "$T/ra.env"
-  run_fail "$REPO/station/install.sh" --env "$T/ra.env"
-  assert_contains "$OUT" "RA_TRUST_ANCHOR_ARN required"
+  # First run: the RA_* ARNs come from bootstrap step 8, which needs the CA created here,
+  # so the install must succeed without them, create the CA, and leave AWS unconfigured.
+  run_ok "$REPO/station/install.sh" --env "$T/ra.env"
+  assert_contains "$OUT" "Roles Anywhere ARNs (RA_*) not set yet"
+  assert_file "$(sf /etc/iot-fleet/rolesanywhere-ca.pem)"
+  [ ! -e "$(sf /var/lib/iot-fleet/.aws/config)" ] || fail "AWS config written before RA_* ARNs exist"
   cat >> "$T/ra.env" <<'EOF'
 RA_TRUST_ANCHOR_ARN=arn:aws:rolesanywhere:us-east-1:111122223333:trust-anchor/00000000-0000-4000-8000-000000000001
 RA_PROFILE_ARN=arn:aws:rolesanywhere:us-east-1:111122223333:profile/00000000-0000-4000-8000-000000000002

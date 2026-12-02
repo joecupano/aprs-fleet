@@ -87,6 +87,10 @@ Every script the docs invoke is committed executable (Git mode `100755`). On a f
 
 Run these on the **administrator's own workstation** (laptop or desktop), from a checkout of this repository, or in AWS CloudShell. Do **not** run them on the management station: it never holds administrator credentials, only the least-privilege `APRSFleetStationRole` that step 8 creates. The workstation needs only the checkout and a browser for the SSO login (`./2_configure_credentials.sh`). Nothing here touches a Pi.
 
+**Order depends on where the management station runs.** Do steps 1 to 7 first in both cases. Step 8 then differs:
+- **Management station on EC2:** run `./8_create_station-role.sh ec2` now, then continue to Setup step 2.
+- **Management station on an on-premises VM (Roles Anywhere):** do **not** run step 8 yet. It needs the management station's CA certificate, which does not exist until the management station is installed. Skip to Setup step 2, install the management station, then return to step 8 (see "Roles Anywhere handoff" in Setup step 2).
+
 Only steps 1 and 2 are interactive. Steps 3 to 8 ask nothing: they read `env.sh` and your `aprs` SSO session, and they can be re-run safely. Each stops at the first error. Some print little on success, so check AWS or re-run to confirm.
 
 #### Step 1: `./1_install_aws-cli.sh`
@@ -159,7 +163,7 @@ The session lasts as long as the permission set's session duration. When a later
 
 - **Does:** creates the IAM role `APRSFleetStationRole` with the least-privilege policy `build/policies/station.json` (no IAM access, no policy authoring, and SSH tunnels to `aprs-pi-*` only). It then lets the management station obtain short-lived credentials for that role. Which form you run depends on where the management station lives:
   - **`ec2`:** creates the instance profile `APRSFleetStationProfile`. Afterwards, attach it to the management station's EC2 instance, with IMDSv2 required (the script prints a reminder).
-  - **`rolesanywhere ca.pem`:** for an on-premises VM. `ca.pem` stands for the path to the management station's CA certificate file; type the real path, without angle brackets (bash treats `<` as a redirect). The script checks that the file is a CA certificate, creates the IAM Roles Anywhere trust anchor `aprs-fleet-station` from it, and creates the profile `aprs-fleet-station`. It then prints three lines, `RA_TRUST_ANCHOR_ARN`, `RA_PROFILE_ARN` and `RA_ROLE_ARN`, which you put into `station.env` on the management station. The CA certificate comes from the management station, so run step 2 first (see "Roles Anywhere handoff" below).
+  - **`rolesanywhere ca.pem`:** for an on-premises VM. `ca.pem` stands for the path to the management station's CA certificate file; type the real path, without angle brackets (bash treats `<` as a redirect). The script checks that the file is a CA certificate, creates the IAM Roles Anywhere trust anchor `aprs-fleet-station` from it, and creates the profile `aprs-fleet-station`. It then prints three lines, `RA_TRUST_ANCHOR_ARN`, `RA_PROFILE_ARN` and `RA_ROLE_ARN`, which you put into `station.env` on the management station. **Run this only after the management station is installed** (Setup step 2), because the CA certificate comes from the management station. See "Roles Anywhere handoff" below.
 - **Asks:** nothing. It takes the CA certificate path as an argument, not as a prompt.
 - **Creates in AWS:** one IAM role with one inline policy, plus either an instance profile or a trust anchor and profile. No access keys are created.
 
@@ -175,7 +179,7 @@ sudo usermod -aG iot-management alice          # each administrator, with their 
 iotctl endpoints                               # (as alice) record the IoT endpoints
 ```
 
-- **Roles Anywhere handoff** (`CRED_MODE=rolesanywhere` only). The two machines exchange two things:
+- **Roles Anywhere handoff** (`CRED_MODE=rolesanywhere` only). Bootstrap step 8 is deferred until now: the first `install.sh` run above creates the CA certificate, and step 8 needs it. The first run works without the `RA_*` values, and the second run (item 2 below) supplies them. The two machines exchange two things:
   1. On the administrator's workstation, fetch the management station's CA certificate (`<management-station>` is the management station's hostname and `<you>` your account there; `sudo` is used in case the file is root-only):
 
      ```bash

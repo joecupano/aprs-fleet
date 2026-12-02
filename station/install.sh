@@ -29,6 +29,7 @@ FLEET=/opt/iot-fleet STATE=/var/lib/iot-fleet ETC=/etc/iot-fleet LOGDIR=/var/log
 SVC=iot-manager GROUP=iot-management
 die() { echo "ERROR: $*" >&2; exit 1; }
 log() { echo "==> $*" >&2; }
+warn() { echo "WARNING: $*" >&2; }
 sysrun() { if [ "$SKIP_SYSTEM" = 1 ]; then echo "$*" >> "${APRS_SYSRUN_LOG:-/dev/null}"; else "$@"; fi; }
 own() { [ "$SKIP_SYSTEM" = 1 ] || chown "$@"; }
 slib() { python3 -I "$SRC/lib/stationlib.py" "$@"; }
@@ -39,9 +40,15 @@ while [ $# -gt 0 ]; do
 done
 [ "$SKIP_SYSTEM" = 1 ] || [ "$(id -u)" = 0 ] || die "run as root"
 [ -n "$envfile" ] || die "usage: station/install.sh --env station.env"
-slib check-env "$envfile" >/dev/null
+slib check-env "$envfile" --allow-missing-ra >/dev/null
 kv() { sed -n "s/^\(export \)\{0,1\}$1=\(.*\)$/\2/p" "$envfile" | tail -1 | tr -d '"'"'"; }
 MODE="$(kv CRED_MODE)"; HOST="$(kv STATION_HOST)"; PI_IP="$(kv STATION_PI_IP)"
+# Roles Anywhere: the RA_* ARNs come from bootstrap step 8, which needs the CA this script
+# creates. So the first run may lack them: install everything else, and finish on re-run.
+RA_PENDING=0
+if [ "$MODE" = rolesanywhere ]; then
+  for k in RA_TRUST_ANCHOR_ARN RA_PROFILE_ARN RA_ROLE_ARN; do [ -n "$(kv $k)" ] || RA_PENDING=1; done
+fi
 
 # ---- packages (Debian/Ubuntu)
 if [ "$SKIP_SYSTEM" != 1 ]; then
@@ -143,11 +150,16 @@ render nginx         "$ROOT/etc/nginx/streams-enabled/iot-fleet.conf" 0644
 render dnsmasq       "$ROOT/etc/dnsmasq.d/iot-fleet.conf" 0644
 render chrony        "$ROOT/etc/chrony/conf.d/iot-fleet.conf" 0644
 render enrolld-unit  "$ROOT/etc/systemd/system/iot-enrolld.service" 0644
-render aws-config    "$ROOT$STATE/.aws/config" 0600
+if [ "$RA_PENDING" = 1 ]; then
+  warn "Roles Anywhere ARNs (RA_*) not set yet: AWS access is not configured. Run bootstrap step 8, add the RA_* lines to station.env, and run install.sh again."
+else
+  slib check-env "$envfile" >/dev/null   # full validation, RA_* now required
+  render aws-config  "$ROOT$STATE/.aws/config" 0600
+fi
 render sudoers       "$ROOT/etc/sudoers.d/iot-fleet.tmp" 0440
 if [ "$SKIP_SYSTEM" != 1 ]; then visudo -cqf /etc/sudoers.d/iot-fleet.tmp || die "sudoers rule failed validation"; fi
 mv -f "$ROOT/etc/sudoers.d/iot-fleet.tmp" "$ROOT/etc/sudoers.d/iot-fleet"
-own "$SVC:$SVC" "$ROOT$STATE/.aws/config"
+[ "$RA_PENDING" = 1 ] || own "$SVC:$SVC" "$ROOT$STATE/.aws/config"
 slib check-creds "$ROOT$STATE" >/dev/null
 nginx_conf="$ROOT/etc/nginx/nginx.conf"
 if [ -f "$nginx_conf" ] && ! grep -q 'streams-enabled' "$nginx_conf"; then

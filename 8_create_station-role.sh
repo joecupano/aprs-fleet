@@ -31,7 +31,8 @@ case "$mode" in
     fleetpy render-policy station-trust-ec2 --out build/policies/station-trust.json ;;
   rolesanywhere)
     ca="${2:?usage: $0 rolesanywhere <rolesanywhere-ca.pem>}"
-    openssl x509 -in "$ca" -noout -ext basicConstraints | grep -q 'CA:TRUE' || die "$ca is not a CA certificate"
+    [ -f "$ca" ] || die "$ca not found. Copy the management station's /etc/iot-fleet/rolesanywhere-ca.pem to this machine first (README, Setup, \"Roles Anywhere handoff\")"
+    openssl x509 -in "$ca" -noout -ext basicConstraints 2>/dev/null | grep -q 'CA:TRUE' || die "$ca is not a CA certificate"
     anchor="$(aws rolesanywhere list-trust-anchors --query "trustAnchors[?name=='aprs-fleet-station'].trustAnchorArn | [0]" --output text)"
     if [ -z "$anchor" ] || [ "$anchor" = None ]; then
       anchor="$(aws rolesanywhere create-trust-anchor --name aprs-fleet-station --enabled \
