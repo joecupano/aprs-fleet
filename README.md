@@ -155,11 +155,11 @@ The session lasts as long as the permission set's session duration. When a later
 - **Asks:** nothing.
 - **Creates in AWS:** two empty thing groups.
 
-#### Step 8: `./8_create_station-role.sh ec2` or `./8_create_station-role.sh rolesanywhere <ca.pem>`
+#### Step 8: `./8_create_station-role.sh ec2` or `./8_create_station-role.sh rolesanywhere ca.pem`
 
 - **Does:** creates the IAM role `APRSFleetStationRole` with the least-privilege policy `build/policies/station.json` (no IAM access, no policy authoring, and SSH tunnels to `aprs-pi-*` only). It then lets the management station obtain short-lived credentials for that role. Which form you run depends on where the management station lives:
   - **`ec2`:** creates the instance profile `APRSFleetStationProfile`. Afterwards, attach it to the management station's EC2 instance, with IMDSv2 required (the script prints a reminder).
-  - **`rolesanywhere <ca.pem>`:** for an on-premises VM. Checks that `<ca.pem>` is a CA certificate, creates the IAM Roles Anywhere trust anchor `aprs-fleet-station` from it, and creates the profile `aprs-fleet-station`. It then prints three lines, `RA_TRUST_ANCHOR_ARN`, `RA_PROFILE_ARN` and `RA_ROLE_ARN`, which you put into `station.env` on the management station. The CA certificate comes from the management station, so run step 2 first (see "Roles Anywhere handoff" below).
+  - **`rolesanywhere ca.pem`:** for an on-premises VM. `ca.pem` stands for the path to the management station's CA certificate file; type the real path, without angle brackets (bash treats `<` as a redirect). The script checks that the file is a CA certificate, creates the IAM Roles Anywhere trust anchor `aprs-fleet-station` from it, and creates the profile `aprs-fleet-station`. It then prints three lines, `RA_TRUST_ANCHOR_ARN`, `RA_PROFILE_ARN` and `RA_ROLE_ARN`, which you put into `station.env` on the management station. The CA certificate comes from the management station, so run step 2 first (see "Roles Anywhere handoff" below).
 - **Asks:** nothing. It takes the CA certificate path as an argument, not as a prompt.
 - **Creates in AWS:** one IAM role with one inline policy, plus either an instance profile or a trust anchor and profile. No access keys are created.
 
