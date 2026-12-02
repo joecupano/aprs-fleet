@@ -40,6 +40,7 @@ while [ $# -gt 0 ]; do
 done
 [ "$SKIP_SYSTEM" = 1 ] || [ "$(id -u)" = 0 ] || die "run as root"
 [ -n "$envfile" ] || die "usage: station/install.sh --env station.env"
+[ -f "$envfile" ] || die "$envfile not found. Create it first: cp station/station.env.example station.env, then edit it (README, Setup step 2)"
 slib check-env "$envfile" --allow-missing-ra >/dev/null
 kv() { sed -n "s/^\(export \)\{0,1\}$1=\(.*\)$/\2/p" "$envfile" | tail -1 | tr -d '"'"'"; }
 MODE="$(kv CRED_MODE)"; HOST="$(kv STATION_HOST)"; PI_IP="$(kv STATION_PI_IP)"
