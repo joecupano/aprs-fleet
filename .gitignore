@@ -26,6 +26,7 @@ aws/
 
 # Station configuration copied locally (contains account IDs)
 /station.env
+/station/station.env
 
 # Python bytecode
 __pycache__/

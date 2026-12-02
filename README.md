@@ -179,6 +179,11 @@ sudo usermod -aG iot-management alice          # each administrator, with their 
 iotctl endpoints                               # (as alice) record the IoT endpoints
 ```
 
+- **Tools the management station needs first.** `install.sh` stops with an error if any of these is missing from `/usr/local/bin` (or, for the AWS CLI, from the path). Install them before the first run:
+  - **AWS CLI v2:** run `./1_install_aws-cli.sh` on the management station as your normal user (it uses `sudo`). This is the same script as bootstrap step 1, run on a second machine.
+  - **`localproxy`:** AWS IoT Secure Tunneling's local proxy. Build or download it from [aws-iot-securetunneling-localproxy](https://github.com/aws-samples/aws-iot-securetunneling-localproxy) and place the binary at `/usr/local/bin/localproxy`.
+  - **`aws_signing_helper`** (Roles Anywhere only): download it from the [credential helper page](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html) and place it at `/usr/local/bin/aws_signing_helper`.
+
 - **Creating `station.env`.** Do this on the management station, in a checkout of this repository (`git clone` it there, as in "Clean checkout"), before the first `install.sh` run. `cp station/station.env.example station.env`, then edit it. The example's values (account `111122223333`, `iot-mgmt.example.net`, `192.0.2.x`) are placeholders and must all be replaced. The file holds no secrets. `install.sh` refuses it if it contains AWS access keys or a `PI_NETWORKS` of `0.0.0.0/0`.
 
   | Setting | Value | Where to get it |
@@ -194,10 +199,11 @@ iotctl endpoints                               # (as alice) record the IoT endpo
   | `IOT_DATA_EP`, `IOT_CRED_EP` | not set by hand | `iotctl endpoints` looks them up and records them for the management station (last command of this step). It needs working AWS credentials, so for Roles Anywhere it only succeeds after the second `install.sh` run |
 
 - **Roles Anywhere handoff** (`CRED_MODE=rolesanywhere` only). Bootstrap step 8 is deferred until now: the first `install.sh` run above creates the CA certificate, and step 8 needs it. The first run works without the `RA_*` values, and the second run (item 2 below) supplies them. The two machines exchange two things:
-  1. On the administrator's workstation, fetch the management station's CA certificate (`<management-station>` is the management station's hostname and `<you>` your account there; `sudo` is used in case the file is root-only):
+  1. On the administrator's workstation, fetch the management station's CA certificate (`<management-station>` is the management station's hostname and `<you>` your account there). The file is a public certificate, readable by everyone (mode 0644), so no `sudo` is needed. (`ssh ... sudo cat` does not work here: `sudo` cannot ask for a password without a terminal.)
+
 
      ```bash
-     ssh <you>@<management-station> 'sudo cat /etc/iot-fleet/rolesanywhere-ca.pem' > ca.pem
+     scp <you>@<management-station>:/etc/iot-fleet/rolesanywhere-ca.pem ca.pem
      ./8_create_station-role.sh rolesanywhere ca.pem     # prints RA_TRUST_ANCHOR_ARN, RA_PROFILE_ARN, RA_ROLE_ARN
      ```
   2. Put the three printed `RA_*` lines into `station.env` on the management station (edit it there over `ssh`, or copy the lines across), then run `sudo station/install.sh --env station.env` again. Only the public CA certificate and ARNs cross; no secrets do.

@@ -56,9 +56,9 @@ if [ "$SKIP_SYSTEM" != 1 ]; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -q
   apt-get install -y -q mosquitto nginx libnginx-mod-stream dnsmasq chrony python3 python3-paho-mqtt openssl openssh-client curl unzip git
-  command -v aws >/dev/null || die "install AWS CLI v2 first (scripts/1_install_aws-cli.sh)"
-  command -v localproxy >/dev/null || die "install AWS IoT localproxy to /usr/local/bin/localproxy first"
-  [ "$MODE" != rolesanywhere ] || [ -x /usr/local/bin/aws_signing_helper ] || die "install aws_signing_helper to /usr/local/bin for Roles Anywhere"
+  command -v aws >/dev/null || die "install AWS CLI v2 first: run ./1_install_aws-cli.sh from the repository root (as your normal user, it uses sudo)"
+  command -v localproxy >/dev/null || die "install AWS IoT localproxy to /usr/local/bin/localproxy first (https://github.com/aws-samples/aws-iot-securetunneling-localproxy)"
+  [ "$MODE" != rolesanywhere ] || [ -x /usr/local/bin/aws_signing_helper ] || die "install aws_signing_helper to /usr/local/bin for Roles Anywhere (https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html)"
 fi
 
 # ---- accounts
@@ -179,5 +179,9 @@ sysrun systemctl daemon-reload
 sysrun systemctl enable --now mosquitto.service dnsmasq.service chrony.service iot-enrolld.service
 sysrun nginx -t
 sysrun systemctl enable --now nginx.service
-sysrun systemctl reload nginx.service mosquitto.service
+sysrun systemctl reload nginx.service
+# mosquitto must be restarted, not reloaded: a reload (SIGHUP) does not open new listeners,
+# so a broker that was already running (installed earlier) would never serve 8884/1884.
+sysrun systemctl restart mosquitto.service
+sysrun systemctl restart iot-enrolld.service
 log "Station installed. Add administrators with: usermod -aG $GROUP <user>"
