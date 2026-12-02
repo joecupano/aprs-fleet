@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+#
+# 4.6 Management-station role (one-time, by the AWS account administrator)
+#
+# The station's iot-manager service account is the only identity that operates
+# the fleet; people never receive AWS credentials. This creates the role it
+# uses, with the least-privilege policy build/policies/station.json, and lets
+# the station obtain SHORT-LIVED credentials for it:
+#
+#   ./11_create_station-role.sh ec2
+#       EC2 instance profile APRSFleetStationProfile; attach it to the station instance.
+#   ./11_create_station-role.sh rolesanywhere <rolesanywhere-ca.pem>
+#       On-premises VM: IAM Roles Anywhere trust anchor (the CA that
+#       station/install.sh created, /etc/iot-fleet/rolesanywhere-ca.pem) and a
+#       profile. Put the printed ARNs into station.env (RA_*).
+#
+# No access keys are created. Safe to re-run (updates the policy).
+set -euo pipefail
+cd "$(dirname "$0")" || exit 1
+source lib/common.sh
+load_env
+require_vars AWS_REGION ACCOUNT_ID DATA_BUCKET ART_BUCKET DEVICE_POLICY
+ROLE=APRSFleetStationRole
+mode="${1:-}"
+export AWS_REGION ACCOUNT_ID DATA_BUCKET ART_BUCKET DEVICE_POLICY
+mkdir -p build/policies
+fleetpy render-policy station --out build/policies/station.json
+
+case "$mode" in
+  ec2)
+    fleetpy render-policy station-trust-ec2 --out build/policies/station-trust.json ;;
+  rolesanywhere)
+    ca="${2:?usage: $0 rolesanywhere <rolesanywhere-ca.pem>}"
+    openssl x509 -in "$ca" -noout -ext basicConstraints | grep -q 'CA:TRUE' || die "$ca is not a CA certificate"
+    anchor="$(aws rolesanywhere list-trust-anchors --query "trustAnchors[?name=='aprs-fleet-station'].trustAnchorArn | [0]" --output text)"
+    if [ -z "$anchor" ] || [ "$anchor" = None ]; then
+      anchor="$(aws rolesanywhere create-trust-anchor --name aprs-fleet-station --enabled \
+        --source "sourceType=CERTIFICATE_BUNDLE,sourceData={x509CertificateData=$(sed '/-----/d' "$ca" | tr -d '\n')}" \
+        --query trustAnchor.trustAnchorArn --output text)"
+    fi
+    fleetpy render-policy station-trust-rolesanywhere --trust-anchor-arn "$anchor" --out build/policies/station-trust.json ;;
+  *) die "usage: $0 ec2 | rolesanywhere <rolesanywhere-ca.pem>" ;;
+esac
+
+if aws iam get-role --role-name "$ROLE" >/dev/null 2>&1; then
+  aws iam update-assume-role-policy --role-name "$ROLE" --policy-document file://build/policies/station-trust.json
+else
+  aws iam create-role --role-name "$ROLE" --max-session-duration 3600 \
+    --assume-role-policy-document file://build/policies/station-trust.json >/dev/null
+fi
+aws iam put-role-policy --role-name "$ROLE" --policy-name APRSFleetStation --policy-document file://build/policies/station.json
+
+if [ "$mode" = ec2 ]; then
+  aws iam get-instance-profile --instance-profile-name APRSFleetStationProfile >/dev/null 2>&1 \
+    || aws iam create-instance-profile --instance-profile-name APRSFleetStationProfile >/dev/null
+  aws iam add-role-to-instance-profile --instance-profile-name APRSFleetStationProfile --role-name "$ROLE" 2>/dev/null || true
+  echo "Attach instance profile APRSFleetStationProfile to the station instance (IMDSv2 required)."
+else
+  profile="$(aws rolesanywhere list-profiles --query "profiles[?name=='aprs-fleet-station'].profileArn | [0]" --output text)"
+  if [ -z "$profile" ] || [ "$profile" = None ]; then
+    profile="$(aws rolesanywhere create-profile --name aprs-fleet-station --enabled --duration-seconds 3600 \
+      --role-arns "arn:aws:iam::${ACCOUNT_ID}:role/${ROLE}" --query profile.profileArn --output text)"
+  fi
+  printf 'Add to station.env:\nRA_TRUST_ANCHOR_ARN=%s\nRA_PROFILE_ARN=%s\nRA_ROLE_ARN=arn:aws:iam::%s:role/%s\n' "$anchor" "$profile" "$ACCOUNT_ID" "$ROLE"
+fi

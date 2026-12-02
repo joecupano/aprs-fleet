@@ -1,16 +1,18 @@
-#!/bin/bash 
-cd "$(dirname "$0")" || exit 1   # run from the repo root, wherever it lives
-source ./env.sh
-
+#!/bin/bash
 #
 # 4.5 Thing groups (deployment rings)
-# What and why: two groups. New software goes to the small canary group APRS-Ring0 first,
-# and to APRS-Ring1 (everything else) once it has proven itself. A device belongs to
-# exactly one of these groups.
+# New software goes to the small canary group APRS-Ring0 first, and to APRS-Ring1
+# (everything else) once it has proven itself. A device belongs to exactly one
+# of these groups; enrollment refuses to change an existing association.
 #
-
 # WORKSTATION
-aws iot create-thing-group --thing-group-name APRS-Ring0 \
-  --thing-group-properties thingGroupDescription="Canary APRS receivers"
-aws iot create-thing-group --thing-group-name APRS-Ring1 \
-  --thing-group-properties thingGroupDescription="Production APRS receivers"
+set -euo pipefail
+cd "$(dirname "$0")" || exit 1
+source lib/common.sh
+load_env
+create_group() {
+  aws iot describe-thing-group --thing-group-name "$1" >/dev/null 2>&1 && { log "$1 exists"; return; }
+  aws iot create-thing-group --thing-group-name "$1" --thing-group-properties thingGroupDescription="$2"
+}
+create_group APRS-Ring0 "Canary APRS receivers"
+create_group APRS-Ring1 "Production APRS receivers"

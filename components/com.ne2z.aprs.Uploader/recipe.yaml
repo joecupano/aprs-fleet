@@ -1,6 +1,6 @@
 RecipeFormatVersion: "2020-01-25"
 ComponentName: com.ne2z.aprs.Uploader
-ComponentVersion: "1.0.0"
+ComponentVersion: "1.1.0"
 ComponentDescription: Uploads Direwolf CSV logs to S3 using TES credentials.
 ComponentPublisher: NE2Z
 ComponentDependencies:
@@ -22,15 +22,16 @@ Manifests:
       os: linux
     Lifecycle:
       Install:
-        RequiresPrivilege: true
+        # Unprivileged prerequisite check; python3-boto3 comes from the host baseline.
+        RequiresPrivilege: false
         Script: |
-          export DEBIAN_FRONTEND=noninteractive
-          apt-get update && apt-get install -y python3-boto3
+          python3 -c 'import boto3' || { echo "python3-boto3 not installed: apply the host baseline (ops/patch.sh)"; exit 1; }
       Run:
+        RequiresPrivilege: false   # runs as the unprivileged ggc_user
         Script: >-
           python3 -u {artifacts:path}/uploader.py
           --bucket {configuration:/Bucket} --prefix {configuration:/Prefix}
           --logdir {configuration:/LogDir} --interval {configuration:/IntervalSec}
           --retention-days {configuration:/RetentionDays} --state {work:path}/state.json
     Artifacts:
-      - URI: s3://ART_BUCKET/com.ne2z.aprs.Uploader/1.0.0/uploader.py
+      - URI: s3://ART_BUCKET/com.ne2z.aprs.Uploader/1.1.0/uploader.py

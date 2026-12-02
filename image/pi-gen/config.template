@@ -1,0 +1,17 @@
+# pi-gen config for the APRS receiver image. Rendered by image/build-pi-gen.sh.
+IMG_NAME="@IMG_NAME@"
+RELEASE="bookworm"
+DEPLOY_COMPRESSION="xz"
+STAGE_LIST="stage0 stage1 stage2 stage-aprs"
+TARGET_HOSTNAME="aprs-pi"
+LOCALE_DEFAULT="en_US.UTF-8"
+KEYBOARD_KEYMAP="us"
+KEYBOARD_LAYOUT="English (US)"
+TIMEZONE_DEFAULT="Etc/UTC"
+# The only account is iot-manager, key-only (no FIRST_USER_PASS), and its only
+# key is the management station's (accepted from localhost/tunnel only).
+FIRST_USER_NAME="iot-manager"
+DISABLE_FIRST_BOOT_USER_RENAME=1
+ENABLE_SSH=1
+PUBKEY_SSH_FIRST_USER="@STATION_KEY@"
+PUBKEY_ONLY_SSH=1

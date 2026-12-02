@@ -1,6 +1,29 @@
-# Claim certificate + key let any device join the fleet: never commit
-device/claim-certs/
+# Downloaded installer (pinned by device/artifacts.lock, which IS committed)
+device/artifacts/
+
+# Generated locally; may contain account IDs, ARNs or device identities
+env.sh
+build/
+iam/
+iot/
+enrollments/
+ssh/
+rotations/
+patches/
+retirements/
+releases/*.history
+releases/*.canary-ok
+releases/deploy.sh
+*.csr
+*.pem.crt
+*.key
 
 # AWS CLI installer leftovers from 1_install_aws-cli.sh
 awscliv2.zip
 aws/
+
+# Station configuration copied locally (contains account IDs)
+/station.env
+
+# Python bytecode
+__pycache__/

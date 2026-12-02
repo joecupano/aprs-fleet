@@ -1,0 +1,34 @@
+{
+  "targetArn": "arn:aws:iot:{{AWS_REGION}}:{{ACCOUNT_ID}}:thinggroup/{{RING}}",
+  "deploymentName": "aprs-{{RING}}-{{RELEASE}}",
+  "components": {
+    "aws.greengrass.NucleusLite": {"componentVersion": "{{NUCLEUS_VERSION}}"},
+    "aws.greengrass.SecureTunneling": {"componentVersion": "{{SECTUNNEL_VERSION}}"},
+    "aws.greengrass.SystemLogForwarder": {"componentVersion": "{{LOGFWD_VERSION}}"},
+    "com.ne2z.aprs.Receiver": {
+      "componentVersion": "{{RX_VERSION}}",
+      "configurationUpdate": {"merge": {"MyCall": "{{MYCALL}}", "Gain": "42", "PPM": "0"}}
+    },
+    "com.ne2z.aprs.Uploader": {
+      "componentVersion": "{{UP_VERSION}}",
+      "configurationUpdate": {"merge": {"Bucket": "{{DATA_BUCKET}}", "Prefix": "aprs", "IntervalSec": "300"}}
+    }
+  },
+  "deploymentPolicies": {
+    "failureHandlingPolicy": "ROLLBACK",
+    "componentUpdatePolicy": {"timeoutInSeconds": 60, "action": "NOTIFY_COMPONENTS"},
+    "configurationValidationPolicy": {"timeoutInSeconds": 60}
+  },
+  "iotJobConfiguration": {
+    "jobExecutionsRolloutConfig": {
+      "exponentialRate": {"baseRatePerMinute": 2, "incrementFactor": 2.0,
+                          "rateIncreaseCriteria": {"numberOfSucceededThings": 2}},
+      "maximumPerMinute": 20
+    },
+    "abortConfig": {"criteriaList": [
+      {"failureType": "FAILED", "action": "CANCEL", "thresholdPercentage": 20, "minNumberOfExecutedThings": 2}
+    ]},
+    "timeoutConfig": {"inProgressTimeoutInMinutes": 30}
+  },
+  "tags": {"fleet": "aprs", "release": "{{RELEASE}}", "ring": "{{RING}}", "actor": "{{APRS_ACTOR}}"}
+}

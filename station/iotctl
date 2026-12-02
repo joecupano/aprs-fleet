@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# iotctl: the only way people administer the fleet. Run as /usr/local/bin/iotctl,
+# which executes this as the iot-manager service account through sudo. Only
+# members of the iot-management group may do that (sudoers); every command is
+# written to /var/log/iot-fleet/audit.log and syslog with the person's account.
+#
+#   iotctl token create [--expires-days N] [--note TEXT] > /media/<you>/bootfs/iot-enroll.token
+#   iotctl token list | revoke <id> | purge
+#   iotctl enroll queue | show <thing|token> | approve <thing|token> <ring> [--approve-production]
+#                 reject <thing|token> --reason TEXT | verify <thing> | status <thing>
+#   iotctl release prepare|publish-release|render|deploy|verify-canary|status|history|cancel ...
+#   iotctl patch detect|scan|apply|reboot|verify ...
+#   iotctl rotate inventory|start|verify|finalize|rollback|revoke ...
+#   iotctl retire <thing> [--apply --confirm <thing>]
+#   iotctl tunnel ssh <thing> | list [<thing>] | close <tunnel-id>
+#   iotctl status <thing> | data <thing> | health <thing>
+#   iotctl endpoints                 look up the IoT endpoints (after AWS bootstrap)
+#   iotctl image pin-greengrass <version> <deb-url> <sha256> [--package NAME] | bundle
+#   iotctl policy render
+#   iotctl audit [N]                 last N audit entries
+set -euo pipefail
+umask 077
+
+FLEET="${IOTCTL_FLEET:-$(cd "$(dirname "$0")/.." && pwd)}"
+STATE="${IOTCTL_STATE:-/var/lib/iot-fleet}"
+ENVF="${IOTCTL_ENV:-/etc/iot-fleet/station.env}"
+AUDIT="${IOTCTL_AUDIT_LOG:-/var/log/iot-fleet/audit.log}"
+SVC_USER="${IOTCTL_SERVICE_USER:-iot-manager}"
+GROUP=iot-management
+
+die() { echo "iotctl: $*" >&2; exit 1; }
+usage() { sed -n '2,23s/^# \{0,1\}//p' "$0"; exit 2; }
+
+# ---- who is acting
+[ "$(id -un)" = "$SVC_USER" ] || die "run 'iotctl' (it switches to $SVC_USER through sudo); do not call this file directly"
+ACTOR="${SUDO_USER:-}"
+[[ "$ACTOR" =~ ^[a-z_][a-z0-9_.-]{0,31}$ ]] || die "must be invoked through sudo by a named person"
+[ "$ACTOR" != root ] && [ "$ACTOR" != "$SVC_USER" ] || die "use your own account, not $ACTOR"
+id -nG "$ACTOR" 2>/dev/null | tr ' ' '\n' | grep -qx "$GROUP" || die "$ACTOR is not a member of $GROUP"
+
+audit() {
+  local line
+  line="$(date -u +%Y-%m-%dT%H:%M:%SZ) actor=$ACTOR pid=$$ $*"
+  printf '%s\n' "$line" >> "$AUDIT" 2>/dev/null || echo "iotctl: WARNING: cannot write $AUDIT" >&2
+  logger -t iotctl -p authpriv.notice -- "$line" 2>/dev/null || true
+}
+quote() { local a out=""; for a in "$@"; do out+=" $(printf '%q' "$a")"; done; printf '%s' "${out# }"; }
+
+# ---- clean, fixed environment for everything below
+export APRS_ACTOR="$ACTOR" APRS_STATE_DIR="$STATE" APRS_ENV_FILE="$ENVF"
+export HOME="$STATE" AWS_CONFIG_FILE="$STATE/.aws/config" AWS_SHARED_CREDENTIALS_FILE=/dev/null
+export AWS_PROFILE=iot-fleet AWS_SDK_LOAD_CONFIG=1
+export PATH="/usr/local/bin:/usr/bin:/bin"
+# IOTCTL_* overrides exist for tests only; sudo env_reset removes them in production.
+[ -z "${IOTCTL_TEST_PATH:-}" ] || export PATH="$IOTCTL_TEST_PATH:$PATH"
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+cd "$STATE"
+python3 -I "$FLEET/lib/stationlib.py" check-creds "$STATE/.aws" >/dev/null || die "refusing to run with stored AWS keys"
+
+cmd="${1:-}"; shift || true
+ops() { "$FLEET/ops/$1.sh" "${@:2}"; }
+enrollpy() { IOT_MQTT_PASSWD="${IOT_MQTT_PASSWD:-/etc/iot-fleet/mqtt/passwd}" python3 -I "$FLEET/lib/enrollsvc.py" "$@"; }
+
+run() {
+  local rc=0
+  audit "start cmd=$(quote "$cmd" "$@")"
+  "$@" || rc=$?
+  audit "end cmd=$cmd rc=$rc"
+  return "$rc"
+}
+
+case "$cmd" in
+  token)
+    sub="${1:-}"; shift || true
+    case "$sub" in
+      create)
+        # The secret goes only to this person's terminal/file; never to the audit log.
+        run enrollpy token-create "$@" ;;
+      list) run enrollpy token-list ;;
+      revoke) run enrollpy token-revoke "$@" ;;
+      purge) run enrollpy token-purge ;;
+      *) usage ;;
+    esac ;;
+  enroll)   run ops enroll "$@" ;;
+  release)  run ops release "$@" ;;
+  patch)    run ops patch "$@" ;;
+  rotate)   run ops rotate "$@" ;;
+  retire)   run ops retire "$@" ;;
+  tunnel)   run ops tunnel "$@" ;;
+  status|data|health) run ops status "$cmd" "$@" ;;
+  endpoints) run ops endpoints "$@" ;;
+  image)    run ops image "$@" ;;
+  policy)   run ops policy "$@" ;;
+  audit)
+    n="${1:-50}"; [[ "$n" =~ ^[0-9]{1,5}$ ]] || die "audit [N]"
+    tail -n "$n" "$AUDIT" ;;
+  ""|help|-h|--help) usage ;;
+  *) audit "denied cmd=$(quote "$cmd" "$@")"; die "unknown command '$cmd' (see: iotctl help)" ;;
+esac

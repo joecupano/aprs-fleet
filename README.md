@@ -1,194 +1,282 @@
 # APRS Fleet
 
-A fleet of Raspberry Pi APRS receivers managed with **AWS IoT Greengrass v2**. Each Pi listens on 144.390 MHz with an RTL-SDR dongle, decodes packets with Direwolf, and uploads daily CSV logs to Amazon S3. New Pis enroll automatically on first boot, and software updates roll out in stages from a small canary group to the whole fleet.
+A fleet of Raspberry Pi APRS receivers managed with **AWS IoT Greengrass nucleus lite**. Each Pi listens on 144.390 MHz with an RTL-SDR dongle, decodes packets with Direwolf, and uploads daily CSV logs to Amazon S3.
+
+A single **management station** is the control point and the Pis' only trusted peer. Administrators log in to their own accounts on the station and run `iotctl`. People never hold AWS credentials or device keys.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  subgraph Pi["Raspberry Pi (Greengrass core device)"]
-    SDR[RTL-SDR dongle] --> RX["com.ne2z.aprs.Receiver<br/>rtl_fm | direwolf"]
-    RX -->|daily CSV logs<br/>/var/lib/aprs/logs| UP["com.ne2z.aprs.Uploader<br/>uploader.py"]
-    TES[TokenExchangeService] -.->|temporary credentials| UP
+  subgraph Pi["Raspberry Pi (Greengrass nucleus lite)"]
+    FB[iot-firstboot] -.->|first boot only| ENR
+    RX["Receiver<br/>rtl_fm | direwolf"] --> UP[Uploader]
+    ST[SecureTunneling] -.-> SSHD["sshd (localhost)<br/>iot-manager"]
+    FW[[nftables: inbound dropped<br/>outbound to station only]]
   end
-  UP -->|HTTPS| S3[("S3 data bucket<br/>aprs/thing=…/dt=…/")]
-  Pi <-->|MQTT / TLS| IOT[AWS IoT Core + Greengrass]
-  Pi -->|logs| CW[CloudWatch Logs]
-  Pi <-->|patching| SSM[Systems Manager]
+  subgraph S["Management station"]
+    ENR["enrollment<br/>MQTT/TLS :8884"]
+    GW["DNS · NTP<br/>TLS pass-through :443/8443/8883"]
+    CTL["iotctl<br/>(iot-management group → iot-manager)"]
+  end
+  Pi -->|all traffic| GW
+  GW -->|end-to-end TLS, unchanged| AWS[(AWS IoT Core · Greengrass · S3 · CloudWatch)]
+  CTL -->|short-lived role credentials| AWS
+  CTL -->|SSH inside IoT secure tunnel| AWS
+  Admin((administrator)) -->|own account| CTL
 ```
 
-- **Receiver:** pipes `rtl_fm` into Direwolf (receive-only, no TX, no network ports) and writes one log file per day in UTC.
-- **Uploader:** every 5 minutes, uploads any log that has changed to `s3://<data-bucket>/aprs/thing=<thing>/dt=<YYYY-MM-DD>/<thing>_<YYYY-MM-DD>.csv`. It deletes local copies after 7 days, but only once they are safely in S3.
-- **No AWS keys on devices:** each Pi uses its own X.509 certificate. The IoT credentials provider exchanges it for short-lived credentials for a tightly scoped IAM role.
-- **Zero-touch enrollment (fleet provisioning by claim):** every Pi starts with one shared *claim certificate* that can only ask for a real identity. On first boot it receives its own certificate, is registered as `aprs-pi-<last 8 of SoC serial>`, joins a deployment group, and then shreds the claim certificate.
-- **Staged rollouts:** `APRS-Ring0` (canary) gets releases first and `APRS-Ring1` (production) gets them after. A deployment rolls out gradually, aborts if 20% of devices fail, and rolls back automatically on failure.
-- **Operations:** the Greengrass LogManager ships device and component logs to CloudWatch. The SSM Agent registers each Pi as a hybrid managed node for OS patching.
+- **Receiver:** pipes `rtl_fm` into Direwolf (receive-only: no TX, no network ports) and writes one log file per UTC day.
+- **Uploader:** every 5 minutes, uploads changed logs to `s3://<data-bucket>/aprs/thing=<thing>/dt=<YYYY-MM-DD>/<thing>_<YYYY-MM-DD>.csv`.
+- **First boot:** the Pi generates its device key, CSR and SSH host key locally; the keys never leave it. It connects to the station over MQTT/TLS (station CA pinned in the image) using the one-time token on its SD card's boot partition, and waits.
+  - Nothing happens in AWS until an `iot-management` member approves the request and picks the ring.
+  - The Pi then receives its certificate, starts Greengrass, and is managed only through tunnels opened from the station.
+- **The station is the Pi's only network peer.** The Pi firewall drops all inbound traffic and allows outbound traffic only to the station. The station serves the Pi's DNS, NTP and enrollment, and passes TLS through to the allow-listed AWS endpoints Greengrass needs.
+  - AWS traffic stays end-to-end TLS between Pi and AWS, so the station can route it but cannot read or forge it.
+- **One account on the Pi:** `iot-manager`. It is key-only, and its only key is the station's, accepted only from localhost (that is, through a secure tunnel).
+- **One service account on the station:** `iot-manager`. It holds every secret and the AWS role. People use it only through `iotctl`; `sudo` restricts that to the `iot-management` group, and every command is audited with the person's account name.
+- **Pinned, staged releases:** a release manifest pins all five component versions. It is deployed unchanged to `APRS-Ring0` (canary), verified, then deployed to `APRS-Ring1` (production).
 
 ## Repository layout
 
 ```
 aprs-fleet/
-├── 1_…sh … 22_…sh            # setup steps, run in numeric order (see below)
-├── components/
-│   ├── com.ne2z.aprs.Receiver/   recipe.yaml, run-receiver.sh
-│   └── com.ne2z.aprs.Uploader/   recipe.yaml, uploader.py
-├── device/                   # copied to each Pi
-│   ├── bootstrap.sh          # installs Greengrass and enrolls the device
-│   ├── config.yaml.tmpl      # Greengrass init config (filled in by bootstrap.sh)
-│   ├── fleet.env             # account endpoints (generated by step 9)
-│   └── claim-certs/          # claim cert + key (generated by step 12, NEVER commit)
-├── pi-setup/                 # commands to run on the Pi
-│   ├── run-bootstrap.sh
-│   └── aprs_check.sh
-└── Project-layout.md
+├── 1_…sh 2_ 3_ 4_ 5_ 7_ 8_ 11_   # AWS bootstrap (one-time, AWS account administrator)
+├── station/
+│   ├── install.sh            # installs/updates the management station (root)
+│   ├── iotctl                # the administration command (runs as iot-manager)
+│   └── station.env.example   # station configuration template
+├── ops/                      # what iotctl runs: release, enroll, patch, rotate, retire, tunnel, status, image ...
+├── lib/                      # shell helpers, fleetlib.py (policies, deployments),
+│                             # enrollsvc.py (tokens, queue, MQTT listener), stationlib.py (station config)
+├── device/host-prep.sh       # the Pi baseline: account, firewall, sshd, first-boot agent, helpers
+├── image/                    # optional pi-gen build from the station's image bundle
+├── components/               # Greengrass components (Receiver 1.1.0, Uploader 1.1.0)
+├── deployments/ring.template.json
+├── pi-setup/aprs_check.sh    # checks to run on a Pi through `iotctl tunnel ssh`
+├── tests/                    # tests/run.sh: everything, with fake AWS/ssh/localproxy
+└── docs/OPERATIONS.md        # image builds, recovery, sandbox acceptance sequence
 ```
 
-Running the scripts also creates `env.sh`, `iam/`, `iot/`, `deployments/` and `releases/`.
+On the station: code in `/opt/iot-fleet` (read-only), state and secrets in `/var/lib/iot-fleet` (iot-manager only), configuration in `/etc/iot-fleet`, audit log in `/var/log/iot-fleet/audit.log`.
 
 ## Prerequisites
 
-**Workstation:** Linux, macOS or WSL2 with `bash`, `curl`, `unzip`, `jq` and `envsubst` (from the `gettext` package).
+- **Management station:** a Debian 12 or Ubuntu 22.04+ host, either an EC2 instance or an on-premises VM, with:
+  - outbound HTTPS to AWS, and reachable by the Pis
+  - AWS CLI v2 and AWS IoT [`localproxy`](https://github.com/aws-samples/aws-iot-securetunneling-localproxy) in `/usr/local/bin`
+  - for an on-premises VM: [`aws_signing_helper`](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html) in `/usr/local/bin`
 
-**AWS:** an account with IAM Identity Center (SSO) set up and a user with `AdministratorAccess`. The scripts default to `us-east-1`; to use another region, change `AWS_REGION` in `env.sh`.
+  `install.sh` installs mosquitto, nginx (stream module), dnsmasq, chrony and python3-paho-mqtt.
+- **Network:** at first boot and afterwards, the Pis reach the station on TCP 443, 8443, 8883 and 8884 and UDP 53 and 123. Restrict these to the Pi networks (`PI_NETWORKS`) in your firewall or security group.
+- **AWS bootstrap:** an account administrator with short-lived IAM Identity Center credentials, needed once for the bootstrap steps. After that, no person needs AWS credentials.
+- **Each receiver:** Raspberry Pi with 64-bit Raspberry Pi OS (Bookworm), an RTL-SDR dongle and a 2 m antenna. No keyboard, console or SSH access is needed.
 
-**Each receiver:**
-- Raspberry Pi running **64-bit** Raspberry Pi OS. The Receiver recipe targets `aarch64`.
-- RTL-SDR USB dongle and a 2 m antenna.
-- Internet access. The clock is synced over NTP during bootstrap, and TLS fails until it is.
+## Clean checkout
+
+```bash
+git clone <repo-url> aprs-fleet && cd aprs-fleet
+tests/run.sh                     # all local checks; no AWS, network or Pi needed
+```
+
+Every script the docs invoke is committed executable (Git mode `100755`). On a filesystem that drops executable bits, run scripts with `bash <script>`. Maintainers change modes with `git update-index --chmod=+x <file>`.
 
 ## Setup
 
-Run each script from the repo root, in order. Every script moves to its own folder and loads `env.sh`, so you can run it from anywhere.
+### 1. AWS bootstrap (one-time, AWS account administrator)
 
-### 1. Workstation and cloud foundation (one-time)
-
-| Step | Script | What it does |
-|---|---|---|
-| 1 | `1_install_aws-cli.sh` | Installs AWS CLI v2 |
-| 2 | `2_configure_credentials.sh` | `aws configure sso` (interactive) to set up the `aprs` profile |
-| 3 | `3_create_folder-n-environment.sh` | Creates the working folders and `env.sh` (resource names) |
-| 4 | `4_create_s3-buckets-n-policy.sh` | Creates the data and artifact buckets: private, encrypted, versioned, HTTPS-only. CSVs move to Glacier IR after 90 days |
-| 5 | `5_create-token-exchange-role-n-alias.sh` | Creates the Token Exchange IAM role and IoT role alias |
-| 6 | `6_create_ssm-service-role.sh` | Creates the Systems Manager service role |
-| 7 | `7_create_iot-core-device-policy.sh` | Creates the IoT policy attached to every device certificate |
-| 8 | `8_create_iot-deployment-groups.sh` | Creates the `APRS-Ring0` and `APRS-Ring1` thing groups |
-| 9 | `9_show_iot-endpoints.sh` | Looks up the IoT endpoints and writes `device/fleet.env` |
-
-### 2. Fleet provisioning (one-time)
+Run from a checkout with short-lived SSO credentials (`./2_configure_credentials.sh`, or AWS CloudShell).
 
 | Step | Script | What it does |
 |---|---|---|
-| 10 | `10_create_provisioning-role.sh` | Creates the IAM role IoT uses to register devices |
-| 11 | `11_create_provisioning-template.sh` | Creates the template that defines a newly enrolled Pi |
-| 12 | `12_claim_certificate-and-policy.sh` | Creates the claim certificate in `device/claim-certs/`, restricted to the enrollment topics |
+| 1 | `./1_install_aws-cli.sh` | Installs AWS CLI v2 |
+| 2 | `./2_configure_credentials.sh` | `aws configure sso` for the bootstrap session |
+| 3 | `./3_create_folder-n-environment.sh` | Writes `env.sh` (resource names) |
+| 4 | `./4_create_s3-buckets-n-policy.sh` | Data and artifact buckets: public access blocked, encrypted, versioned, HTTPS-only, no device writes to artifacts; verified after each run |
+| 5 | `./5_create-token-exchange-role-n-alias.sh` | Device role (uploads only under the device's own `aprs/thing=<thing>/`) and IoT role alias |
+| 7 | `./7_create_iot-core-device-policy.sh` | Scoped IoT policy `APRSCoreDevicePolicy`, bound to each device's own thing |
+| 8 | `./8_create_iot-deployment-groups.sh` | `APRS-Ring0` (canary) and `APRS-Ring1` (production) |
+| 11 | `./11_create_station-role.sh ec2` or `./11_create_station-role.sh rolesanywhere <ca.pem>` | The station's role `APRSFleetStationRole` with the least-privilege policy `build/policies/station.json`, reached through an EC2 instance profile or IAM Roles Anywhere. No access keys are created |
 
-### 3. Publish the components
+Run `ops/policy.sh render` to inspect every policy offline.
 
-| Step | Script | What it does |
-|---|---|---|
-| 13 | `13_package-version-helper.sh` | Writes `releases/r1.env` (your component versions) and `releases/aws-latest.sh` |
-| 14 | `14_publish_the-components.sh` | Uploads the artifacts to S3 and registers the recipes with Greengrass |
-
-### 4. Enroll a Pi
-
-On the workstation:
+### 2. Install the management station (root on the station)
 
 ```bash
-./15_copy_files-to-py.sh pi@192.168.1.50
+cp station/station.env.example station.env     # fill in names, STATION_HOST, STATION_PI_IP, PI_NETWORKS, CRED_MODE
+sudo station/install.sh --env station.env
+# Roles Anywhere only: give /etc/iot-fleet/rolesanywhere-ca.pem to the AWS admin for step 11,
+# put the printed RA_* ARNs into station.env, and run install.sh again.
+sudo usermod -aG iot-management alice          # each administrator, with their own account
+iotctl endpoints                               # (as alice) record the IoT endpoints
 ```
 
-On the Pi, run the commands from `pi-setup/run-bootstrap.sh`, which enroll the Pi into `APRS-Ring0`:
+- **Removing someone** is one step: `sudo gpasswd -d alice iot-management`. Nothing on the Pis changes.
+- **Re-running** `install.sh` is safe and keeps the CA, keys, tokens and state.
+
+### 3. Build the image (per station; again when the baseline or Greengrass changes)
 
 ```bash
-sudo mv /tmp/aprs-bootstrap /opt/aprs-bootstrap
-sudo chmod -R go-rwx /opt/aprs-bootstrap
-sudo bash /opt/aprs-bootstrap/bootstrap.sh APRS-Ring0
-sudo systemctl status greengrass --no-pager     # expect "active (running)"
+iotctl image pin-greengrass 2.2.0 <deb-url> <sha256-from-the-release-page>
+iotctl image bundle > aprs-image-bundle.tar    # host-prep.sh, station.conf, station CA, station key, pinned .deb; no secrets
 ```
 
-`bootstrap.sh` sets the hostname and UTC timezone, installs Java and the Greengrass nucleus, provisions the device, and removes the claim material. It prints `SUCCESS: aprs-pi-xxxxxxxx enrolled into APRS-Ring0`. To enroll straight into production, run `sudo bash bootstrap.sh APRS-Ring1` instead.
+- **Default:** apply the bundle on a build Pi and capture the card. Steps are in [docs/OPERATIONS.md](docs/OPERATIONS.md#building-the-sd-card-image).
+- **Optional:** `PIGEN_REF=<tag> image/build-pi-gen.sh --bundle aprs-image-bundle.tar` for a reproducible pi-gen build.
 
-Check from the workstation:
+The image has a single account, `iot-manager`, which accepts only the station's key. Its firewall allows only the station. It contains no per-device identity and no token.
+
+### 4. Prepare and publish release r1
 
 ```bash
-./16_check-iot-enrollment.sh
+iotctl release prepare r1 --mycall N0CALL-10   # pins all five versions; AWS versions resolved once
+iotctl release publish-release r1              # recipe checks, upload, register, wait for DEPLOYABLE
+iotctl release render APRS-Ring0 r1            # inspect build/deploy-APRS-Ring0-r1.json (no AWS)
 ```
 
-### 5. Deploy
-
-| Step | Script | What it does |
-|---|---|---|
-| 17 | `17_create_deployment-template.sh` | Writes `deployments/ring.json.tmpl` (components, rollout and rollback policy) |
-| 18 | `18_deployment-helper.sh` | Writes `releases/deploy.sh`, which defines `deploy_ring` |
-| 19 | `19_first-deployment.sh` | Deploys release `r1` to `APRS-Ring0` |
-| 20 | `20_first-deployment-progress.sh <thing>` | Shows deployment and component status for one Pi |
-
-Set your callsign-SSID for the deployment with `MYCALL=N0CALL-10 ./19_first-deployment.sh`.
-
-### 6. Verify end to end
-
-Wait 10–15 minutes after the deployment succeeds, then run:
+### 5. Enroll Pis
 
 ```bash
-./21_check_s3-data-published.sh aprs-pi-1a2b3c4d   # lists S3 objects and prints today's CSV
-./22_check_health-logs.sh       aprs-pi-1a2b3c4d   # device status and CloudWatch logs
+# For each SD card, after flashing the image (the token is shown only once):
+iotctl token create --note "rack 2, card 7" > /media/$USER/bootfs/iot-enroll.token
+# Boot the Pi. It generates its keys and asks to be enrolled. Then on the station:
+iotctl enroll queue                            # thing, token, SSH host key fingerprint, OS, last seen
+iotctl enroll show aprs-pi-1a2b3c4d
+iotctl enroll approve aprs-pi-1a2b3c4d APRS-Ring0     # ◀ APPROVAL POINT: type aprs-pi-1a2b3c4d:APRS-Ring0
+iotctl enroll verify aprs-pi-1a2b3c4d          # after the Pi picked up its certificate (≤ ~10 min)
 ```
 
-On the Pi, `pi-setup/aprs_check.sh` lists useful checks: `rtl_test -t` and the component logs under `/greengrass/v2/logs/`.
+- **Tokens:** single-use and expire after 14 days by default (`--expires-days`). The station keeps only hashes. The Pi moves the token off the boot partition at first start and destroys it once enrolled.
+- **Approval:**
+  - shows who created the token and its note, so you can match the request to the card you flashed
+  - issues the certificate from the Pi's CSR, binds it exclusively to the thing, adds the thing to the ring, and pins the Pi's SSH host key
+  - releases the certificate to the Pi
+- **Refusals:** a request whose thing name is already in use, already in another group, or claimed by two tokens is refused or held as a conflict. `iotctl enroll reject <thing|token> --reason …` closes a request and revokes its token.
+- **Production:** enrolling directly into `APRS-Ring1` also requires `--approve-production`.
+- **Retries:** an interrupted approval is safe to re-run; it never creates a second active certificate.
+
+### 6. First deployment and checks
+
+```bash
+iotctl release deploy APRS-Ring0 r1            # ◀ APPROVAL POINT
+iotctl status aprs-pi-1a2b3c4d                 # deployments and installed components
+iotctl data   aprs-pi-1a2b3c4d                 # S3 objects and today's CSV (after 10-15 minutes)
+iotctl health aprs-pi-1a2b3c4d                 # core device status and recent logs
+```
 
 ## Releasing a new version
 
-1. Edit the component. In its `recipe.yaml`, bump `ComponentVersion` **and** the version in the artifact `URI`.
-2. Publish it:
-   ```bash
-   source ./env.sh && source releases/publish.sh
-   publish_component com.ne2z.aprs.Receiver 1.1.0
-   ```
-3. Create a release file, e.g. `releases/r2.env`:
-   ```bash
-   RX_VERSION=1.1.0
-   UP_VERSION=1.0.0
-   ```
-   To pin the AWS component versions too, add `NUCLEUS_VERSION`, `TES_VERSION`, `LOGMGR_VERSION` and `SSMAGENT_VERSION`. If you don't, the latest versions are looked up.
-4. Deploy to the canary group, check it, then deploy to production:
-   ```bash
-   source releases/deploy.sh
-   MYCALL=N0CALL-10 deploy_ring APRS-Ring0 r2
-   # verify with steps 20–22, then:
-   MYCALL=N0CALL-10 deploy_ring APRS-Ring1 r2
-   ```
+1. **Change the component.** Bump `ComponentVersion` and the artifact `URI` together. Published versions are immutable; `publish` never overwrites a registered version's artifacts. If the change needs a new OS package or host setting, change `device/host-prep.sh` and roll it out with `iotctl patch` first. Recipes only check their prerequisites.
+2. **Prepare and publish:** run `iotctl release prepare r2 --mycall N0CALL-10`, then `iotctl release publish-release r2`.
+3. **Canary:** `iotctl release deploy APRS-Ring0 r2` ◀ APPROVAL POINT.
+4. **Promotion checks:** `iotctl release verify-canary r2 <canary-thing>`. All of these must hold:
+   - the thing is in `APRS-Ring0` only
+   - the deployment `SUCCEEDED`
+   - all five components match the manifest, and none is broken
+   - the core device is `HEALTHY`
+   - a fresh S3 upload exists since the deployment
+5. **Production:** `iotctl release deploy APRS-Ring1 r2` ◀ APPROVAL POINT. This is refused without a canary pass for this exact manifest.
 
-Greengrass versions are immutable. To change a component, publish a new version; don't republish an existing one.
+Manifests are sha256-locked. Malformed or missing values stop before any AWS call. Deployments, canary verifications and the deployment history record the person who ran them.
+
+### Rollout, failure and rollback behavior
+
+These settings live in `deployments/ring.template.json`:
+
+- **Rollout rate:** 2 devices per minute, doubling after every 2 successes, up to 20 per minute.
+- **Abort:** the deployment is canceled when **20%** of executions fail, once at least **2** have run. With one or two canary Pis it may never trip, so `verify-canary` is the gate.
+- **Per-device rollback:** `failureHandlingPolicy: ROLLBACK` returns a failing device to its previous Greengrass component state.
+- **Cancel:** `iotctl release cancel <ring>` stops a rollout. Devices that already succeeded keep that release. To roll them back, redeploy the previous manifest: `iotctl release history APRS-Ring1`, then `iotctl release deploy APRS-Ring1 r1 --rollback`.
+- **What Greengrass rollback does not cover:** OS packages, firmware and the host baseline. Those change only through `iotctl patch`.
+- **Keep SecureTunneling:** every release must include `aws.greengrass.SecureTunneling`. It is the only management path to the Pis.
+
+## Operations
+
+All commands run as `iotctl …` from your own account on the station, and each one is audited.
+
+| Workflow | Commands | Approval / rollback points |
+|---|---|---|
+| **Enrollment tokens** | `iotctl token create [--expires-days N] [--note …]`, `token list`, `token revoke <id>`, `token purge` | The secret is printed once; the station stores only hashes. Revoking deletes the broker login |
+| **Patch the OS and baseline** | `iotctl patch detect\|scan\|apply\|reboot\|verify <thing> …` | Each command runs over one secure tunnel. `scan` changes nothing. A plan pins the OS target, the `host-prep.sh` sha256 and exact package versions. `apply` asks you to type `<thing>:<plan>`. Production requires a verified canary for the same plan. Reboots are explicit |
+| **Shell on a Pi** | `iotctl tunnel ssh <thing> [--minutes N]` | Opens a session as `iot-manager`, the Pi's only account, checking the pinned host key. The station key is used on your behalf, with no forwarding and no escape character. The tunnel closes on exit |
+| **Rotate a certificate** | `iotctl rotate start <thing>` → `rotate verify` → `rotate finalize` → `rotate verify` | The Pi makes the new key. If Greengrass doesn't reconnect, the Pi restores the previous pair itself. The old certificate stays ACTIVE until `finalize`, then INACTIVE (reversible); `rotate rollback` undoes. Use `rotate inventory` for expiry |
+| **Revoke on compromise** | `iotctl rotate revoke <thing> <cert-id>` | Immediate and irreversible |
+| **Retire a device** | `iotctl retire <thing>` (preview) → `iotctl retire <thing> --apply --confirm <thing>` | Revokes certificates, removes associations, ring membership and the core device, closes tunnels, unpins the host key and closes the enrollment record. Safe to re-run; S3 data is kept |
+| **Administrators** | `usermod -aG iot-management <user>` / `gpasswd -d <user> iot-management` (root) | Removing someone takes one step and needs no device change |
+| **Audit** | `iotctl audit [N]`, `/var/log/iot-fleet/audit.log`, syslog `iotctl` | Every command, with the person's account name. Tunnels, deployments and approvals are also tagged with it in AWS |
+
+Patching is supported on `raspios:12:aarch64` (`PATCH_TARGETS`).
 
 ## Configuration
 
-Defaults are set in each recipe. You can override any of them per deployment through `configurationUpdate` in `deployments/ring.json.tmpl`.
+Recipe defaults can be overridden per deployment in `deployments/ring.template.json`.
 
 | Component | Key | Default | Notes |
 |---|---|---|---|
 | Receiver | `Frequency` | `144.39M` | North American APRS frequency |
 | Receiver | `Gain` / `PPM` | `42` / `0` | Tune for your dongle |
 | Receiver | `DeviceIndex` | `0` | RTL-SDR index |
-| Receiver | `MyCall` | `N0CALL` | Set in the deployment from `MYCALL` |
-| Receiver | `LogDir` | `/var/lib/aprs/logs` | Shared with the Uploader |
-| Uploader | `Bucket` | — | Set in the deployment to `DATA_BUCKET` |
-| Uploader | `Prefix` | `aprs` | The IAM role only allows writes under `aprs/` |
+| Receiver | `MyCall` | `N0CALL` | From the manifest's `MYCALL` (validated callsign-SSID) |
+| Receiver | `LogDir` | `/var/lib/aprs/logs` | Created by the host baseline |
+| Uploader | `Bucket` | — | Set to `DATA_BUCKET` |
+| Uploader | `Prefix` | `aprs` | Must stay `aprs`: devices may write only `aprs/thing=<own thing>/` |
 | Uploader | `IntervalSec` | `300` | Upload check interval |
-| Uploader | `RetentionDays` | `7` | Days before local logs are deleted (only once uploaded) |
+| Uploader | `RetentionDays` | `7` | Local days kept (only once uploaded) |
+
+### Data layout and retention
+
+- **Object key:** `aprs/thing=<thing>/dt=<YYYY-MM-DD>/<thing>_<YYYY-MM-DD>.csv`. `<thing>` comes from Greengrass (`AWS_IOT_THING_NAME`).
+- **Versions:** each upload rewrites the day's object, and prior versions are kept for 30 days.
+- **Storage class:** current objects move to Glacier Instant Retrieval after 90 days and are kept indefinitely. Retirement never deletes data.
 
 ## Security notes
 
-- **Never commit `device/claim-certs/`.** `.gitignore` already excludes it. Anyone with the claim certificate can enroll a device into your fleet. If it leaks, deactivate it in IoT Core (its ARN is in `device/claim-certs/claim.arn`) and create a new one with step 12.
-- Devices can only read the artifact bucket and write under `aprs/` in the data bucket. Everything they can do in AWS is listed in `iam/tes-policy.json`.
-- The data bucket rejects non-HTTPS requests and blocks all public access.
-- Direwolf runs receive-only with its AGW and KISS network ports disabled.
+- **Device identity:** each Pi generates its EC P-256 key on first boot, and the key never leaves the Pi. The station sees only the CSR and the public certificate.
+- **Enrollment authorization:** a one-time, expiring token per SD card (hashes only on the station), plus human approval in the station queue. A serial number or claimed ring alone authorizes nothing.
+- **Network:** the Pi drops all inbound traffic and sends traffic only to the station. The station's DNS answers only AWS names and its own. The TLS pass-through accepts only the Pi networks and the allow-listed AWS hostnames, and it never terminates TLS.
+- **Trust anchors on the Pi:** the station CA (enrollment) and Amazon Root CA 1 (AWS, end to end), both from the image.
+- **Accounts:**
+  - On the Pi, `iot-manager` is the only login account: key-only, the station key only, from localhost only. Any other login-capable account is locked by the baseline and reported as drift.
+  - On the station, people have their own accounts and `iot-management` membership. Every secret belongs to `iot-manager` (`/var/lib/iot-fleet`, 0700).
+- **AWS credentials:** short-lived only, from an EC2 instance profile or IAM Roles Anywhere. `iotctl` refuses to run if any static key is configured.
+- **Least privilege:**
+  - `build/policies/station.json` (station role): no IAM, no policy authoring, SSH tunnels to `aprs-pi-*` only.
+  - `thing.json` and `tes.json` (devices): own topics, own S3 prefix, read-only artifacts.
+- **Components:** never run as root. Packages, udev rules and the log directory come from the baseline.
+
+## Testing
+
+```bash
+tests/run.sh
+```
+
+This runs, without AWS, network or Pi:
+- `bash -n` on every script, including the files embedded in `host-prep.sh`
+- Python compile checks
+- rendering of every deployment, policy and station configuration
+- `git diff --check`
+- these suites:
+
+| Suite | Covers |
+|---|---|
+| `tests/test_release.sh` | release manifests, rendering, publishing, canary gating |
+| `tests/test_enroll.sh` | queue approval, collisions, retries |
+| `tests/test_policies.sh` | device and station policy scope |
+| `tests/test_host_prep.sh` | Pi baseline, image stage |
+| `tests/test_station.sh` | station install, `iotctl` identity and audit |
+| `tests/test_lifecycle.sh` | patch, rotate, retire over a faked tunnel |
+| `tests/test_enrollsvc.py` | the full first-boot protocol between the real agent and the real station service, in-process |
+
+Live acceptance on a sandbox with two Pis: [docs/OPERATIONS.md](docs/OPERATIONS.md#sandbox-acceptance-sequence-two-pis).
 
 ## Troubleshooting
 
 | Symptom | Check |
 |---|---|
-| `Token has expired` from the AWS CLI | `aws sso login --profile aprs` |
-| Pi doesn't enroll | `sudo tail -n 100 /greengrass/v2/logs/greengrass.log`. Is the clock synced (`timedatectl`)? Does `fleet.env` contain real endpoints? |
-| `usb_claim_interface error` from `rtl_test` | The Receiver component is using the dongle. Stop Greengrass before testing by hand |
-| Deployment failed or rolled back | `./20_first-deployment-progress.sh <thing>`, then `/greengrass/v2/logs/com.ne2z.aprs.*.log` on the Pi |
-| No data in S3 | Uploader log: look for `uploaded …` or `upload failed` lines. Is the Receiver log showing decoded packets? |
+| `iotctl: … is not a member of iot-management` | `id` shows your groups. Log out and in after being added |
+| Pi never appears in `iotctl enroll queue` | Is the token on the boot partition (`iot-enroll.token`) and not expired (`iotctl token list`)? Can the Pi reach the station on 8884? Check `journalctl -u iot-enrolld` and the mosquitto log on the station |
+| Request shows `conflict` | Two tokens claimed one thing, or a device changed its CSR. Reject the wrong one with `iotctl enroll reject <token> --reason …` |
+| Approved, but `verify` says `NOT_REGISTERED` | The Pi checks back every 30 s, backing off to 10 min. Then check that Greengrass can reach AWS through the station (nginx stream log `/var/log/nginx/iot-fleet-stream.log`) |
+| `Host key verification failed` | The Pi was re-imaged. Do not edit `known_hosts`; retire and re-enroll the device |
+| Receiver/Uploader `Install` fails ("not installed") | Baseline drift: `iotctl patch scan <thing>`, then `apply` a plan |
+| `iotctl: refusing to run with stored AWS keys` | Remove the key files from `/var/lib/iot-fleet/.aws`. The station uses its instance profile or Roles Anywhere |

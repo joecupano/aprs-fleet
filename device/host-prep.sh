@@ -1,0 +1,815 @@
+#!/usr/bin/env bash
+# Host baseline for APRS receivers: everything the Pi needs from the OS, in one
+# file (one sha256), so component recipes never run as root.
+#
+#   sudo bash host-prep.sh check
+#       NON-MUTATING. One line per difference from the baseline; exit 1 on drift.
+#   sudo bash host-prep.sh apply [--station-conf F --station-ca F --station-key F]
+#                                [--greengrass DIR] [--image]
+#       Brings the host to the baseline (idempotent):
+#         account    iot-manager is the ONLY login account: key-only (password
+#                    locked), key = the management station's iot-manager key,
+#                    accepted only from localhost (i.e. through a secure tunnel),
+#                    full sudo. Any other human account is locked and expired.
+#         network    nftables: all inbound dropped; outbound only to the station
+#                    (DNS, NTP, enrollment MQTT/TLS, TLS pass-through to AWS).
+#                    The station is the Pi's only DNS and NTP server.
+#         ssh        sshd on localhost only, key-only, AllowUsers iot-manager
+#         first boot iot-firstboot: key + CSR + SSH host key, enrollment over
+#                    MQTT/TLS with the one-time token from the boot partition
+#         receiver   rtl-sdr direwolf python3-boto3; DVB-T blacklist; ggc_user in
+#                    plugdev; /var/lib/aprs/logs (ggc_user, 0750)
+#         greengrass Greengrass nucleus lite .deb pinned by artifacts.lock (sha256),
+#                    Amazon Root CA 1; not started until enrollment succeeds
+#       --station-conf/--station-ca/--station-key and --greengrass are required on
+#       the first apply (image build); later applies keep what is installed.
+#       --image   image-build chroot: no live-system actions
+#   bash host-prep.sh show-file NAME     print an embedded file (tests, review)
+#
+# Applied at image build (default: on a build Pi; optional: image/pi-gen) and
+# afterwards ONLY through the patch workflow (iotctl patch), canary first.
+# Installed copy: /usr/local/sbin/aprs-host-prep
+set -euo pipefail
+umask 022
+
+HOST_PREP_VERSION=3
+ROOT="${APRS_HOST_ROOT:-}"            # tests: fake filesystem root
+SKIP_SYSTEM="${APRS_SKIP_SYSTEM:-0}"  # tests: log system commands instead of running them
+PACKAGES=(rtl-sdr direwolf python3-boto3 python3-paho-mqtt openssh-server nftables openssl)
+MGR=iot-manager
+MGR_HOME=/home/iot-manager
+CONF_DIR=/etc/iot-fleet
+GG_DIR=/etc/greengrass
+SBIN=/usr/local/sbin
+UNITS=/etc/systemd/system
+IMAGE_MODE=0
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+sysrun()  { if [ "$SKIP_SYSTEM" = 1 ]; then echo "$*" >> "${APRS_SYSRUN_LOG:-/dev/null}"; else "$@"; fi; }
+runtime() { [ "$IMAGE_MODE" = 1 ] || sysrun "$@"; }
+kv() { sed -n "s/^$2=\\(.*\\)\$/\\1/p" "$1" 2>/dev/null | tail -1 | tr -d '"'"'"; }
+passwd_file() { echo "$ROOT/etc/passwd"; }
+user_exists() { grep -q "^$1:" "$(passwd_file)" 2>/dev/null; }
+
+# =================================================================== embedded files
+content_modprobe() {
+  printf '%s\n' "# Managed by aprs-host-prep: keep the DVB-T TV driver off the RTL-SDR dongle" \
+    "blacklist dvb_usb_rtl28xxu" "blacklist rtl2832" "blacklist rtl2830"
+}
+
+content_sudoers() {
+  printf '%s\n' "# Managed by aprs-host-prep: the only account; key-only, so no password prompt" \
+    "$MGR ALL=(ALL) NOPASSWD: ALL"
+}
+
+content_sshd() {
+  cat <<EOF
+# Managed by aprs-host-prep. Reachable only through an AWS IoT secure tunnel.
+ListenAddress 127.0.0.1
+ListenAddress ::1
+AllowUsers $MGR
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+AllowAgentForwarding no
+AllowTcpForwarding no
+AllowStreamLocalForwarding no
+PermitTunnel no
+X11Forwarding no
+EOF
+}
+
+content_nm_dns() {
+  printf '%s\n' "# Managed by aprs-host-prep: resolv.conf points at the station only" "[main]" "dns=none"
+}
+
+# All inbound dropped; outbound only to the station. Sets are filled by
+# iot-firewall-refresh once the station address is known.
+content_firewall() {
+  cat <<'EOF'
+#!/usr/sbin/nft -f
+# Managed by aprs-host-prep
+table inet iotfw
+delete table inet iotfw
+table inet iotfw {
+  set station4 { type ipv4_addr; }
+  set station6 { type ipv6_addr; }
+  set firstboot_dns4 { type ipv4_addr; }
+
+  chain input {
+    type filter hook input priority filter; policy drop;
+    iif "lo" accept
+    ct state established,related accept
+    ct state invalid drop
+    udp sport 67 udp dport 68 accept
+    icmp type { destination-unreachable, time-exceeded } accept
+    icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept
+  }
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+  }
+  chain output {
+    type filter hook output priority filter; policy drop;
+    oif "lo" accept
+    ct state established,related accept
+    udp sport 68 udp dport 67 accept
+    icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } accept
+    ip daddr @station4 tcp dport { 443, 8443, 8883, 8884 } accept
+    ip daddr @station4 udp dport { 53, 123 } accept
+    ip6 daddr @station6 tcp dport { 443, 8443, 8883, 8884 } accept
+    ip6 daddr @station6 udp dport { 53, 123 } accept
+    ip daddr @firstboot_dns4 meta l4proto { tcp, udp } th dport 53 accept
+    limit rate 6/minute log prefix "iotfw-drop " level info
+  }
+}
+EOF
+}
+
+content_firewall_refresh() {
+  cat <<'EOF'
+#!/bin/bash
+# Managed by aprs-host-prep. Loads the firewall and points the station set,
+# resolv.conf and timesyncd at the management station.
+#   iot-firewall-refresh --base   load rules only (early boot, sets empty)
+#   iot-firewall-refresh          also resolve the station and fill the sets
+set -euo pipefail
+CONF=/etc/iot-fleet/station.conf
+CACHE=/var/lib/iot-fleet-device/station-ip
+kv() { sed -n "s/^$1=\(.*\)$/\1/p" "$CONF" | tail -1 | tr -d '"'"'"; }
+nft -f /etc/iot-fleet/firewall.nft
+[ "${1:-}" = "--base" ] && exit 0
+host="$(kv STATION_HOST)"
+is_ip() { [[ "$1" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ || "$1" == *:* ]]; }
+ip=""
+if is_ip "$host"; then ip="$host"
+else
+  # The station answers its own name, so try it first via the cached address.
+  ip="$(getent ahostsv4 "$host" 2>/dev/null | awk 'NR==1{print $1}')" || true
+  if [ -z "$ip" ] && [ ! -s "$CACHE" ]; then
+    # First boot with a DNS name only: allow DNS to the DHCP-provided resolvers
+    # just long enough to learn the station address.
+    for r in $(awk '/^nameserver [0-9.]+$/{print $2}' /run/NetworkManager/no-stub-resolv.conf /run/NetworkManager/resolv.conf 2>/dev/null | sort -u); do
+      nft add element inet iotfw firstboot_dns4 "{ $r }"
+      printf 'nameserver %s\n' "$r" > /etc/resolv.conf
+    done
+    ip="$(getent ahostsv4 "$host" 2>/dev/null | awk 'NR==1{print $1}')" || true
+    nft flush set inet iotfw firstboot_dns4
+  fi
+  [ -n "$ip" ] || ip="$(cat "$CACHE" 2>/dev/null || true)"
+fi
+[ -n "$ip" ] || { echo "cannot resolve station $host" >&2; exit 1; }
+install -d -m 0700 "$(dirname "$CACHE")"; echo "$ip" > "$CACHE"
+if [[ "$ip" == *:* ]]; then nft add element inet iotfw station6 "{ $ip }"; else nft add element inet iotfw station4 "{ $ip }"; fi
+printf '# Managed by iot-firewall-refresh: the station is the only resolver\nnameserver %s\n' "$ip" > /etc/resolv.conf
+install -d /etc/systemd/timesyncd.conf.d
+printf '[Time]\nNTP=%s\nFallbackNTP=\n' "$ip" > /etc/systemd/timesyncd.conf.d/iot-fleet.conf
+systemctl try-restart systemd-timesyncd.service || true
+EOF
+}
+
+content_unit_firewall() {
+  cat <<'EOF'
+[Unit]
+Description=APRS fleet firewall (inbound dropped, outbound to station only)
+DefaultDependencies=no
+Before=network-pre.target
+Wants=network-pre.target
+After=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/iot-firewall-refresh --base
+
+[Install]
+WantedBy=sysinit.target
+EOF
+}
+
+content_unit_refresh() {
+  cat <<'EOF'
+[Unit]
+Description=Resolve the management station and allow traffic to it
+After=network-online.target iot-firewall.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/iot-firewall-refresh
+EOF
+}
+
+content_timer_refresh() {
+  cat <<'EOF'
+[Unit]
+Description=Re-resolve the management station periodically
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target
+EOF
+}
+
+content_unit_firstboot() {
+  cat <<'EOF'
+[Unit]
+Description=APRS first-boot enrollment with the management station
+After=network-online.target iot-firewall-refresh.service time-sync.target
+Wants=network-online.target iot-firewall-refresh.service
+ConditionPathExists=!/var/lib/iot-fleet-device/enrolled
+ConditionPathExists=!/var/lib/iot-fleet-device/rejected
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/iot-firstboot
+Restart=on-failure
+RestartSec=60
+RestartPreventExitStatus=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+# First-boot enrollment agent. Never talks to anything but the station.
+content_firstboot() {
+  cat <<'EOF'
+#!/usr/bin/python3
+"""iot-firstboot (managed by aprs-host-prep): enroll this Pi with the management station.
+
+Generates the device key + CSR and the SSH host key locally (keys never leave
+the Pi), authenticates to the station's MQTT/TLS endpoint with the one-time
+token from the boot partition (station CA pinned), and waits for an
+iot-management member to approve the request. On approval it installs the
+certificate, configures Greengrass nucleus lite and starts it.
+Exit codes: 0 enrolled, 1 retry later, 3 rejected (do not retry).
+"""
+import hashlib, json, os, re, subprocess, sys, time
+
+R = os.environ.get("IOT_DEVICE_ROOT", "")
+CONF = R + "/etc/iot-fleet/station.conf"
+STATE = R + "/var/lib/iot-fleet-device"
+BOOT_TOKEN = R + os.environ.get("IOT_BOOT_TOKEN", "/boot/firmware/iot-enroll.token")
+SERIAL = R + "/sys/firmware/devicetree/base/serial-number"
+GG = R + "/etc/greengrass"
+KEY, CERT, CA, GGCONF = GG + "/device.key", GG + "/device.pem.crt", GG + "/AmazonRootCA1.pem", GG + "/config.yaml"
+HOSTKEY = R + "/etc/ssh/ssh_host_ed25519_key"
+TOKEN_RE = re.compile(r"^([0-9a-f]{16})\.([A-Za-z0-9_-]{43})$")
+SAFE = re.compile(r"^[A-Za-z0-9._ -]{0,64}$")
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def conf():
+    out = {}
+    for line in open(CONF, encoding="utf-8"):
+        m = re.match(r"^([A-Z_]+)=(.*)$", line.strip())
+        if m:
+            out[m.group(1)] = m.group(2).strip().strip("'\"")
+    if not re.match(r"^[A-Za-z0-9.:-]{1,253}$", out.get("STATION_HOST", "")):
+        raise SystemExit("station.conf: invalid STATION_HOST")
+    return out
+
+
+def run(*cmd, data=None):
+    return subprocess.run(cmd, input=data, capture_output=True, check=True).stdout
+
+
+def thing_name():
+    serial = open(SERIAL, "rb").read().replace(b"\0", b"").decode().strip().lower()
+    t = "aprs-pi-" + serial[-8:]
+    if not re.match(r"^aprs-pi-[0-9a-f]{8}$", t):
+        raise SystemExit(f"unexpected serial {serial!r}")
+    return t
+
+
+def take_token():
+    """Move the token off the world-readable boot partition into private state."""
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    saved = STATE + "/token"
+    if os.path.exists(BOOT_TOKEN):
+        tok = open(BOOT_TOKEN, encoding="utf-8").read().strip()
+        if not TOKEN_RE.match(tok):
+            raise SystemExit("boot partition token is malformed")
+        fd = os.open(saved, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(tok + "\n")
+        size = os.path.getsize(BOOT_TOKEN)
+        with open(BOOT_TOKEN, "r+b") as fh:          # best effort overwrite, then remove
+            fh.write(b"\0" * size)
+        os.unlink(BOOT_TOKEN)
+    if not os.path.exists(saved):
+        raise FileNotFoundError("no enrollment token (expected " + BOOT_TOKEN + ")")
+    m = TOKEN_RE.match(open(saved, encoding="utf-8").read().strip())
+    if not m:
+        raise SystemExit("stored token is malformed")
+    return m.group(1), m.group(2)
+
+
+def pub_sha(pem_bytes, kind):
+    if kind == "key":
+        der = run("openssl", "pkey", "-pubout", "-outform", "DER", data=pem_bytes)
+    else:
+        pub = run("openssl", kind, "-noout", "-pubkey", data=pem_bytes)
+        der = run("openssl", "pkey", "-pubin", "-outform", "DER", data=pub)
+    return hashlib.sha256(der).hexdigest()
+
+
+def ensure_keys(thing):
+    os.makedirs(GG, mode=0o755, exist_ok=True)
+    if not os.path.exists(KEY):
+        tmp = KEY + ".tmp"
+        run("openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", tmp)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, KEY)
+        log("generated device key (stays on this device)")
+    if not os.path.exists(HOSTKEY):
+        run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", HOSTKEY)
+    csr = run("openssl", "req", "-new", "-key", KEY, "-subj", "/CN=" + thing).decode()
+    hk = " ".join(open(HOSTKEY + ".pub", encoding="utf-8").read().split()[:2])
+    return csr, hk
+
+
+def os_info():
+    info = {}
+    for line in open(R + "/etc/os-release", encoding="utf-8"):
+        k, _, v = line.strip().partition("=")
+        if k in ("ID", "VERSION_ID"):
+            info[k.lower()] = v.strip('"')
+    if os.path.exists(R + "/etc/rpi-issue"):
+        info["id"] = "raspios"
+    info["arch"] = os.uname().machine
+    info["agent"] = "iot-firstboot/3"
+    return {k: v for k, v in info.items() if SAFE.match(v)}
+
+
+def build_request(thing, csr, hk):
+    return {"v": 1, "thing": thing, "csr": csr, "ssh_host_key": hk, "os": os_info()}
+
+
+def gg_config(resp, c):
+    for k, rx in (("aws_region", r"^[a-z]{2}(-gov)?-[a-z]+-[0-9]$"), ("iot_data_endpoint", r"^[a-z0-9.-]+\.amazonaws\.com$"),
+                  ("iot_cred_endpoint", r"^[a-z0-9.-]+\.amazonaws\.com$"), ("iot_role_alias", r"^[A-Za-z0-9=,@-]+$"),
+                  ("thing", r"^aprs-pi-[0-9a-f]{8}$")):
+        if not re.match(rx, str(resp.get(k, ""))):
+            raise ValueError(f"approved response has invalid {k}")
+    return f"""system:
+  privateKeyPath: "{KEY[len(R):]}"
+  certificateFilePath: "{CERT[len(R):]}"
+  rootCaPath: "{CA[len(R):]}"
+  rootpath: "/var/lib/greengrass"
+  thingName: "{resp['thing']}"
+services:
+  aws.greengrass.NucleusLite:
+    componentType: "NUCLEUS"
+    configuration:
+      awsRegion: "{resp['aws_region']}"
+      iotCredEndpoint: "{resp['iot_cred_endpoint']}"
+      iotDataEndpoint: "{resp['iot_data_endpoint']}"
+      iotRoleAlias: "{resp['iot_role_alias']}"
+      runWithDefault:
+        posixUser: "ggc_user:ggc_group"
+      greengrassDataPlanePort: "8443"
+"""
+
+
+def apply_response(resp, thing, c):
+    status = resp.get("status") if isinstance(resp, dict) else None
+    if status == "pending":
+        return "pending"
+    if status == "rejected":
+        open(STATE + "/rejected", "w").write(str(resp.get("reason", ""))[:200] + "\n")
+        return "rejected"
+    if status != "approved":
+        return "pending"
+    cert = resp.get("certificate_pem", "")
+    if resp.get("thing") != thing:
+        raise ValueError("approval is for another thing")
+    if hashlib.sha256(cert.encode()).hexdigest() != resp.get("cert_sha256"):
+        raise ValueError("certificate checksum mismatch")
+    if pub_sha(cert.encode(), "x509") != pub_sha(open(KEY, "rb").read(), "key"):
+        raise ValueError("certificate does not match this device's key")
+    with open(CERT + ".tmp", "w") as fh:
+        fh.write(cert)
+    os.chmod(CERT + ".tmp", 0o644)
+    os.replace(CERT + ".tmp", CERT)
+    with open(GGCONF + ".tmp", "w") as fh:
+        fh.write(gg_config(resp, c))
+    os.replace(GGCONF + ".tmp", GGCONF)
+    return "approved"
+
+
+def finish(c):
+    svc = c.get("GG_SERVICE", "greengrass-lite.target")
+    if not R:
+        subprocess.run(["chown", "-R", "ggcore:ggcore", GG], check=False)
+        subprocess.run(["systemctl", "enable", "--now", svc], check=True)
+    tok = STATE + "/token"
+    if os.path.exists(tok):
+        with open(tok, "r+b") as fh:
+            fh.write(b"\0" * os.path.getsize(tok))
+        os.unlink(tok)
+    open(STATE + "/enrolled", "w").write(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + "\n")
+    log("enrolled; Greengrass started")
+
+
+class MqttTransport:
+    def __init__(self, c, tid, secret):
+        import paho.mqtt.client as mqtt
+        import ssl
+        self.mqtt, self.tid = mqtt, tid
+        try:
+            self.cl = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=tid)
+        except AttributeError:
+            self.cl = mqtt.Client(client_id=tid)
+        self.cl.username_pw_set(tid, secret)
+        self.cl.tls_set(ca_certs=R + "/etc/iot-fleet/station-ca.pem", cert_reqs=ssl.CERT_REQUIRED,
+                        tls_version=ssl.PROTOCOL_TLS_CLIENT)
+        self.host, self.port = c["STATION_HOST"], int(c.get("STATION_ENROLL_PORT", "8884"))
+
+    def exchange(self, payload, wait=True):
+        got = []
+        self.cl.on_message = lambda _c, _u, m: got.append(m.payload)
+        self.cl.connect(self.host, self.port, keepalive=30)
+        self.cl.loop_start()
+        try:
+            self.cl.subscribe(f"iotfleet/enroll/{self.tid}/response", qos=1)
+            time.sleep(1)
+            self.cl.publish(f"iotfleet/enroll/{self.tid}/request", json.dumps(payload), qos=1).wait_for_publish(15)
+            deadline = time.time() + (20 if wait else 2)
+            while wait and not got and time.time() < deadline:
+                time.sleep(0.5)
+        finally:
+            self.cl.loop_stop()
+            self.cl.disconnect()
+        return json.loads(got[0]) if got else None
+
+
+def enroll(transport_factory=MqttTransport, sleep=time.sleep, max_rounds=None):
+    c = conf()
+    thing = thing_name()
+    tid, secret = take_token()
+    csr, hk = ensure_keys(thing)
+    req = build_request(thing, csr, hk)
+    t = transport_factory(c, tid, secret)
+    delay, rounds = 30, 0
+    while True:
+        rounds += 1
+        try:
+            resp = t.exchange(req)
+        except (OSError, ValueError) as e:
+            log(f"station not reachable yet: {type(e).__name__}")
+            resp = None
+        status = apply_response(resp, thing, c) if resp else "pending"
+        if status == "approved":
+            t.exchange({"type": "ack", "cert_sha256": resp["cert_sha256"]}, wait=False)
+            finish(c)
+            return 0
+        if status == "rejected":
+            log("enrollment rejected by the station: " + str(resp.get("reason", "")))
+            return 3
+        log(f"{thing}: waiting for approval (token {tid})")
+        if max_rounds and rounds >= max_rounds:
+            return 1
+        sleep(delay)
+        delay = min(delay * 2, 600)
+
+
+if __name__ == "__main__":
+    if os.path.exists(STATE + "/enrolled"):
+        sys.exit(0)
+    try:
+        sys.exit(enroll())
+    except FileNotFoundError as e:
+        log(str(e))
+        sys.exit(1)
+EOF
+}
+
+# Root-side patch helper, run by iot-manager with sudo over a secure tunnel.
+content_patch() {
+  sed "s|@ROOT@|$ROOT|g" <<'EOF'
+#!/bin/bash
+# Managed by aprs-host-prep. Patch helper run over the secure tunnel.
+#   detect | scan [--refresh] | apply <host-prep-sha256> [pkg=ver ...] (host-prep on stdin)
+#   verify <host-prep-sha256> [pkg=ver ...] | reboot
+set -euo pipefail
+HP=@ROOT@/usr/local/sbin/aprs-host-prep
+die() { echo "ERROR: $*" >&2; exit 2; }
+need_sha()  { [[ "${1:-}" =~ ^[0-9a-f]{64}$ ]] || die "invalid host-prep sha256"; }
+need_pkgs() { local p; for p; do [[ "$p" =~ ^[a-z0-9][a-z0-9+.-]*=[A-Za-z0-9.+~:-]+$ ]] || die "invalid package spec '$p'"; done; }
+hp_sha() { [ -f "$HP" ] && sha256sum "$HP" | cut -c1-64 || echo none; }
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  detect)
+    . @ROOT@/etc/os-release
+    os="$ID"; [ -f @ROOT@/etc/rpi-issue ] && os=raspios
+    echo "os=$os"; echo "version_id=$VERSION_ID"; echo "codename=${VERSION_CODENAME:-}"
+    echo "arch=$(uname -m)"; echo "kernel=$(uname -r)"; echo "hostname=$(hostname)"
+    echo "host_prep_sha256=$(hp_sha)" ;;
+  scan)
+    [ "${1:-}" = "--refresh" ] && apt-get update -q >/dev/null
+    "$HP" check 2>/dev/null | sed 's/^/drift=/' || true
+    apt-get -s -q upgrade | awk '/^Inst /{gsub(/[\[\]()]/,""); print "pkg="$2"="$4}' ;;
+  apply)
+    need_sha "${1:-}"; sha="$1"; shift; need_pkgs "$@"
+    tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
+    cat > "$tmp"
+    [ "$(sha256sum "$tmp" | cut -c1-64)" = "$sha" ] || die "host-prep on stdin does not match $sha"
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -q >/dev/null
+    bash "$tmp" apply
+    if [ "$#" -gt 0 ]; then apt-get install -y -q --only-upgrade -o Dpkg::Options::=--force-confold "$@"; fi
+    [ -f @ROOT@/var/run/reboot-required ] && echo reboot_required=yes || echo reboot_required=no ;;
+  verify)
+    need_sha "${1:-}"; sha="$1"; shift; need_pkgs "$@"
+    [ "$(hp_sha)" = "$sha" ] && echo host_prep=ok || echo host_prep=mismatch
+    for p in "$@"; do
+      n="${p%%=*}"; v="${p#*=}"
+      [ "$(dpkg-query -W -f='${Version}' "$n" 2>/dev/null)" = "$v" ] || echo "missing=$n"
+    done
+    "$HP" check 2>/dev/null | sed 's/^/drift=/' || true
+    echo done ;;
+  reboot) shutdown -r +1 "APRS patch reboot" ;;
+  *) die "usage: aprs-patch detect|scan|apply|verify|reboot" ;;
+esac
+EOF
+}
+
+# Device half of certificate rotation (Greengrass nucleus lite).
+content_rotate() {
+  cat <<'EOF'
+#!/usr/bin/env bash
+# Managed by aprs-host-prep. Device half of certificate rotation (iotctl rotate).
+#   sudo iot-rotate-device csr                 new key (stays here) + CSR on stdout
+#   sudo iot-rotate-device activate < new.crt  switch, restart, auto-restore on failure
+#   sudo iot-rotate-device rollback | finalize
+set -euo pipefail
+umask 077
+CFG="${APRS_GG_CONFIG:-/etc/greengrass/config.yaml}"
+ROT="${APRS_ROT_DIR:-/var/lib/iot-fleet-device/rotation}"
+SVC="${APRS_GG_SERVICE:-greengrass-lite.target}"
+SKIP_SYSTEM="${APRS_SKIP_SYSTEM:-0}"
+TIMEOUT="${APRS_CONNECT_TIMEOUT:-180}"
+PATTERN="${APRS_CONNECT_PATTERN:-Connected to IoT core|Successfully connected|MQTT connection established}"
+die() { echo "ERROR: $*" >&2; exit 1; }
+log() { echo "==> $*" >&2; }
+cfg() { sed -n "s/^ *$1: *\"\\{0,1\\}\\([^\"]*\\)\"\\{0,1\\} *\$/\\1/p" "$CFG" | head -1; }
+pub_key()  { openssl pkey -in "$1" -pubout -outform DER | sha256sum | cut -c1-64; }
+pub_cert() { openssl x509 -in "$1" -noout -pubkey | openssl pkey -pubin -outform DER | sha256sum | cut -c1-64; }
+[ -f "$CFG" ] || die "Greengrass is not configured ($CFG)"
+THING="$(cfg thingName)"; CERT="$(cfg certificateFilePath)"; KEY="$(cfg privateKeyPath)"
+[[ "$THING" =~ ^aprs-pi-[0-9a-f]{8}$ ]] || die "unexpected thingName"
+restart() { [ "$SKIP_SYSTEM" = 1 ] || systemctl restart "$SVC"; }
+connected() {
+  if [ -n "${APRS_CONNECT_CHECK:-}" ]; then eval "$APRS_CONNECT_CHECK"; return; fi
+  local since="$1" i
+  for i in $(seq 1 "$TIMEOUT"); do
+    journalctl --since "@$since" -u 'ggl.*' -q 2>/dev/null | grep -qE "$PATTERN" && return 0
+    sleep 1
+  done
+  return 1
+}
+pair() { install -m 0644 "$1" "$CERT.new" && mv -f "$CERT.new" "$CERT"; install -m 0600 "$2" "$KEY.new" && mv -f "$KEY.new" "$KEY"
+         [ "$SKIP_SYSTEM" = 1 ] || chown ggcore:ggcore "$CERT" "$KEY"; }
+case "${1:-}" in
+  csr)
+    install -d -m 0700 "$ROT"
+    if [ ! -s "$ROT/next.key" ]; then
+      openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$ROT/next.key.tmp" 2>/dev/null
+      chmod 600 "$ROT/next.key.tmp"; mv "$ROT/next.key.tmp" "$ROT/next.key"
+    fi
+    openssl req -new -key "$ROT/next.key" -subj "/CN=$THING" ;;
+  activate)
+    [ -s "$ROT/next.key" ] || die "no pending key; run csr first"
+    new="$ROT/new.crt"; cat > "$new"
+    [ "$(pub_cert "$new")" = "$(pub_key "$ROT/next.key")" ] || die "certificate does not match the pending key"
+    if cmp -s "$new" "$CERT"; then log "already active"; exit 0; fi
+    install -d -m 0700 "$ROT/prev"
+    [ -s "$ROT/prev/key" ] || { install -m 0644 "$CERT" "$ROT/prev/cert"; install -m 0600 "$KEY" "$ROT/prev/key"; }
+    since="$(date +%s)"
+    pair "$new" "$ROT/next.key"; restart
+    if connected "$since"; then log "reconnected with the new certificate"
+    else pair "$ROT/prev/cert" "$ROT/prev/key"; restart; die "no connection with the new certificate; previous pair restored"; fi ;;
+  rollback)
+    [ -s "$ROT/prev/key" ] || die "no previous certificate saved"
+    pair "$ROT/prev/cert" "$ROT/prev/key"; restart; log "previous certificate restored" ;;
+  finalize)
+    [ -d "$ROT" ] || exit 0
+    for f in "$ROT/prev/key" "$ROT/next.key"; do [ -s "$f" ] && shred -u "$f"; done
+    rm -rf "$ROT"; log "previous key destroyed" ;;
+  *) die "usage: iot-rotate-device csr|activate|rollback|finalize" ;;
+esac
+EOF
+}
+
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+content_self() { cat "$SELF"; }
+
+# path|mode|owner|generator
+managed_files() {
+  cat <<EOF
+/etc/modprobe.d/blacklist-rtlsdr.conf|644|root:root|content_modprobe
+/etc/sudoers.d/iot-manager|440|root:root|content_sudoers
+/etc/ssh/sshd_config.d/10-iot-fleet.conf|644|root:root|content_sshd
+/etc/NetworkManager/conf.d/90-iot-fleet.conf|644|root:root|content_nm_dns
+$CONF_DIR/firewall.nft|644|root:root|content_firewall
+$SBIN/iot-firewall-refresh|755|root:root|content_firewall_refresh
+$UNITS/iot-firewall.service|644|root:root|content_unit_firewall
+$UNITS/iot-firewall-refresh.service|644|root:root|content_unit_refresh
+$UNITS/iot-firewall-refresh.timer|644|root:root|content_timer_refresh
+$UNITS/iot-firstboot.service|644|root:root|content_unit_firstboot
+$SBIN/iot-firstboot|755|root:root|content_firstboot
+$SBIN/aprs-patch|755|root:root|content_patch
+$SBIN/iot-rotate-device|755|root:root|content_rotate
+$SBIN/aprs-host-prep|755|root:root|content_self
+EOF
+}
+
+mode_of() { stat -c %a "$1" 2>/dev/null || echo none; }
+other_humans() {   # login-capable accounts other than iot-manager
+  awk -F: -v m="$MGR" '$3>=1000 && $3<65534 && $1!=m && $7!~/(nologin|false)$/ {print $1}' "$(passwd_file)" 2>/dev/null
+}
+HOSTKEY_LINE_RE='^from="127\.0\.0\.1,::1",no-agent-forwarding,no-port-forwarding,no-X11-forwarding ssh-ed25519 [A-Za-z0-9+/]{68}( [^[:space:]]+)?$'
+
+# =================================================================== check
+cmd_check() {
+  local drift=0 path mode owner gen
+  while IFS='|' read -r path mode owner gen; do
+    if ! cmp -s <("$gen") "$ROOT$path" 2>/dev/null; then echo "file $path differs or is missing"; drift=1
+    elif [ "$(mode_of "$ROOT$path")" != "$mode" ]; then echo "file $path mode $(mode_of "$ROOT$path"), want $mode"; drift=1; fi
+  done < <(managed_files)
+  [ -s "$ROOT$CONF_DIR/station.conf" ] || { echo "station.conf missing"; drift=1; }
+  [ -s "$ROOT$CONF_DIR/station-ca.pem" ] || { echo "station-ca.pem missing"; drift=1; }
+  local ak="$ROOT$MGR_HOME/.ssh/authorized_keys"
+  if [ ! -s "$ak" ]; then echo "$MGR authorized_keys missing"; drift=1
+  elif [ "$(grep -c . "$ak")" != 1 ] || ! grep -qE "$HOSTKEY_LINE_RE" "$ak"; then
+    echo "$MGR authorized_keys must hold exactly the station key, localhost-only"; drift=1
+  fi
+  [ "$(mode_of "$ROOT/var/lib/aprs/logs")" = 750 ] || { echo "dir /var/lib/aprs/logs missing or mode not 750"; drift=1; }
+  local lock="$ROOT$CONF_DIR/artifacts.lock" u
+  if [ ! -s "$lock" ]; then echo "artifacts.lock missing"; drift=1
+  elif [ "$(sha256sum "$ROOT$GG_DIR/AmazonRootCA1.pem" 2>/dev/null | cut -c1-64)" != "$(kv "$lock" AMAZON_ROOT_CA1_SHA256)" ]; then
+    echo "Amazon Root CA 1 missing or not the pinned file"; drift=1
+  fi
+  for u in $(other_humans); do echo "login-capable account $u (only $MGR is allowed)"; drift=1; done
+  user_exists "$MGR" || { echo "user $MGR missing"; drift=1; }
+  if [ "$SKIP_SYSTEM" != 1 ]; then
+    local p
+    for p in "${PACKAGES[@]}"; do
+      dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || { echo "package $p not installed"; drift=1; }
+    done
+    local pkg ver; pkg="$(kv "$lock" GREENGRASS_LITE_PACKAGE)"; ver="$(kv "$lock" GREENGRASS_LITE_VERSION)"
+    [ "$(dpkg-query -W -f='${Version}' "$pkg" 2>/dev/null)" = "$ver" ] || { echo "Greengrass nucleus lite $ver not installed"; drift=1; }
+    [ "$(passwd -S "$MGR" 2>/dev/null | awk '{print $2}')" = L ] || { echo "$MGR password not locked"; drift=1; }
+    id -nG ggc_user 2>/dev/null | grep -qw plugdev || { echo "ggc_user missing or not in plugdev"; drift=1; }
+    [ "$(stat -c %U:%G /var/lib/aprs/logs 2>/dev/null)" = ggc_user:ggc_group ] || { echo "/var/lib/aprs/logs not owned by ggc_user:ggc_group"; drift=1; }
+    for u in iot-firewall.service iot-firewall-refresh.timer ssh.service; do
+      systemctl is-enabled --quiet "$u" 2>/dev/null || { echo "$u not enabled"; drift=1; }
+    done
+    [ "$IMAGE_MODE" = 1 ] || nft list table inet iotfw >/dev/null 2>&1 || { echo "firewall table inet iotfw not loaded"; drift=1; }
+  fi
+  [ "$drift" = 0 ] && echo "host baseline v$HOST_PREP_VERSION: no drift"
+  return "$drift"
+}
+
+# =================================================================== apply
+install_content() {  # install_content <path> <mode> <owner> <generator>
+  local dst="$ROOT$1" tmp
+  mkdir -p "$(dirname "$dst")"
+  tmp="$(mktemp "$(dirname "$dst")/.aprs.XXXXXX")"
+  "$4" > "$tmp"; chmod "$2" "$tmp"
+  [ "$SKIP_SYSTEM" = 1 ] || chown "$3" "$tmp"
+  case "$1" in /etc/sudoers.d/*) [ "$SKIP_SYSTEM" = 1 ] || visudo -cqf "$tmp" || { rm -f "$tmp"; die "$1 failed validation"; } ;; esac
+  mv -f "$tmp" "$dst"
+}
+
+check_station_conf() {
+  local f="$1" host port
+  [ -f "$f" ] || die "--station-conf $f not found"
+  ! grep -vE '^(#.*|[A-Z_]+=[A-Za-z0-9.:_-]*|)$' "$f" | grep -q . || die "station.conf: only KEY=VALUE lines with simple values are allowed"
+  host="$(kv "$f" STATION_HOST)"; port="$(kv "$f" STATION_ENROLL_PORT)"
+  [[ "$host" =~ ^[A-Za-z0-9.:-]{1,253}$ ]] || die "station.conf: invalid STATION_HOST"
+  [[ "${port:-8884}" =~ ^[0-9]{2,5}$ ]] || die "station.conf: invalid STATION_ENROLL_PORT"
+}
+
+install_greengrass() {   # install_greengrass <dir with artifacts.lock, .deb, AmazonRootCA1.pem>
+  local d="$1" lock deb sha pkg ver
+  lock="$d/artifacts.lock"; [ -f "$lock" ] || die "--greengrass: $lock missing"
+  deb="$(kv "$lock" GREENGRASS_LITE_DEB)"; sha="$(kv "$lock" GREENGRASS_LITE_SHA256)"
+  pkg="$(kv "$lock" GREENGRASS_LITE_PACKAGE)"; ver="$(kv "$lock" GREENGRASS_LITE_VERSION)"
+  [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$pkg" =~ ^[a-z0-9][a-z0-9+.-]+$ && "$sha" =~ ^[0-9a-f]{64}$ && "$deb" =~ ^[A-Za-z0-9._+-]+\.deb$ ]] \
+    || die "artifacts.lock is not pinned (run: iotctl image pin-greengrass)"
+  [ "$(sha256sum "$d/$deb" | cut -c1-64)" = "$sha" ] || die "sha256 mismatch for $deb"
+  [ "$(sha256sum "$d/AmazonRootCA1.pem" | cut -c1-64)" = "$(kv "$lock" AMAZON_ROOT_CA1_SHA256)" ] || die "sha256 mismatch for AmazonRootCA1.pem"
+  install -d -m 0755 "$ROOT$GG_DIR" "$ROOT$CONF_DIR"
+  install -m 0644 "$d/AmazonRootCA1.pem" "$ROOT$GG_DIR/AmazonRootCA1.pem"
+  install -m 0644 "$lock" "$ROOT$CONF_DIR/artifacts.lock"
+  if [ "$SKIP_SYSTEM" = 1 ] || [ "$(dpkg-query -W -f='${Version}' "$pkg" 2>/dev/null)" != "$ver" ]; then
+    sysrun apt-get install -y -q "$d/$deb"
+  fi
+}
+
+cmd_apply() {
+  local sconf="" sca="" skey="" ggdir=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --station-conf) sconf="$2"; shift 2 ;; --station-ca) sca="$2"; shift 2 ;;
+      --station-key) skey="$2"; shift 2 ;; --greengrass) ggdir="$2"; shift 2 ;;
+      --image) IMAGE_MODE=1; shift ;; *) die "unknown option $1" ;;
+    esac
+  done
+  # ---- validate before changing anything
+  [ -z "$sconf" ] || check_station_conf "$sconf"
+  [ -n "$sconf" ] || [ -s "$ROOT$CONF_DIR/station.conf" ] || die "first apply needs --station-conf"
+  if [ -n "$sca" ]; then openssl x509 -in "$sca" -noout 2>/dev/null || die "--station-ca is not a PEM certificate"; fi
+  [ -n "$sca" ] || [ -s "$ROOT$CONF_DIR/station-ca.pem" ] || die "first apply needs --station-ca"
+  if [ -n "$skey" ]; then
+    [ "$(grep -c . "$skey")" = 1 ] && grep -qE '^ssh-ed25519 [A-Za-z0-9+/]{68}( [^[:space:]]+)?$' "$skey" \
+      || die "--station-key must be the station's ssh-ed25519 public key (one line)"
+  fi
+  [ -n "$skey" ] || [ -s "$ROOT$MGR_HOME/.ssh/authorized_keys" ] || die "first apply needs --station-key"
+  [ -n "$ggdir" ] || [ -s "$ROOT$CONF_DIR/artifacts.lock" ] || die "first apply needs --greengrass <dir>"
+
+  # ---- packages, Greengrass nucleus lite, accounts
+  if [ "$SKIP_SYSTEM" != 1 ]; then
+    export DEBIAN_FRONTEND=noninteractive
+    local missing=() p
+    for p in "${PACKAGES[@]}"; do dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || missing+=("$p"); done
+    if [ "${#missing[@]}" -gt 0 ]; then apt-get update -q && apt-get install -y -q "${missing[@]}"; fi
+    getent group ggc_group >/dev/null || groupadd --system ggc_group
+    id ggc_user >/dev/null 2>&1 || useradd --system --gid ggc_group --no-create-home --shell /usr/sbin/nologin ggc_user
+    usermod -aG plugdev ggc_user
+  fi
+  [ -z "$ggdir" ] || install_greengrass "$ggdir"
+  if ! user_exists "$MGR"; then
+    sysrun useradd --create-home --home-dir "$MGR_HOME" --shell /bin/bash --comment "APRS fleet management" "$MGR"
+    # test mode: mirror the new account in the fake root
+    [ "$SKIP_SYSTEM" != 1 ] || echo "$MGR:x:1000:1000:APRS fleet management:$MGR_HOME:/bin/bash" >> "$(passwd_file)"
+  fi
+  sysrun passwd -l "$MGR"
+  local u
+  for u in $(other_humans); do       # the only login account is iot-manager
+    sysrun usermod --lock --expiredate 1 --shell /usr/sbin/nologin "$u"
+    sysrun gpasswd -d "$u" sudo
+    # test mode: mirror the shell change in the fake root so check sees it
+    [ "$SKIP_SYSTEM" != 1 ] || sed -i "s#^\($u:\([^:]*:\)\{5\}\)[^:]*\$#\1/usr/sbin/nologin#" "$(passwd_file)"
+    echo "Locked account '$u': only $MGR may log in."
+  done
+
+  # ---- files
+  local path mode owner gen
+  while IFS='|' read -r path mode owner gen; do install_content "$path" "$mode" "$owner" "$gen"; done < <(managed_files)
+  install -d -m 0755 "$ROOT$CONF_DIR" "$ROOT/var/lib/aprs"
+  install -d -m 0750 "$ROOT/var/lib/aprs/logs"
+  install -d -m 0700 "$ROOT/var/lib/iot-fleet-device" "$ROOT$MGR_HOME/.ssh"
+  [ -z "$sconf" ] || install -m 0644 "$sconf" "$ROOT$CONF_DIR/station.conf"
+  [ -z "$sca" ] || install -m 0644 "$sca" "$ROOT$CONF_DIR/station-ca.pem"
+  if [ -n "$skey" ]; then
+    printf 'from="127.0.0.1,::1",no-agent-forwarding,no-port-forwarding,no-X11-forwarding %s\n' "$(cat "$skey")" \
+      > "$ROOT$MGR_HOME/.ssh/authorized_keys.new"
+    chmod 600 "$ROOT$MGR_HOME/.ssh/authorized_keys.new"
+    mv -f "$ROOT$MGR_HOME/.ssh/authorized_keys.new" "$ROOT$MGR_HOME/.ssh/authorized_keys"
+  fi
+  if [ "$SKIP_SYSTEM" != 1 ]; then
+    chown ggc_user:ggc_group /var/lib/aprs/logs
+    chown -R "$MGR:$MGR" "$MGR_HOME/.ssh"
+  fi
+
+  # ---- services
+  local gg_svc; gg_svc="$(kv "$ROOT$CONF_DIR/station.conf" GG_SERVICE)"; gg_svc="${gg_svc:-greengrass-lite.target}"
+  sysrun systemctl enable iot-firewall.service iot-firewall-refresh.timer ssh.service
+  if [ -e "$ROOT/var/lib/iot-fleet-device/enrolled" ]; then
+    sysrun systemctl disable iot-firstboot.service
+  else
+    sysrun systemctl enable iot-firstboot.service
+    sysrun systemctl disable "$gg_svc"        # starts only after enrollment
+  fi
+  runtime modprobe -r dvb_usb_rtl28xxu || true
+  runtime udevadm control --reload-rules
+  runtime udevadm trigger
+  runtime /usr/local/sbin/iot-firewall-refresh
+  if [ "$IMAGE_MODE" != 1 ]; then
+    sysrun sshd -t || die "sshd configuration invalid"
+    sysrun systemctl reload ssh
+    sysrun systemctl daemon-reload
+  fi
+  cmd_check
+}
+
+case "${1:-}" in
+  check) [ "$SKIP_SYSTEM" = 1 ] || [ "$(id -u)" = 0 ] || die "run with sudo"; cmd_check ;;
+  apply) [ "$SKIP_SYSTEM" = 1 ] || [ "$(id -u)" = 0 ] || die "run with sudo"; shift; cmd_apply "$@" ;;
+  show-file)
+    case "${2:-}" in
+      iot-firstboot) content_firstboot ;; iot-rotate-device) content_rotate ;; aprs-patch) content_patch ;;
+      firewall.nft) content_firewall ;; iot-firewall-refresh) content_firewall_refresh ;; sshd) content_sshd ;;
+      *) die "show-file: iot-firstboot|iot-rotate-device|aprs-patch|firewall.nft|iot-firewall-refresh|sshd" ;;
+    esac ;;
+  *) n=$(grep -n '^# Installed copy' "$0" | cut -d: -f1); sed -n "2,${n}s/^# \{0,1\}//p" "$0"; exit 2 ;;
+esac

@@ -1,20 +1,43 @@
-#!/bin/bash 
-cd "$(dirname "$0")" || exit 1   # run from the repo root, wherever it lives
-source ./env.sh
-
+#!/bin/bash
 #
-# 4.4 IoT policy for core devices
-# What and why: this IoT policy is attached to every Pi’s certificate. It lets the Pi 
-# connect to IoT Core, use the Greengrass service, and exchange its certificate for
-# the role from section 4.2.
+# 4.4 Scoped IoT policy for core devices ($DEVICE_POLICY)
+# Attached to each Pi's own certificate. Every grant is bound to the thing the
+# certificate is (exclusively) attached to, via ${iot:Connection.Thing.ThingName}:
+#   - connect only as client <thing> / <thing>#N, and only if attached
+#   - publish/receive only $aws/things/<thing>/{jobs,shadow,greengrass(v2)/health}
+#   - subscribe only to the matching topic filters
+#   - receive/subscribe only its own $aws/things/<thing>/tunnels/notify
+#     (secure tunneling: the SSH patch transport)
+#   - assume only the fleet TES role alias
+#   - Greengrass deployment calls only for its own core device
+# greengrass:ResolveComponentCandidates has no resource-level permissions, so
+# it is the only Allow with Resource "*".
 #
-
+# Safe to re-run: if the policy exists and differs, a new default version is
+# created (oldest non-default version pruned at the 5-version limit).
+#
 # WORKSTATION
-cat > iot/thing-policy.json <<EOF
-{"Version":"2012-10-17","Statement":[
- {"Effect":"Allow","Action":["iot:Connect","iot:Publish","iot:Subscribe","iot:Receive","greengrass:*"],"Resource":"*"},
- {"Effect":"Allow","Action":"iot:AssumeRoleWithCertificate",
-  "Resource":"arn:aws:iot:${AWS_REGION}:${ACCOUNT_ID}:rolealias/${TES_ALIAS}"}
-]}
-EOF
-aws iot create-policy --policy-name $THING_POLICY --policy-document file://iot/thing-policy.json
+set -euo pipefail
+cd "$(dirname "$0")" || exit 1
+source lib/common.sh
+load_env
+require_vars DEVICE_POLICY
+ops/policy.sh render --out build/policies >/dev/null
+P=build/policies/thing.json
+
+if CUR="$(aws iot get-policy --policy-name "$DEVICE_POLICY" --query policyDocument --output text 2>/dev/null)"; then
+  printf '%s' "$CUR" > build/policies/thing.current.json
+  if fleetpy json-equal build/policies/thing.current.json "$P"; then
+    log "$DEVICE_POLICY is up to date"
+  else
+    VERSIONS="$(aws iot list-policy-versions --policy-name "$DEVICE_POLICY" --query 'length(policyVersions)' --output text)"
+    if [ "$VERSIONS" -ge 5 ]; then
+      OLD="$(aws iot list-policy-versions --policy-name "$DEVICE_POLICY" --query 'policyVersions[?isDefaultVersion==`false`] | [-1].versionId' --output text)"
+      aws iot delete-policy-version --policy-name "$DEVICE_POLICY" --policy-version-id "$OLD"
+    fi
+    aws iot create-policy-version --policy-name "$DEVICE_POLICY" --policy-document "file://$P" --set-as-default
+    log "$DEVICE_POLICY updated"
+  fi
+else
+  aws iot create-policy --policy-name "$DEVICE_POLICY" --policy-document "file://$P"
+fi

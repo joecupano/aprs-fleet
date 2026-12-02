@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Fake ssh for the tunnelled transport. Logs the full argument list, captures
+# remote stdin per verb, and replies from $FAKE_SSH_DIR/<verb>.out with exit
+# code $FAKE_SSH_DIR/<verb>.rc (default 0). The verb is the first argument of
+# the remote helper (`sudo -n /usr/local/sbin/<helper> <verb> ...`).
+echo "$*" >> "$FAKE_SSH_LOG"
+cmd=(); seen=0
+for a in "$@"; do
+  if [ "$seen" = 1 ]; then cmd+=("$a"); elif [[ "$a" == *@127.0.0.1 ]]; then seen=1; fi
+done
+if [ "${cmd[0]:-}" = sudo ] && [ "${cmd[1]:-}" = -n ]; then verb="${cmd[3]:-shell}"; else verb="${cmd[0]:-shell}"; fi
+cat > "$FAKE_SSH_DIR/stdin-$verb"
+[ -f "$FAKE_SSH_DIR/$verb.out" ] && printf '%b\n' "$(cat "$FAKE_SSH_DIR/$verb.out")"
+exit "$(cat "$FAKE_SSH_DIR/$verb.rc" 2>/dev/null || echo 0)"

@@ -15,7 +15,12 @@ args = ap.parse_args()
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("aprs-uploader")
-thing = os.environ.get("AWS_IOT_THING_NAME", os.uname().nodename)
+# Greengrass sets AWS_IOT_THING_NAME. The device role only allows writes under
+# <prefix>/thing=<this thing>/, so never guess the name from the hostname.
+thing = os.environ.get("AWS_IOT_THING_NAME", "")
+if not thing:
+    log.error("AWS_IOT_THING_NAME is not set; refusing to upload under a guessed prefix")
+    raise SystemExit(1)
 s3 = boto3.client("s3")
 logdir = pathlib.Path(args.logdir)
 state_path = pathlib.Path(args.state)
