@@ -3,6 +3,8 @@ device/artifacts/
 
 # Generated locally; may contain account IDs, ARNs or device identities
 env.sh
+# ...but the synthetic test fixture is committed
+!tests/fixtures/env.sh
 build/
 iam/
 iot/

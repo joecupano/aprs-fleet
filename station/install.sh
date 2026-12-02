@@ -133,7 +133,7 @@ fi
 own -R "$SVC:$SVC" "$ROOT$STATE"
 
 # ---- rendered configuration
-render() { slib render "$1" --env "$ROOT$ETC/station.env" > "$2.tmp" && chmod "$3" "$2.tmp" && mv "$2.tmp" "$2"; }
+render() { slib render "$1" --env "$ROOT$ETC/station.env" > "$2.tmp" && chmod "$3" "$2.tmp" && mv -f "$2.tmp" "$2"; }
 if [ "$nopw" = 1 ] && ! grep -q '^SUDO_NOPASSWD=' "$ROOT$ETC/station.env"; then echo "SUDO_NOPASSWD=1" >> "$ROOT$ETC/station.env"; fi
 install -d -m 0755 "$ROOT/etc/mosquitto/conf.d" "$ROOT/etc/nginx/streams-enabled" "$ROOT/etc/dnsmasq.d" \
   "$ROOT/etc/chrony/conf.d" "$ROOT/etc/sudoers.d" "$ROOT/etc/systemd/system" "$ROOT/usr/local/bin"
@@ -146,7 +146,7 @@ render enrolld-unit  "$ROOT/etc/systemd/system/iot-enrolld.service" 0644
 render aws-config    "$ROOT$STATE/.aws/config" 0600
 render sudoers       "$ROOT/etc/sudoers.d/iot-fleet.tmp" 0440
 if [ "$SKIP_SYSTEM" != 1 ]; then visudo -cqf /etc/sudoers.d/iot-fleet.tmp || die "sudoers rule failed validation"; fi
-mv "$ROOT/etc/sudoers.d/iot-fleet.tmp" "$ROOT/etc/sudoers.d/iot-fleet"
+mv -f "$ROOT/etc/sudoers.d/iot-fleet.tmp" "$ROOT/etc/sudoers.d/iot-fleet"
 own "$SVC:$SVC" "$ROOT$STATE/.aws/config"
 slib check-creds "$ROOT$STATE" >/dev/null
 nginx_conf="$ROOT/etc/nginx/nginx.conf"
