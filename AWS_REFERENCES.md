@@ -9,6 +9,13 @@ Documentation for every AWS service and API this project uses, grouped by where 
 Used by bootstrap steps 1 and 2 (`aws configure sso`, `aws sso login`). The administrator uses short-lived credentials, and no long-lived access keys exist.
 
 - [What is IAM Identity Center](https://docs.aws.amazon.com/singlesignon/latest/userguide/what-is.html)
+- [Getting started with IAM Identity Center (enable it)](https://docs.aws.amazon.com/singlesignon/latest/userguide/get-set-up-for-idc.html)
+- [Organization and account instances of IAM Identity Center](https://docs.aws.amazon.com/singlesignon/latest/userguide/identity-center-instances.html)
+- [Add users to the Identity Center directory](https://docs.aws.amazon.com/singlesignon/latest/userguide/addusers.html)
+- [Permission sets](https://docs.aws.amazon.com/singlesignon/latest/userguide/permissionsetsconcept.html)
+- [Set the session duration of a permission set](https://docs.aws.amazon.com/singlesignon/latest/userguide/howtosessionduration.html)
+- [Assign user access to AWS accounts](https://docs.aws.amazon.com/singlesignon/latest/userguide/assignusers.html)
+- [The AWS access portal URL (find and customize it)](https://docs.aws.amazon.com/singlesignon/latest/userguide/howtochangeURL.html)
 - [Configuring the AWS CLI to use IAM Identity Center](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html)
 - [`aws configure sso`](https://docs.aws.amazon.com/cli/latest/reference/configure/sso.html)
 - [`aws sso login`](https://docs.aws.amazon.com/cli/latest/reference/sso/login.html)

@@ -98,20 +98,31 @@ Only steps 1 and 2 are interactive. Steps 3 to 8 ask nothing: they read `env.sh`
 #### Step 2: `./2_configure_credentials.sh`
 
 - **Does:** runs `aws configure sso --profile aprs` to create a CLI profile named `aprs` that uses IAM Identity Center. It opens your browser for you to approve the login, then runs `aws sts get-caller-identity` to prove the credentials work. If the `aprs` profile already exists, it only logs in again (`aws sso login`).
-- **Before you start:** get the **AWS access portal URL** from the AWS console under IAM Identity Center → Dashboard. The wizard cannot continue without it.
-- **Asks (in order):**
+- **Changes in AWS:** nothing. It only writes `~/.aws/config` and a short-lived token cache on your workstation.
 
-  | Prompt | What to enter |
-  |---|---|
-  | SSO session name | any name, for example `aprs` |
-  | SSO start URL | the AWS access portal URL (`https://d-xxxxxxxxxx.awsapps.com/start`) |
-  | SSO region | the region where IAM Identity Center is enabled |
-  | SSO registration scopes | press Enter |
-  | *(browser)* | approve the request, then choose your account and the `AdministratorAccess` role |
-  | CLI default client Region | the region to deploy into, for example `us-east-1` |
-  | CLI default output format | `json` |
+**Prerequisite: IAM Identity Center must already be set up.** This script only signs in to an existing Identity Center. It does not create one, and it fails at the first prompt without a start URL. If you have never used IAM Identity Center in this AWS account, do the one-time setup below first. Use the AWS console, signed in as the account's root user or an existing IAM administrator. This is the only step that needs those credentials. After it, the root user is no longer needed for the bootstrap.
 
-- **Changes in AWS:** nothing. It only writes `~/.aws/config` and a short-lived token cache on your workstation. The session lasts several hours. When a later command fails with `Token has expired`, run `aws sso login --profile aprs`.
+1. **Enable IAM Identity Center.** Open the [IAM Identity Center console](https://console.aws.amazon.com/singlesignon/home) and choose **Enable**.
+   - Choose the **organization instance**, which creates an AWS Organization for the account if none exists. Do not choose an account instance. Account instances cannot grant access to AWS accounts, so there would be nothing to sign in to. This is from the AWS documentation, so check it if the console offers other options.
+   - **Choose the region carefully.** Identity Center lives in one region. It can't be moved, only deleted and recreated. Pick the region you want people to sign in through. It can differ from the region you deploy the fleet into.
+2. **Create a user for yourself.** In the Identity Center console, go to **Users → Add user** and enter a username, your email address and your name. AWS emails you an invitation. Accept it, set a password, and register an MFA device when asked.
+3. **Create a permission set.** Go to **Permission sets → Create permission set**, choose **Predefined permission set**, and select **AdministratorAccess**. In the permission set's settings you can raise the session duration (the default is 1 hour, and the maximum is 12 hours) so you are not asked to log in again mid-bootstrap.
+4. **Assign yourself to the account.** Go to **AWS accounts**, select your account, choose **Assign users or groups**, select your user, then select the **AdministratorAccess** permission set and submit.
+5. **Check it.** Open your **AWS access portal URL** (see below) in a browser, sign in as the user you created, and confirm that your account and the `AdministratorAccess` role are listed.
+
+**Where to find the answers to the script's prompts:**
+
+| Prompt | What to enter | Where to find it |
+|---|---|---|
+| SSO session name | any name you like, for example `aprs`. It labels the login session on your workstation only | you choose it |
+| SSO start URL | the **AWS access portal URL**, like `https://d-xxxxxxxxxx.awsapps.com/start` | IAM Identity Center console → **Dashboard**, under *Settings summary* (also under **Settings**). Use the access portal URL, not the console sign-in URL. You can change the `d-xxxxxxxxxx` part to a friendlier alias in **Settings** |
+| SSO region | the region where you enabled IAM Identity Center | shown at the top right of the IAM Identity Center console, and under **Settings** |
+| SSO registration scopes | press Enter to accept the default | none needed |
+| *(browser opens)* | sign in as the user from step 2 above, approve the request, then choose your account and the `AdministratorAccess` role | your invitation email set the password and MFA. If you have only one account and role, the CLI selects it for you |
+| CLI default client Region | the region to deploy the fleet into, for example `us-east-1`. This is separate from the SSO region. Keep it the same as `AWS_REGION` in `env.sh` (step 3, default `us-east-1`) | you choose it |
+| CLI default output format | `json` | you choose it |
+
+The session lasts as long as the permission set's session duration. When a later command fails with `Token has expired`, run `aws sso login --profile aprs`.
 
 #### Step 3: `./3_create_folder-n-environment.sh`
 
