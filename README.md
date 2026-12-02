@@ -179,6 +179,20 @@ sudo usermod -aG iot-management alice          # each administrator, with their 
 iotctl endpoints                               # (as alice) record the IoT endpoints
 ```
 
+- **Creating `station.env`.** Do this on the management station, in a checkout of this repository (`git clone` it there, as in "Clean checkout"), before the first `install.sh` run. `cp station/station.env.example station.env`, then edit it. The example's values (account `111122223333`, `iot-mgmt.example.net`, `192.0.2.x`) are placeholders and must all be replaced. The file holds no secrets. `install.sh` refuses it if it contains AWS access keys or a `PI_NETWORKS` of `0.0.0.0/0`.
+
+  | Setting | Value | Where to get it |
+  |---|---|---|
+  | `AWS_REGION`, `ACCOUNT_ID`, `DATA_BUCKET`, `ART_BUCKET`, `TES_ROLE`, `TES_ALIAS`, `DEVICE_POLICY` | the same values as in `env.sh` | `env.sh` on the administrator's workstation (written by bootstrap step 3). Copy those lines; do not copy `env.sh` itself, which also holds your SSO profile |
+  | `STATION_HOST` | how the Pis will reach the management station: its IP address (preferred) or DNS name | your network. An IP avoids a brief DNS lookup on a Pi's first boot (see [docs/OPERATIONS.md](docs/OPERATIONS.md)) |
+  | `STATION_PI_IP` | the management station's own address on the Pi network. DNS, NTP and the TLS pass-through listen here | your network (`ip addr` on the management station) |
+  | `PI_NETWORKS` | the networks the Pis connect from, as comma-separated CIDRs, never `0.0.0.0/0` | your network |
+  | `STATION_ENROLL_PORT` | `8884`, unless you have a reason to change it | leave as is |
+  | `CRED_MODE` | `ec2` if the management station is an EC2 instance, `rolesanywhere` if it is an on-premises VM | where it runs; it must match the bootstrap step 8 form you use |
+  | `RA_TRUST_ANCHOR_ARN`, `RA_PROFILE_ARN`, `RA_ROLE_ARN` | Roles Anywhere only. Leave them out of the first run | printed by bootstrap step 8, added afterwards (see below) |
+  | `SUDO_NOPASSWD` | `0` (default) means administrators type their password for `sudo`; `1` skips it | your policy |
+  | `IOT_DATA_EP`, `IOT_CRED_EP` | not set by hand | `iotctl endpoints` looks them up and records them for the management station (last command of this step). It needs working AWS credentials, so for Roles Anywhere it only succeeds after the second `install.sh` run |
+
 - **Roles Anywhere handoff** (`CRED_MODE=rolesanywhere` only). Bootstrap step 8 is deferred until now: the first `install.sh` run above creates the CA certificate, and step 8 needs it. The first run works without the `RA_*` values, and the second run (item 2 below) supplies them. The two machines exchange two things:
   1. On the administrator's workstation, fetch the management station's CA certificate (`<management-station>` is the management station's hostname and `<you>` your account there; `sudo` is used in case the file is root-only):
 
