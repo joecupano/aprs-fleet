@@ -31,25 +31,39 @@ test_iot_policy_is_bound_to_attached_thing() {
 s = stmts(load("thing"))
 T = "${iot:Connection.Thing.ThingName}"
 base = "arn:aws:iot:us-east-1:111122223333"
-c = s["ConnectAsAttachedThing"]
+c = s["Connect"]
 assert c["Resource"] == [f"{base}:client/{T}", f"{base}:client/{T}#*"], c
 assert c["Condition"] == {"Bool": {"iot:Connection.Thing.IsAttached": "true"}}
-for r in s["PublishReceiveOwnTopics"]["Resource"]:
-    assert r.startswith(f"{base}:topic/$aws/things/{T}/"), r
-assert sorted(s["PublishReceiveOwnTopics"]["Action"]) == ["iot:Publish", "iot:Receive"]
-for r in s["SubscribeOwnTopicFilters"]["Resource"]:
-    assert r.startswith(f"{base}:topicfilter/$aws/things/{T}/"), r
-assert s["FleetRoleAliasOnly"]["Resource"] == f"{base}:rolealias/GreengrassV2TokenExchangeRoleAlias"
-assert s["GreengrassOwnCoreDevice"]["Resource"] == f"{base}:thing/{T}"
-assert s["ReceiveOwnTunnelNotifications"] == {"Sid": "ReceiveOwnTunnelNotifications", "Effect": "Allow",
-    "Action": "iot:Receive", "Resource": f"{base}:topic/$aws/things/{T}/tunnels/notify"}
-assert s["SubscribeOwnTunnelNotifications"]["Resource"] == f"{base}:topicfilter/$aws/things/{T}/tunnels/notify"
+assert sorted(s["Topics"]["Action"]) == ["iot:Publish", "iot:Receive", "iot:Subscribe"]
+for r in s["Topics"]["Resource"]:
+    assert r.startswith((f"{base}:topic/$aws/things/{T}/", f"{base}:topicfilter/$aws/things/{T}/")), r
+assert f"{base}:topic/$aws/things/{T}/greengrass*/health/json" in s["Topics"]["Resource"]
+# the device may receive and subscribe to its tunnel notifications, never publish to them
+assert not any("tunnels" in r for r in s["Topics"]["Resource"])
+assert s["Tunnel"]["Action"] == ["iot:Receive", "iot:Subscribe"]
+assert s["Tunnel"]["Resource"] == [f"{base}:topic/$aws/things/{T}/tunnels/notify",
+                                   f"{base}:topicfilter/$aws/things/{T}/tunnels/notify"]
+assert s["Alias"]["Resource"] == f"{base}:rolealias/GreengrassV2TokenExchangeRoleAlias"
+assert s["GGDevice"]["Resource"] == f"{base}:thing/{T}"
 wild = [x for x in s.values() if "*" in lst(x["Resource"])]
 assert [x["Action"] for x in wild] == ["greengrass:ResolveComponentCandidates"], wild
 for x in s.values():
     for a in lst(x["Action"]):
         assert not a.endswith(":*"), a
 '
+}
+
+test_iot_policy_fits_aws_size_limit_in_longest_region_names() {
+  # CreatePolicy rejects IoT policies over 2048 characters (whitespace excluded).
+  local r
+  for r in us-east-1 ap-southeast-4 ap-northeast-3; do
+    AWS_REGION="$r" run_ok bash -c "source '$REPO/tests/fixtures/env.sh'; AWS_REGION=$r python3 -I '$REPO/lib/fleetlib.py' render-policy thing --out '$T/size.json'"
+    python3 -I - "$T/size.json" <<EOF
+import re, sys
+n = len(re.sub(r"\\s", "", open(sys.argv[1]).read()))
+assert n <= 2048, n
+EOF
+  done
 }
 
 test_tes_policy_scopes_uploads_to_own_prefix() {

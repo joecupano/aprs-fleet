@@ -230,6 +230,12 @@ def env_req(key, rx):
     return val
 
 
+# AWS IoT rejects policy documents over 2048 characters (whitespace excluded; a hard
+# limit that CreatePolicy enforces). Sids are therefore short and statements merged;
+# cmd_render_policy enforces the limit so tests catch an overrun before AWS does.
+IOT_POLICY_MAX = 2048
+
+
 def thing_policy():
     r = env_req("AWS_REGION", REGION)
     acct = env_req("ACCOUNT_ID", ACCOUNT)
@@ -237,35 +243,37 @@ def thing_policy():
     t = "${iot:Connection.Thing.ThingName}"
     iot = f"arn:aws:iot:{r}:{acct}"
     return {"Version": "2012-10-17", "Statement": [
-        {"Sid": "ConnectAsAttachedThing", "Effect": "Allow", "Action": "iot:Connect",
+        {"Sid": "Connect", "Effect": "Allow", "Action": "iot:Connect",
          # The nucleus opens extra connections named <thing>#2, <thing>#3, ...
          "Resource": [f"{iot}:client/{t}", f"{iot}:client/{t}#*"],
          "Condition": {"Bool": {"iot:Connection.Thing.IsAttached": "true"}}},
-        {"Sid": "PublishReceiveOwnTopics", "Effect": "Allow",
-         "Action": ["iot:Publish", "iot:Receive"],
-         "Resource": [f"{iot}:topic/$aws/things/{t}/greengrass/health/json",
-                      f"{iot}:topic/$aws/things/{t}/greengrassv2/health/json",
+        # One statement for the three actions: Publish/Receive apply only to topic ARNs and
+        # Subscribe only to topicfilter ARNs, so effective permissions are unchanged.
+        # greengrass*/health/json covers the greengrass/ and greengrassv2/ health topics.
+        {"Sid": "Topics", "Effect": "Allow",
+         "Action": ["iot:Publish", "iot:Receive", "iot:Subscribe"],
+         "Resource": [f"{iot}:topic/$aws/things/{t}/greengrass*/health/json",
                       f"{iot}:topic/$aws/things/{t}/jobs/*",
-                      f"{iot}:topic/$aws/things/{t}/shadow/*"]},
-        {"Sid": "SubscribeOwnTopicFilters", "Effect": "Allow", "Action": "iot:Subscribe",
-         "Resource": [f"{iot}:topicfilter/$aws/things/{t}/jobs/*",
+                      f"{iot}:topic/$aws/things/{t}/shadow/*",
+                      f"{iot}:topicfilter/$aws/things/{t}/jobs/*",
                       f"{iot}:topicfilter/$aws/things/{t}/shadow/*"]},
         # Secure tunneling (SSH patch transport): IoT Core pushes the destination
-        # token for a tunnel opened to this thing on $aws/things/<thing>/tunnels/notify
-        {"Sid": "ReceiveOwnTunnelNotifications", "Effect": "Allow", "Action": "iot:Receive",
-         "Resource": f"{iot}:topic/$aws/things/{t}/tunnels/notify"},
-        {"Sid": "SubscribeOwnTunnelNotifications", "Effect": "Allow", "Action": "iot:Subscribe",
-         "Resource": f"{iot}:topicfilter/$aws/things/{t}/tunnels/notify"},
-        {"Sid": "FleetRoleAliasOnly", "Effect": "Allow", "Action": "iot:AssumeRoleWithCertificate",
+        # token for a tunnel opened to this thing on $aws/things/<thing>/tunnels/notify.
+        # Receive and subscribe only: the device may not publish here.
+        {"Sid": "Tunnel", "Effect": "Allow", "Action": ["iot:Receive", "iot:Subscribe"],
+         "Resource": [f"{iot}:topic/$aws/things/{t}/tunnels/notify",
+                      f"{iot}:topicfilter/$aws/things/{t}/tunnels/notify"]},
+        {"Sid": "Alias", "Effect": "Allow", "Action": "iot:AssumeRoleWithCertificate",
          "Resource": f"{iot}:rolealias/{alias}"},
-        {"Sid": "GreengrassOwnCoreDevice", "Effect": "Allow",
+        {"Sid": "GGDevice", "Effect": "Allow",
          "Action": ["greengrass:GetDeploymentConfiguration", "greengrass:ListThingGroupsForCoreDevice"],
          "Resource": f"{iot}:thing/{t}"},
-        {"Sid": "GreengrassFleetComponentArtifacts", "Effect": "Allow",
+        {"Sid": "GGArtifacts", "Effect": "Allow",
          "Action": "greengrass:GetComponentVersionArtifact",
          "Resource": [f"arn:aws:greengrass:{r}:{acct}:components:com.ne2z.aprs.*",
                       f"arn:aws:greengrass:{r}:aws:components:aws.greengrass.*"]},
-        {"Sid": "GreengrassResolveNoResourceScope", "Effect": "Allow",
+        # ResolveComponentCandidates has no resource-level permissions
+        {"Sid": "GGResolve", "Effect": "Allow",
          "Action": "greengrass:ResolveComponentCandidates", "Resource": "*"},
     ]}
 
@@ -419,6 +427,10 @@ def cmd_render_policy(a):
              "station-trust-rolesanywhere": lambda: station_trust("rolesanywhere", a.trust_anchor_arn or ""),
              "data-bucket": data_bucket_policy, "art-bucket": art_bucket_policy}
     doc = kinds[a.kind]()
+    if a.kind == "thing":
+        size = len(re.sub(r"\s", "", json.dumps(doc)))
+        if size > IOT_POLICY_MAX:
+            fail(f"IoT policy is {size} characters without whitespace; AWS allows {IOT_POLICY_MAX}")
     if not a.kind.endswith("trust") and "trust-" not in a.kind:
         problems = lint_policy(doc, STATION_WILDCARD_OK if a.kind == "station" else frozenset())
         if problems:
