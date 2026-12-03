@@ -270,8 +270,10 @@ def thing_policy():
          "Resource": f"{iot}:thing/{t}"},
         {"Sid": "GGArtifacts", "Effect": "Allow",
          "Action": "greengrass:GetComponentVersionArtifact",
+         # AWS-provided components may be authorized against the "aws" account ARN or
+         # the caller's own account ARN; "*" covers both in one string (size limit).
          "Resource": [f"arn:aws:greengrass:{r}:{acct}:components:com.ne2z.aprs.*",
-                      f"arn:aws:greengrass:{r}:aws:components:aws.greengrass.*"]},
+                      f"arn:aws:greengrass:{r}:*:components:aws.greengrass.*"]},
         # ResolveComponentCandidates has no resource-level permissions
         {"Sid": "GGResolve", "Effect": "Allow",
          "Action": "greengrass:ResolveComponentCandidates", "Resource": "*"},
@@ -371,10 +373,15 @@ def station_policy():
          "Action": ["greengrass:GetCoreDevice", "greengrass:DeleteCoreDevice",
                     "greengrass:ListEffectiveDeployments", "greengrass:ListInstalledComponents"],
          "Resource": f"{gg}:coreDevices:aprs-pi-*"},
-        {"Sid": "FleetComponents", "Effect": "Allow",
+        {"Sid": "PublishFleetComponents", "Effect": "Allow",
          "Action": ["greengrass:CreateComponentVersion", "greengrass:DescribeComponent",
                     "greengrass:ListComponentVersions"],
-         "Resource": [f"{gg}:components:com.ne2z.aprs.*", f"arn:aws:greengrass:{r}:aws:components:aws.greengrass.*"]},
+         "Resource": f"{gg}:components:com.ne2z.aprs.*"},
+        # Read-only on AWS-provided components. IAM evaluates these against the
+        # caller's account ARN (arn:...:<account>:components:aws.greengrass.X).
+        {"Sid": "ReadAwsComponents", "Effect": "Allow",
+         "Action": ["greengrass:DescribeComponent", "greengrass:ListComponentVersions"],
+         "Resource": [f"{gg}:components:aws.greengrass.*", f"arn:aws:greengrass:{r}:aws:components:aws.greengrass.*"]},
         {"Sid": "PublishArtifacts", "Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject"],
          "Resource": f"arn:aws:s3:::{art}/com.ne2z.aprs.*"},
         {"Sid": "ReadAprsData", "Effect": "Allow", "Action": "s3:GetObject",
