@@ -12,7 +12,7 @@ test_two_releases_render_in_one_clean_shell() {
     APRS_ACTOR=tester bash --noprofile --norc -c '
       set -e
       source "'"$REPO"'/lib/common.sh"; source "'"$REPO"'/lib/release.sh"; load_env
-      [ -z "${RX_VERSION:-}${NUCLEUS_VERSION:-}" ] || { echo "versions pre-exported"; exit 1; }
+      [ -z "${RX_VERSION:-}${SECTUNNEL_VERSION:-}" ] || { echo "versions pre-exported"; exit 1; }
       release_render APRS-Ring0 r1 "'"$T"'/r1.json"
       release_render APRS-Ring1 r2 "'"$T"'/r2.json"
       [ -z "${RX_VERSION:-}${MYCALL:-}" ] || { echo "release values leaked into caller"; exit 1; }'
@@ -24,10 +24,10 @@ import json, sys
 r1, r2 = (json.load(open(p)) for p in sys.argv[1:])
 want = {
   r"r1": ("APRS-Ring0", {"com.ne2z.aprs.Receiver": "1.0.0", "com.ne2z.aprs.Uploader": "1.0.0",
-          "aws.greengrass.NucleusLite": "2.12.0", "aws.greengrass.SecureTunneling": "1.0.19",
+          "aws.greengrass.SecureTunneling": "2.12.0",
           "aws.greengrass.SystemLogForwarder": "1.0.3"}, "N0CALL-10"),
   r"r2": ("APRS-Ring1", {"com.ne2z.aprs.Receiver": "1.1.0", "com.ne2z.aprs.Uploader": "1.1.0",
-          "aws.greengrass.NucleusLite": "2.14.3", "aws.greengrass.SecureTunneling": "1.0.19",
+          "aws.greengrass.SecureTunneling": "2.14.3",
           "aws.greengrass.SystemLogForwarder": "1.0.3"}, "N0CALL-7"),
 }
 for name, doc in (("r1", r1), ("r2", r2)):
@@ -40,7 +40,7 @@ for name, doc in (("r1", r1), ("r2", r2)):
     up = json.loads(doc["components"]["com.ne2z.aprs.Uploader"]["configurationUpdate"]["merge"])
     assert up["Bucket"] == "aprs-sigint-data-111122223333", up
     assert doc["tags"] == {"fleet": "aprs", "release": name, "ring": ring, "actor": "tester"}, doc["tags"]
-    assert len(doc["components"]) == 5
+    assert len(doc["components"]) == 4
     abort = doc["iotJobConfiguration"]["abortConfig"]["criteriaList"][0]
     assert abort["thresholdPercentage"] == 20 and abort["minNumberOfExecutedThings"] == 2
 EOF
@@ -51,9 +51,9 @@ test_missing_version_fails_without_aws() {
   write_manifest r1 1.0.0 1.0.0 2.12.0 N0CALL-10
   write_manifest r3 1.0.0 1.0.0 "" N0CALL-10
   # A previous release's value in the caller's environment must not fill the gap
-  export NUCLEUS_VERSION=2.12.0
+  export SECTUNNEL_VERSION=2.12.0
   run_fail "$R" render APRS-Ring0 r3
-  assert_contains "$OUT" "missing NUCLEUS_VERSION"
+  assert_contains "$OUT" "missing SECTUNNEL_VERSION"
   run_fail "$R" deploy APRS-Ring0 r3 --confirm APRS-Ring0:r3
   assert_no_aws
 }
@@ -92,7 +92,7 @@ deploy_rules() {
  {"match": ["create-deployment", "--cli-input-json"], "stdout": "dep-0001"},
  {"match": ["list-thing-groups-for-thing", "aprs-pi-0000abcd"], "stdout": "APRS-Ring0"},
  {"match": ["list-effective-deployments", "dep-0001"], "stdout": "SUCCEEDED\t2020-01-01T00:00:00+00:00"},
- {"match": ["list-installed-components"], "stdout": "com.ne2z.aprs.Receiver\t1.0.0\tRUNNING\ncom.ne2z.aprs.Uploader\t1.1.0\tRUNNING\naws.greengrass.NucleusLite\t2.12.0\tFINISHED\naws.greengrass.SecureTunneling\t1.0.19\tRUNNING\naws.greengrass.SystemLogForwarder\t1.0.3\tRUNNING"},
+ {"match": ["list-installed-components"], "stdout": "com.ne2z.aprs.Receiver\t1.0.0\tRUNNING\ncom.ne2z.aprs.Uploader\t1.1.0\tRUNNING\naws.greengrass.SecureTunneling\t2.12.0\tRUNNING\naws.greengrass.SystemLogForwarder\t1.0.3\tRUNNING"},
  {"match": ["get-core-device"], "stdout": "HEALTHY"},
  {"match": ["list-objects-v2"], "stdout": "2099-01-01T00:00:00+00:00"}
 ]
@@ -132,7 +132,7 @@ test_edited_manifest_is_refused() {
   write_manifest r1 1.0.0 1.1.0 2.12.0 N0CALL-10
   deploy_rules
   run_ok "$R" deploy APRS-Ring0 r1 --confirm APRS-Ring0:r1
-  sed -i 's/NUCLEUS_VERSION=2.12.0/NUCLEUS_VERSION=2.13.0/' "$APRS_STATE_DIR/releases/r1.env"
+  sed -i 's/SECTUNNEL_VERSION=2.12.0/SECTUNNEL_VERSION=2.13.0/' "$APRS_STATE_DIR/releases/r1.env"
   : > "$FAKE_AWS_LOG"
   run_fail "$R" deploy APRS-Ring0 r1 --confirm APRS-Ring0:r1
   assert_contains "$OUT" "changed after it was pinned"
@@ -152,10 +152,9 @@ test_rollback_redeploys_previous_manifest() {
   assert_contains "$OUT" "only redeploys a manifest previously deployed"
 }
 
-test_prepare_pins_all_five_versions_once() {
+test_prepare_pins_all_four_versions_once() {
   rules <<'EOF'
 [
- {"match": ["list-component-versions", "aws.greengrass.NucleusLite"], "stdout": "2.14.3"},
  {"match": ["list-component-versions", "aws.greengrass.SecureTunneling"], "stdout": "1.0.19"},
  {"match": ["list-component-versions", "aws.greengrass.SystemLogForwarder"], "stdout": "1.0.3"}
 ]
@@ -163,8 +162,8 @@ EOF
   run_ok "$R" prepare r2 --mycall N0CALL-10
   local m="$APRS_STATE_DIR/releases/r2.env"
   grep -qx 'RX_VERSION=1.1.0' "$m"; grep -qx 'UP_VERSION=1.1.0' "$m"   # from the recipes
-  grep -qx 'NUCLEUS_VERSION=2.14.3' "$m"; grep -qx 'LOGFWD_VERSION=1.0.3' "$m"
-  assert_aws_count list-component-versions 3
+  grep -qx 'SECTUNNEL_VERSION=1.0.19' "$m"; grep -qx 'LOGFWD_VERSION=1.0.3' "$m"
+  assert_aws_count list-component-versions 2
   run_fail "$R" prepare r2 --mycall N0CALL-10
   assert_contains "$OUT" "immutable"
   # Rendering for both rings reuses the recorded versions without asking AWS again

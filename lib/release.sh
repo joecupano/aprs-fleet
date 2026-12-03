@@ -6,19 +6,18 @@
 # value from one release can never leak into the next one rendered in the same
 # shell.
 
-RELEASE_VARS=(RELEASE RX_VERSION UP_VERSION NUCLEUS_VERSION SECTUNNEL_VERSION LOGFWD_VERSION MYCALL)
+RELEASE_VARS=(RELEASE RX_VERSION UP_VERSION SECTUNNEL_VERSION LOGFWD_VERSION MYCALL)
 # Release variable -> Greengrass component name
 component_for_var() {
   case "$1" in
     RX_VERSION) echo com.ne2z.aprs.Receiver ;;
     UP_VERSION) echo com.ne2z.aprs.Uploader ;;
-    NUCLEUS_VERSION) echo aws.greengrass.NucleusLite ;;
     SECTUNNEL_VERSION) echo aws.greengrass.SecureTunneling ;;
     LOGFWD_VERSION) echo aws.greengrass.SystemLogForwarder ;;
     *) return 1 ;;
   esac
 }
-VERSION_VARS=(RX_VERSION UP_VERSION NUCLEUS_VERSION SECTUNNEL_VERSION LOGFWD_VERSION)
+VERSION_VARS=(RX_VERSION UP_VERSION SECTUNNEL_VERSION LOGFWD_VERSION)
 
 releases_dir() { local d="$APRS_STATE_DIR/releases"; mkdir -p "$d"; printf '%s' "$d"; }
 build_dir()    { local d="$APRS_STATE_DIR/build"; mkdir -p "$d"; printf '%s' "$d"; }

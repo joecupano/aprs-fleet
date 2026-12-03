@@ -35,7 +35,7 @@ flowchart LR
   - AWS traffic stays end-to-end TLS between Pi and AWS, so the management station can route it but cannot read or forge it.
 - **One account on the Pi:** `iot-manager`. It is key-only, and its only key is the management station's, accepted only from localhost (that is, through a secure tunnel).
 - **One service account on the management station:** `iot-manager`. It holds every secret and the AWS role. People use it only through `iotctl`; `sudo` restricts that to the `iot-management` group, and every command is audited with the person's account name.
-- **Pinned, staged releases:** a release manifest pins all five component versions. It is deployed unchanged to `APRS-Ring0` (canary), verified, then deployed to `APRS-Ring1` (production).
+- **Pinned, staged releases:** a release manifest pins all four deployed component versions (Receiver, Uploader, SecureTunneling, SystemLogForwarder). Greengrass nucleus lite itself is installed from its pinned `.deb` in the image, not deployed. It is deployed unchanged to `APRS-Ring0` (canary), verified, then deployed to `APRS-Ring1` (production).
 
 ## Repository layout
 
@@ -295,7 +295,7 @@ The image has a single account, `iot-manager`, which accepts only the management
 ### 4. Prepare and publish release r1
 
 ```bash
-iotctl release prepare r1 --mycall N0CALL-10   # pins all five versions; AWS versions resolved once
+iotctl release prepare r1 --mycall N0CALL-10   # pins all four versions; AWS versions resolved once
 iotctl release publish-release r1              # recipe checks, upload, register, wait for DEPLOYABLE
 iotctl release render APRS-Ring0 r1            # inspect build/deploy-APRS-Ring0-r1.json (no AWS)
 ```
@@ -338,7 +338,7 @@ iotctl health aprs-pi-1a2b3c4d                 # core device status and recent l
 4. **Promotion checks:** `iotctl release verify-canary r2 <canary-thing>`. All of these must hold:
    - the thing is in `APRS-Ring0` only
    - the deployment `SUCCEEDED`
-   - all five components match the manifest, and none is broken
+   - all four components match the manifest, and none is broken
    - the core device is `HEALTHY`
    - a fresh S3 upload exists since the deployment
 5. **Production:** `iotctl release deploy APRS-Ring1 r2` ◀ APPROVAL POINT. This is refused without a canary pass for this exact manifest.

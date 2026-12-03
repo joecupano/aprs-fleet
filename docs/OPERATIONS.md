@@ -82,7 +82,7 @@ iotctl token create --note "<where this card goes>" > /media/$USER/bootfs/iot-en
 |---|---|
 | Component (Receiver, Uploader) or AWS component versions | release manifest → canary → production (`iotctl release`) |
 | OS packages, rtl-sdr/direwolf/boto3, udev/modprobe, firewall, sshd, first-boot agent, rotation helper | edit `device/host-prep.sh` (bump `HOST_PREP_VERSION`) → `iotctl patch scan` on a canary → `apply` → `verify` → production |
-| Greengrass nucleus lite | pin with `iotctl image pin-greengrass` for new images. On running devices, deploy `aws.greengrass.NucleusLite` in a release |
+| Greengrass nucleus lite | not a deployable component: it is installed from the `.deb` pinned by `iotctl image pin-greengrass` (`artifacts.lock`). New images get the new version. **Upgrading nucleus lite on enrolled devices is not automated yet**: the patch workflow carries `host-prep.sh` and exact apt versions, not the `.deb`. Until it does, reflash with a new image and re-enroll |
 | Management station key, CA and address | rebuild the image. Running devices: see "Management station key or CA change" |
 
 ## Patch recovery
@@ -172,7 +172,7 @@ Run this only when an AWS sandbox account, a sandbox management station and two 
 | 4 | `alice` approves A into Ring0 and B into Ring0; `iotctl enroll verify` both | Two things with distinct, exclusively attached certificates. Tokens consumed, and their broker logins gone (`mosquitto_sub` with the old token fails) |
 | 5 | **Pi isolation:** from a laptop on the Pi network, `nmap` Pi A | All ports filtered. On Pi A (via tunnel), `curl https://example.com` fails and `curl https://<s3 bucket>.s3.<region>.amazonaws.com` reaches AWS |
 | 6 | **Management station gateway:** from outside `PI_NETWORKS`, connect to management station 443/8883/53 | Refused. From a Pi network, a non-allow-listed SNI is closed |
-| 7 | Deploy r1 to Ring0 and run `verify-canary r1 <A>` | Passes, with all five components running. CloudWatch logs and an S3 object for A exist |
+| 7 | Deploy r1 to Ring0 and run `verify-canary r1 <A>` | Passes, with all four components running. CloudWatch logs and an S3 object for A exist |
 | 8 | **Cross-device:** with A's certificate, subscribe to `$aws/things/<B>/tunnels/notify` and publish `$aws/things/<B>/jobs/x`. With A's TES credentials, write `aprs/thing=<B>/x` and the artifact bucket | All denied |
 | 9 | `iotctl tunnel ssh <A>`: `id`, `sudo -n true`, try `ssh-add -l`, try `~C` | Session as `iot-manager` with working sudo. No agent, no escape. Audit shows `actor=alice` and the tunnel is tagged `actor=alice` |
 | 10 | On A, `getent passwd` shells; try password SSH to A from the LAN | Only `iot-manager` is login-capable. LAN SSH is refused (firewall and localhost-only sshd) |

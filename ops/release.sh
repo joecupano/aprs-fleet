@@ -2,7 +2,7 @@
 # Release workflow: prepare a pinned manifest, publish components, render,
 # deploy to the canary ring, verify the canary, then promote to production.
 #
-#   ops/release.sh prepare <rel> [--rx V] [--up V] [--nucleus V] [--sectunnel V]
+#   ops/release.sh prepare <rel> [--rx V] [--up V] [--sectunnel V]
 #                        [--logfwd V] [--mycall CALL-SSID]
 #   ops/release.sh publish <component> <version> [--replace-unregistered-artifacts]
 #   ops/release.sh publish-release <rel>
@@ -51,11 +51,11 @@ check_manifest_lock() {
 cmd_prepare() {
   local rel="${1:-}"; shift || true
   valid_release "$rel" || die "usage: prepare <release-name>"
-  local rx="" up="" nucleus="" st="" lf="" mycall="${MYCALL:-}"
+  local rx="" up="" st="" lf="" mycall="${MYCALL:-}"
   while [ $# -gt 0 ]; do
     case "$1" in
       --rx) rx="$2"; shift 2 ;; --up) up="$2"; shift 2 ;;
-      --nucleus) nucleus="$2"; shift 2 ;; --sectunnel) st="$2"; shift 2 ;;
+      --sectunnel) st="$2"; shift 2 ;;
       --logfwd) lf="$2"; shift 2 ;;
       --mycall) mycall="$2"; shift 2 ;; *) die "unknown option $1" ;;
     esac
@@ -66,19 +66,18 @@ cmd_prepare() {
   up="${up:-$(recipe_version com.ne2z.aprs.Uploader)}"
   [ -n "$mycall" ] || die "set the callsign-SSID with --mycall or MYCALL (e.g. N0CALL-10)"
   local v
-  for v in "$rx" "$up" $nucleus $st $lf; do valid_semver "$v" || die "malformed version '$v'"; done
-  if [ -z "$nucleus" ] || [ -z "$st" ] || [ -z "$lf" ]; then
+  for v in "$rx" "$up" $st $lf; do valid_semver "$v" || die "malformed version '$v'"; done
+  if [ -z "$st" ] || [ -z "$lf" ]; then
     load_env; require_vars AWS_REGION
     log "Resolving current AWS component versions (recorded once, reused for every ring)"
-    nucleus="${nucleus:-$(aws_latest aws.greengrass.NucleusLite)}"
     st="${st:-$(aws_latest aws.greengrass.SecureTunneling)}"
     lf="${lf:-$(aws_latest aws.greengrass.SystemLogForwarder)}"
     local name val bad=""
-    for name in NucleusLite:"$nucleus" SecureTunneling:"$st" SystemLogForwarder:"$lf"; do
+    for name in SecureTunneling:"$st" SystemLogForwarder:"$lf"; do
       val="${name#*:}"
       valid_semver "$val" || bad+=" aws.greengrass.${name%%:*} (got '${val:-nothing}')"
     done
-    [ -z "$bad" ] || die "AWS returned no usable version in $AWS_REGION for:$bad. Check the public component names, or pin versions explicitly with --nucleus/--sectunnel/--logfwd."
+    [ -z "$bad" ] || die "AWS returned no usable version in $AWS_REGION for:$bad. Check the public component names, or pin versions explicitly with --sectunnel/--logfwd."
   fi
   local tmp="$m.tmp.$$"
   cat > "$tmp" <<EOF
@@ -87,7 +86,6 @@ cmd_prepare() {
 RELEASE=$rel
 RX_VERSION=$rx
 UP_VERSION=$up
-NUCLEUS_VERSION=$nucleus
 SECTUNNEL_VERSION=$st
 LOGFWD_VERSION=$lf
 MYCALL=$mycall

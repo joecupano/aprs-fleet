@@ -32,7 +32,7 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
   export APRS_STATE_DIR="$T" APRS_ENV_FILE="$REPO/tests/fixtures/env.sh" PATH="$REPO/tests/fakes:$PATH"
   export FAKE_AWS_LOG="$T/aws.log" FAKE_AWS_STATE="$T/fake"
   mkdir -p "$T/releases"
-  printf 'RELEASE=r1\nRX_VERSION=1.1.0\nUP_VERSION=1.1.0\nNUCLEUS_VERSION=2.2.0\nSECTUNNEL_VERSION=1.0.19\nLOGFWD_VERSION=1.0.3\nMYCALL=N0CALL-10\n' > "$T/releases/r1.env"
+  printf 'RELEASE=r1\nRX_VERSION=1.1.0\nUP_VERSION=1.1.0\nSECTUNNEL_VERSION=2.0.1\nLOGFWD_VERSION=1.0.3\nMYCALL=N0CALL-10\n' > "$T/releases/r1.env"
   for ring in APRS-Ring0 APRS-Ring1; do ops/release.sh render "$ring" r1 >/dev/null; done
   ops/policy.sh render --out "$T/policies" >/dev/null 2>&1
   (set -a; . "$REPO/tests/fixtures/env.sh"; python3 -I lib/fleetlib.py render-policy station --out "$T/policies/station.json")

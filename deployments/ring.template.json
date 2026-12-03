@@ -2,7 +2,6 @@
   "targetArn": "arn:aws:iot:{{AWS_REGION}}:{{ACCOUNT_ID}}:thinggroup/{{RING}}",
   "deploymentName": "aprs-{{RING}}-{{RELEASE}}",
   "components": {
-    "aws.greengrass.NucleusLite": {"componentVersion": "{{NUCLEUS_VERSION}}"},
     "aws.greengrass.SecureTunneling": {"componentVersion": "{{SECTUNNEL_VERSION}}"},
     "aws.greengrass.SystemLogForwarder": {"componentVersion": "{{LOGFWD_VERSION}}"},
     "com.ne2z.aprs.Receiver": {
