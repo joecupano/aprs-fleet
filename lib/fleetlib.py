@@ -385,6 +385,11 @@ def station_policy():
          "Resource": [f"{gg}:components:aws.greengrass.*", f"arn:aws:greengrass:{r}:aws:components:aws.greengrass.*"]},
         {"Sid": "PublishArtifacts", "Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject"],
          "Resource": f"arn:aws:s3:::{art}/com.ne2z.aprs.*"},
+        # Without ListBucket, S3 answers HeadObject on a not-yet-uploaded artifact with
+        # 403 instead of 404, and publish cannot tell "missing" from "forbidden".
+        # No s3:prefix condition: HeadObject carries no prefix, so one would never match.
+        {"Sid": "ListArtifacts", "Effect": "Allow", "Action": "s3:ListBucket",
+         "Resource": f"arn:aws:s3:::{art}"},
         {"Sid": "ReadAprsData", "Effect": "Allow", "Action": "s3:GetObject",
          "Resource": f"arn:aws:s3:::{data}/aprs/*"},
         {"Sid": "ListAprsData", "Effect": "Allow", "Action": "s3:ListBucket",
