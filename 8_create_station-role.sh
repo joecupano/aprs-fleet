@@ -26,6 +26,14 @@ export AWS_REGION ACCOUNT_ID DATA_BUCKET ART_BUCKET DEVICE_POLICY
 mkdir -p build/policies
 fleetpy render-policy station --out build/policies/station.json
 
+# SHA-256 fingerprint of a certificate given as PEM or as bare base64 on stdin
+cert_fp() {
+  local body; body="$(sed 's/-----[A-Z ]*-----//g' | tr -d ' \r\n')"
+  [ -n "$body" ] || return 0
+  printf -- '-----BEGIN CERTIFICATE-----\n%s\n-----END CERTIFICATE-----\n' "$(fold -w64 <<<"$body")" \
+    | openssl x509 -noout -fingerprint -sha256 2>/dev/null | sed 's/.*=//'
+}
+
 case "$mode" in
   ec2)
     fleetpy render-policy station-trust-ec2 --out build/policies/station-trust.json ;;
@@ -45,6 +53,22 @@ case "$mode" in
       aws rolesanywhere update-trust-anchor --trust-anchor-id "${anchor##*/}" \
         --source "sourceType=CERTIFICATE_BUNDLE,sourceData={x509CertificateData=$cert_data}" >/dev/null
     fi
+    # Verify: the anchor must now hold exactly this CA, and be enabled. A stale ca.pem
+    # (for example from a previous management station) is the usual cause of
+    # "AccessDeniedException: Untrusted signing certificate" on the station.
+    # AWS may return the certificate as PEM (headers, other line wrapping), so compare
+    # certificate fingerprints rather than text.
+    want="$(cert_fp < "$ca")"
+    have="$(aws rolesanywhere get-trust-anchor --trust-anchor-id "${anchor##*/}" \
+      --query 'trustAnchor.source.sourceData.x509CertificateData' --output text | cert_fp)"
+    [ -n "$want" ] && [ "$have" = "$want" ] \
+      || die "trust anchor $anchor holds CA ${have:-<unreadable>}, expected $want (from $ca)"
+    if [ "$(aws rolesanywhere get-trust-anchor --trust-anchor-id "${anchor##*/}" --query trustAnchor.enabled --output text)" != True ]; then
+      aws rolesanywhere enable-trust-anchor --trust-anchor-id "${anchor##*/}" >/dev/null
+      log "enabled trust anchor $anchor"
+    fi
+    log "trust anchor $anchor holds CA $want"
+    log "compare with the fingerprint install.sh printed on the management station"
     fleetpy render-policy station-trust-rolesanywhere --trust-anchor-arn "$anchor" --out build/policies/station-trust.json ;;
   *) die "usage: $0 ec2 | rolesanywhere <rolesanywhere-ca.pem>" ;;
 esac
