@@ -19,6 +19,7 @@ releases/deploy.sh
 *.csr
 *.pem.crt
 *.key
+*.pem
 
 # AWS CLI installer leftovers from 1_install_aws-cli.sh
 awscliv2.zip
