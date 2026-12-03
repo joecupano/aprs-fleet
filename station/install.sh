@@ -40,7 +40,7 @@ while [ $# -gt 0 ]; do
 done
 [ "$SKIP_SYSTEM" = 1 ] || [ "$(id -u)" = 0 ] || die "run as root"
 [ -n "$envfile" ] || die "usage: station/install.sh --env station.env"
-[ -f "$envfile" ] || die "$envfile not found. Create it first: cp station/station.env.example station.env, then edit it (README, Setup step 2)"
+[ -f "$envfile" ] || die "$envfile not found. Create it first: cp station/station.env.example station.env, then edit it (README, Setup step 2c)"
 slib check-env "$envfile" --allow-missing-ra >/dev/null
 kv() { sed -n "s/^\(export \)\{0,1\}$1=\(.*\)$/\2/p" "$envfile" | tail -1 | tr -d '"'"'"; }
 MODE="$(kv CRED_MODE)"; HOST="$(kv STATION_HOST)"; PI_IP="$(kv STATION_PI_IP)"
@@ -56,9 +56,16 @@ if [ "$SKIP_SYSTEM" != 1 ]; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -q
   apt-get install -y -q mosquitto nginx libnginx-mod-stream dnsmasq chrony python3 python3-paho-mqtt openssl openssh-client curl unzip git
-  command -v aws >/dev/null || die "install AWS CLI v2 first: run ./1_install_aws-cli.sh from the repository root (as your normal user, it uses sudo)"
-  command -v localproxy >/dev/null || die "install localproxy to /usr/local/bin/localproxy first. Build it on the administrator workstation, never here, and copy only the binary (README, Setup step 2, \"Tools the management station needs first\")"
-  [ "$MODE" != rolesanywhere ] || [ -x /usr/local/bin/aws_signing_helper ] || die "install aws_signing_helper to /usr/local/bin for Roles Anywhere (https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html)"
+  command -v aws >/dev/null || die "install AWS CLI v2 first: run ./1_install_aws-cli.sh from the repository root (as your normal user, it uses sudo; README, Setup step 2b)"
+  command -v localproxy >/dev/null || die "install localproxy to /usr/local/bin/localproxy first. Build it on the administrator workstation, never here, and copy only the binary (README, Setup steps 2a and 2b)"
+  # aws_signing_helper is used only once the RA_* ARNs are present (it backs the
+  # AWS CLI's credential_process). The first Roles Anywhere run, which creates the
+  # CA that bootstrap step 8 needs, can therefore proceed without it.
+  if [ "$MODE" = rolesanywhere ] && [ ! -x /usr/local/bin/aws_signing_helper ]; then
+    helper_msg="aws_signing_helper is not installed in /usr/local/bin. Download it from https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html, check its SHA-256 against that page, then: sudo install -m 0755 aws_signing_helper /usr/local/bin/aws_signing_helper (README, Setup step 2b)"
+    if [ "$RA_PENDING" = 1 ]; then warn "$helper_msg. It is required on the next run, after you add the RA_* lines."
+    else die "$helper_msg"; fi
+  fi
 fi
 
 # ---- accounts
@@ -152,7 +159,7 @@ render dnsmasq       "$ROOT/etc/dnsmasq.d/iot-fleet.conf" 0644
 render chrony        "$ROOT/etc/chrony/conf.d/iot-fleet.conf" 0644
 render enrolld-unit  "$ROOT/etc/systemd/system/iot-enrolld.service" 0644
 if [ "$RA_PENDING" = 1 ]; then
-  warn "Roles Anywhere ARNs (RA_*) not set yet: AWS access is not configured. Run bootstrap step 8, add the RA_* lines to station.env, and run install.sh again."
+  warn "Roles Anywhere ARNs (RA_*) not set yet: AWS access is not configured. This is expected on the first run. Next (README, Setup step 2e): on the workstation, copy /etc/iot-fleet/rolesanywhere-ca.pem and run ./8_create_station-role.sh rolesanywhere ca.pem; add the printed RA_* lines to station.env here; run install.sh again."
 else
   slib check-env "$envfile" >/dev/null   # full validation, RA_* now required
   render aws-config  "$ROOT$STATE/.aws/config" 0600

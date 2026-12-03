@@ -64,7 +64,7 @@ On the management station: code in `/opt/iot-fleet` (read-only), state and secre
 
 - **Management station:** a Debian 13 or Ubuntu 24.04+ host, either an EC2 instance or an on-premises VM, with:
   - outbound HTTPS to AWS, and reachable by the Pis
-  - AWS CLI v2 and AWS IoT [`localproxy`](https://github.com/aws-samples/aws-iot-securetunneling-localproxy) in `/usr/local/bin`
+  - AWS CLI v2 and AWS IoT [`localproxy`](https://github.com/aws-samples/aws-iot-securetunneling-localproxy) in `/usr/local/bin` (installed in Setup step 2b; `localproxy` is built on the workstation in 2a)
   - for an on-premises VM: [`aws_signing_helper`](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html) in `/usr/local/bin`
 
   `install.sh` installs mosquitto, nginx (stream module), dnsmasq, chrony and python3-paho-mqtt.
@@ -83,13 +83,26 @@ Every script the docs invoke is committed executable (Git mode `100755`). On a f
 
 ## Setup
 
+**Order at a glance.** Each row finishes before the next starts.
+
+| # | Where | What |
+|---|---|---|
+| 1 | workstation | AWS bootstrap steps 1–7; step 8 now only for `CRED_MODE=ec2` |
+| 2a | workstation | build `localproxy` |
+| 2b | management station | clone the repository; install the AWS CLI, `localproxy` and, for Roles Anywhere, `aws_signing_helper` |
+| 2c | management station | create `station.env` |
+| 2d | management station | `sudo station/install.sh --env station.env` |
+| 2e | workstation, then management station | Roles Anywhere only: bootstrap step 8 with the management station's CA, add the `RA_*` lines, run `install.sh` again |
+| 2f | management station | add administrators, `iotctl endpoints` |
+| 3–6 | management station | image, release, enrollment, first deployment |
+
 ### 1. AWS bootstrap (one-time, AWS account administrator)
 
 Run these on the **administrator's own workstation** (laptop or desktop), from a checkout of this repository, or in AWS CloudShell. Do **not** run them on the management station: it never holds administrator credentials, only the least-privilege `APRSFleetStationRole` that step 8 creates. The workstation needs only the checkout and a browser for the SSO login (`./2_configure_credentials.sh`). Nothing here touches a Pi.
 
 **Order depends on where the management station runs.** Do steps 1 to 7 first in both cases. Step 8 then differs:
 - **Management station on EC2:** run `./8_create_station-role.sh ec2` now, then continue to Setup step 2.
-- **Management station on an on-premises VM (Roles Anywhere):** do **not** run step 8 yet. It needs the management station's CA certificate, which does not exist until the management station is installed. Skip to Setup step 2, install the management station, then return to step 8 (see "Roles Anywhere handoff" in Setup step 2).
+- **Management station on an on-premises VM (Roles Anywhere):** do **not** run step 8 yet. It needs the management station's CA certificate, which does not exist until the management station is installed. Continue with Setup step 2. Step 8 runs in step 2e, after the management station is installed.
 
 Only steps 1 and 2 are interactive. Steps 3 to 8 ask nothing: they read `env.sh` and your `aprs` SSO session, and they can be re-run safely. Each stops at the first error. Some print little on success, so check AWS or re-run to confirm.
 
@@ -163,72 +176,109 @@ The session lasts as long as the permission set's session duration. When a later
 
 - **Does:** creates the IAM role `APRSFleetStationRole` with the least-privilege policy `build/policies/station.json` (no IAM access, no policy authoring, and SSH tunnels to `aprs-pi-*` only). It then lets the management station obtain short-lived credentials for that role. Which form you run depends on where the management station lives:
   - **`ec2`:** creates the instance profile `APRSFleetStationProfile`. Afterwards, attach it to the management station's EC2 instance, with IMDSv2 required (the script prints a reminder).
-  - **`rolesanywhere ca.pem`:** for an on-premises VM. `ca.pem` stands for the path to the management station's CA certificate file; type the real path, without angle brackets (bash treats `<` as a redirect). The script checks that the file is a CA certificate, creates the IAM Roles Anywhere trust anchor `aprs-fleet-station` from it, and creates the profile `aprs-fleet-station`. It then prints three lines, `RA_TRUST_ANCHOR_ARN`, `RA_PROFILE_ARN` and `RA_ROLE_ARN`, which you put into `station.env` on the management station. **Run this only after the management station is installed** (Setup step 2), because the CA certificate comes from the management station. See "Roles Anywhere handoff" below.
+  - **`rolesanywhere ca.pem`:** for an on-premises VM. `ca.pem` stands for the path to the management station's CA certificate file; type the real path, without angle brackets (bash treats `<` as a redirect). The script checks that the file is a CA certificate, creates the IAM Roles Anywhere trust anchor `aprs-fleet-station` from it, and creates the profile `aprs-fleet-station`. It then prints three lines, `RA_TRUST_ANCHOR_ARN`, `RA_PROFILE_ARN` and `RA_ROLE_ARN`, which you put into `station.env` on the management station. **Run this only in Setup step 2e**, after the management station is installed, because the CA certificate comes from the management station.
 - **Asks:** nothing. It takes the CA certificate path as an argument, not as a prompt.
 - **Creates in AWS:** one IAM role with one inline policy, plus either an instance profile or a trust anchor and profile. No access keys are created.
 
 Run `ops/policy.sh render` to inspect every policy offline.
 
-### 2. Install the management station (root on the management station)
+### 2. Install the management station
+
+Do these sub-steps in order. Each one says which machine it runs on: the **workstation** (the administrator's own machine from step 1) or the **management station**. The management station is not a development machine: **never install compilers, `cmake`, `-dev` packages or other build tools on it.** Anything that must be compiled is built on the workstation, and only the finished binary is copied over.
+
+#### 2a. Build `localproxy` (workstation)
+
+AWS IoT Secure Tunneling's `localproxy` has no prebuilt package, so build it before touching the management station. `install.sh` stops if it is missing.
+
+1. The binary must match the management station's CPU and OS, because it links to the system's shared libraries. Check `uname -m` on both machines. Build on Ubuntu 24.04 of the same architecture as the management station. If your workstation differs, build in a throwaway Ubuntu 24.04 VM or container of the management station's architecture, not on the management station.
+2. Outside this repository (for example in your home directory), follow the project's [build instructions](https://github.com/aws-samples/aws-iot-securetunneling-localproxy/blob/main/docs/BUILD.md). On Ubuntu:
+
+   ```bash
+   sudo apt install -y build-essential cmake git curl libssl-dev zlib1g-dev
+   git clone https://github.com/aws-samples/aws-iot-securetunneling-localproxy
+   cd aws-iot-securetunneling-localproxy && mkdir -p build && cd build
+   cmake .. -DLINK_STATIC_OPENSSL=OFF
+   make -j2                       # takes a while; downloads about 140 MB of dependencies
+   ```
+   The result is `build/bin/localproxy`. You copy it to the management station in 2b.
+
+#### 2b. Install the prerequisite tools (management station)
+
+1. **Get this repository** onto the management station, as in "Clean checkout" (`git clone …`, then `cd aprs-fleet`). Every later command on the management station runs from this checkout.
+2. **AWS CLI v2** (prebuilt): `./1_install_aws-cli.sh`, as your normal user (it uses `sudo`). It needs only `curl` and `unzip`.
+3. **`localproxy`** (from 2a): copy only the binary across and install it:
+
+   ```bash
+   scp build/bin/localproxy <you>@<management-station>:/tmp/localproxy     # on the workstation
+   sudo install -m 0755 /tmp/localproxy /usr/local/bin/localproxy          # on the management station
+   ldd /usr/local/bin/localproxy | grep 'not found'                        # prints nothing if all libraries are present
+   ```
+   If `ldd` lists a missing library, install the runtime package that provides it (for example `libssl3`, `zlib1g` or `libstdc++6`, which are normally already present on Ubuntu Server). Do not install `-dev` packages.
+4. **`aws_signing_helper`** (`CRED_MODE=rolesanywhere` only; prebuilt): download the Linux build for the management station's architecture from the [credential helper page](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html), compare its SHA-256 (`sha256sum aws_signing_helper`) with the value on that page, and install it:
+
+   ```bash
+   sudo install -m 0755 aws_signing_helper /usr/local/bin/aws_signing_helper
+   aws_signing_helper version
+   ```
+   If it is missing, the first `install.sh` run only warns, because AWS access is not switched on until the second run. The second run (2e) refuses to continue without it.
+
+Check before going on: `aws --version`, `command -v localproxy` and, for Roles Anywhere, `command -v aws_signing_helper` each print a result.
+
+#### 2c. Create `station.env` (management station)
+
+In the checkout: `cp station/station.env.example station.env`, then edit it. The example's values (account `111122223333`, `iot-mgmt.example.net`, `192.0.2.x`) are placeholders and must all be replaced. The file holds no secrets. `install.sh` refuses it if it contains AWS access keys or a `PI_NETWORKS` of `0.0.0.0/0`.
+
+| Setting | Value | Where to get it |
+|---|---|---|
+| `AWS_REGION`, `ACCOUNT_ID`, `DATA_BUCKET`, `ART_BUCKET`, `TES_ROLE`, `TES_ALIAS`, `DEVICE_POLICY` | the same values as in `env.sh` | `env.sh` on the administrator's workstation (written by bootstrap step 3). Copy those lines; do not copy `env.sh` itself, which also holds your SSO profile |
+| `STATION_HOST` | how the Pis will reach the management station: its IP address (preferred) or DNS name | your network. An IP avoids a brief DNS lookup on a Pi's first boot (see [docs/OPERATIONS.md](docs/OPERATIONS.md)) |
+| `STATION_PI_IP` | the management station's own address on the Pi network. DNS, NTP and the TLS pass-through listen here | your network (`ip addr` on the management station) |
+| `PI_NETWORKS` | the networks the Pis connect from, as comma-separated CIDRs, never `0.0.0.0/0` | your network |
+| `STATION_ENROLL_PORT` | `8884`, unless you have a reason to change it | leave as is |
+| `CRED_MODE` | `ec2` if the management station is an EC2 instance, `rolesanywhere` if it is an on-premises VM | where it runs; it must match the bootstrap step 8 form you use |
+| `RA_TRUST_ANCHOR_ARN`, `RA_PROFILE_ARN`, `RA_ROLE_ARN` | Roles Anywhere only. **Leave them out of the first run** | printed by bootstrap step 8 in 2e |
+| `SUDO_NOPASSWD` | `0` (default) means administrators type their password for `sudo`; `1` skips it | your policy |
+| `IOT_DATA_EP`, `IOT_CRED_EP` | not set by hand | recorded by `iotctl endpoints` in 2f |
+
+#### 2d. Run the installer (management station)
 
 ```bash
-cp station/station.env.example station.env     # fill in names, STATION_HOST, STATION_PI_IP, PI_NETWORKS, CRED_MODE
 sudo station/install.sh --env station.env
-# Roles Anywhere only: see "Roles Anywhere handoff" below, then run install.sh again.
-sudo usermod -aG iot-management alice          # each administrator, with their own account
-iotctl endpoints                               # (as alice) record the IoT endpoints
 ```
 
-- **Tools the management station needs first.** `install.sh` stops with an error if any of these is missing. The management station is not a development machine: **never install compilers, `cmake`, `-dev` packages or other build tools on it.** Anything that must be compiled is built on the administrator's workstation and only the finished binary is copied over.
-  - **AWS CLI v2** (prebuilt, nothing to compile): run `./1_install_aws-cli.sh` on the management station as your normal user (it uses `sudo`). It needs only `curl` and `unzip`.
-  - **`aws_signing_helper`** (Roles Anywhere only; prebuilt, nothing to compile): download it from the [credential helper page](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html), compare its SHA-256 with the value on that page, and install it with `sudo install -m 0755 aws_signing_helper /usr/local/bin/aws_signing_helper`.
-  - **`localproxy`** (AWS IoT Secure Tunneling; must be **built on the workstation**, then copied):
-    1. The binary must match the management station's CPU and OS, because it links to the system's shared libraries. Check `uname -m` on both machines. Build on Ubuntu 24.04 of the same architecture as the management station. If your workstation differs, build in a throwaway Ubuntu 24.04 VM or container of the management station's architecture, not on the management station.
-    2. On the workstation, outside this repository (for example in your home directory), follow the project's [build instructions](https://github.com/aws-samples/aws-iot-securetunneling-localproxy/blob/main/docs/BUILD.md). On Ubuntu:
+- **`CRED_MODE=ec2`:** this run is complete. Make sure the instance profile from bootstrap step 8 is attached to the instance, then go to 2f.
+- **`CRED_MODE=rolesanywhere`:** this first run installs everything and creates the management station's Roles Anywhere CA (`/etc/iot-fleet/rolesanywhere-ca.pem`). It ends with a warning that AWS access is not configured yet. That is expected; continue with 2e.
 
-       ```bash
-       sudo apt install -y build-essential cmake git curl libssl-dev zlib1g-dev
-       git clone https://github.com/aws-samples/aws-iot-securetunneling-localproxy
-       cd aws-iot-securetunneling-localproxy && mkdir -p build && cd build
-       cmake .. -DLINK_STATIC_OPENSSL=OFF
-       make -j2                       # takes a while; downloads about 140 MB of dependencies
-       ```
-       The result is `build/bin/localproxy`.
-    3. Copy only that file to the management station and install it:
+Re-running `install.sh` is always safe. It keeps the CA, keys, tokens and state.
 
-       ```bash
-       scp build/bin/localproxy <you>@<management-station>:/tmp/localproxy     # on the workstation
-       sudo install -m 0755 /tmp/localproxy /usr/local/bin/localproxy          # on the management station
-       ldd /usr/local/bin/localproxy | grep 'not found'                        # prints nothing if all libraries are present
-       ```
-       If `ldd` lists a missing library, install the runtime package that provides it (for example `libssl3`, `zlib1g` or `libstdc++6`, which are normally already present on Ubuntu Server). Do not install `-dev` packages.
+#### 2e. Roles Anywhere handoff (workstation, then management station; `rolesanywhere` only)
 
-- **Creating `station.env`.** Do this on the management station, in a checkout of this repository (`git clone` it there, as in "Clean checkout"), before the first `install.sh` run. `cp station/station.env.example station.env`, then edit it. The example's values (account `111122223333`, `iot-mgmt.example.net`, `192.0.2.x`) are placeholders and must all be replaced. The file holds no secrets. `install.sh` refuses it if it contains AWS access keys or a `PI_NETWORKS` of `0.0.0.0/0`.
+Bootstrap step 8 was deferred until now because it needs the CA that 2d created. Only the public CA certificate and three ARNs cross between the machines; no secrets do.
 
-  | Setting | Value | Where to get it |
-  |---|---|---|
-  | `AWS_REGION`, `ACCOUNT_ID`, `DATA_BUCKET`, `ART_BUCKET`, `TES_ROLE`, `TES_ALIAS`, `DEVICE_POLICY` | the same values as in `env.sh` | `env.sh` on the administrator's workstation (written by bootstrap step 3). Copy those lines; do not copy `env.sh` itself, which also holds your SSO profile |
-  | `STATION_HOST` | how the Pis will reach the management station: its IP address (preferred) or DNS name | your network. An IP avoids a brief DNS lookup on a Pi's first boot (see [docs/OPERATIONS.md](docs/OPERATIONS.md)) |
-  | `STATION_PI_IP` | the management station's own address on the Pi network. DNS, NTP and the TLS pass-through listen here | your network (`ip addr` on the management station) |
-  | `PI_NETWORKS` | the networks the Pis connect from, as comma-separated CIDRs, never `0.0.0.0/0` | your network |
-  | `STATION_ENROLL_PORT` | `8884`, unless you have a reason to change it | leave as is |
-  | `CRED_MODE` | `ec2` if the management station is an EC2 instance, `rolesanywhere` if it is an on-premises VM | where it runs; it must match the bootstrap step 8 form you use |
-  | `RA_TRUST_ANCHOR_ARN`, `RA_PROFILE_ARN`, `RA_ROLE_ARN` | Roles Anywhere only. Leave them out of the first run | printed by bootstrap step 8, added afterwards (see below) |
-  | `SUDO_NOPASSWD` | `0` (default) means administrators type their password for `sudo`; `1` skips it | your policy |
-  | `IOT_DATA_EP`, `IOT_CRED_EP` | not set by hand | `iotctl endpoints` looks them up and records them for the management station (last command of this step). It needs working AWS credentials, so for Roles Anywhere it only succeeds after the second `install.sh` run |
+1. **Workstation:** fetch the CA certificate and run step 8. The file is public (mode 0644), so no `sudo` is needed. `ssh … sudo cat` does not work here, because `sudo` cannot ask for a password without a terminal.
 
-- **Roles Anywhere handoff** (`CRED_MODE=rolesanywhere` only). Bootstrap step 8 is deferred until now: the first `install.sh` run above creates the CA certificate, and step 8 needs it. The first run works without the `RA_*` values, and the second run (item 2 below) supplies them. The two machines exchange two things:
-  1. On the administrator's workstation, fetch the management station's CA certificate (`<management-station>` is the management station's hostname and `<you>` your account there). The file is a public certificate, readable by everyone (mode 0644), so no `sudo` is needed. (`ssh ... sudo cat` does not work here: `sudo` cannot ask for a password without a terminal.)
+   ```bash
+   scp <you>@<management-station>:/etc/iot-fleet/rolesanywhere-ca.pem ca.pem
+   ./8_create_station-role.sh rolesanywhere ca.pem     # prints RA_TRUST_ANCHOR_ARN, RA_PROFILE_ARN, RA_ROLE_ARN
+   ```
+2. **Management station:** add the three printed `RA_*` lines to `station.env`. Check that `aws_signing_helper` is installed (2b, item 4), then run the installer again:
 
+   ```bash
+   sudo station/install.sh --env station.env
+   ```
+   This run writes the AWS configuration for the `iot-manager` service account and finishes without the warning.
 
-     ```bash
-     scp <you>@<management-station>:/etc/iot-fleet/rolesanywhere-ca.pem ca.pem
-     ./8_create_station-role.sh rolesanywhere ca.pem     # prints RA_TRUST_ANCHOR_ARN, RA_PROFILE_ARN, RA_ROLE_ARN
-     ```
-  2. Put the three printed `RA_*` lines into `station.env` on the management station (edit it there over `ssh`, or copy the lines across), then run `sudo station/install.sh --env station.env` again. Only the public CA certificate and ARNs cross; no secrets do.
+#### 2f. Add administrators and record the IoT endpoints (management station)
+
+```bash
+sudo usermod -aG iot-management alice          # root: each administrator, with their own account
+# alice logs out and back in (group membership applies to new logins), then:
+iotctl endpoints                               # as alice: looks up and records the IoT endpoints
+```
+
+`iotctl endpoints` is the first command that uses AWS from the management station, so it also proves the credentials work: the instance profile for `ec2`, or Roles Anywhere after 2e.
 
 - **Removing someone** is one step: `sudo gpasswd -d alice iot-management`. Nothing on the Pis changes.
-- **Re-running** `install.sh` is safe and keeps the CA, keys, tokens and state.
 
 ### 3. Build the image (per management station; again when the baseline or Greengrass changes)
 
