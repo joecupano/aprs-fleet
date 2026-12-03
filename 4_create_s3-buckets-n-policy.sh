@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")" || exit 1
 source lib/common.sh
-load_env
+bootstrap_env
 require_vars AWS_REGION ACCOUNT_ID DATA_BUCKET ART_BUCKET TES_ROLE TES_ALIAS
 
 verify() {

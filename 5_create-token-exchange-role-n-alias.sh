@@ -16,7 +16,7 @@
 set -euo pipefail
 cd "$(dirname "$0")" || exit 1
 source lib/common.sh
-load_env
+bootstrap_env
 require_vars AWS_REGION ACCOUNT_ID TES_ROLE TES_ALIAS
 ops/policy.sh render --out build/policies >/dev/null
 

@@ -20,7 +20,7 @@
 set -euo pipefail
 cd "$(dirname "$0")" || exit 1
 source lib/common.sh
-load_env
+bootstrap_env
 require_vars DEVICE_POLICY
 ops/policy.sh render --out build/policies >/dev/null
 P=build/policies/thing.json

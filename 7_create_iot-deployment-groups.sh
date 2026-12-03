@@ -9,7 +9,7 @@
 set -euo pipefail
 cd "$(dirname "$0")" || exit 1
 source lib/common.sh
-load_env
+bootstrap_env
 create_group() {
   aws iot describe-thing-group --thing-group-name "$1" >/dev/null 2>&1 && { log "$1 exists"; return; }
   aws iot create-thing-group --thing-group-name "$1" --thing-group-properties thingGroupDescription="$2"

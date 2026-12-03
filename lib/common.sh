@@ -44,6 +44,18 @@ load_env() {
   export DEVICE_POLICY
 }
 
+# AWS bootstrap steps (3-8) run on the administrator's workstation with SSO
+# credentials, never on the management station, which holds no administrator
+# credentials. Refuse there with a clear message, then load env.sh.
+bootstrap_env() {
+  if [ -e /etc/iot-fleet/station.env ] && [ -z "${APRS_ENV_FILE:-}" ]; then
+    die "this is an AWS bootstrap step: run it on the administrator workstation (with your SSO login, in its checkout), not on the management station (README, Setup step 1)"
+  fi
+  APRS_ENV_FILE="${APRS_ENV_FILE:-$APRS_ROOT/env.sh}"
+  [ -f "$APRS_ENV_FILE" ] || die "$APRS_ENV_FILE not found: run ./3_create_folder-n-environment.sh first"
+  load_env
+}
+
 require_vars() {
   local v
   for v in "$@"; do [ -n "${!v:-}" ] || die "$v is not set (check env.sh)"; done
