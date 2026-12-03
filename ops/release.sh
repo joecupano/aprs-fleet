@@ -6,7 +6,7 @@
 #                        [--logfwd V] [--mycall CALL-SSID]
 #   ops/release.sh publish <component> <version> [--replace-unregistered-artifacts]
 #   ops/release.sh publish-release <rel>
-#   ops/release.sh render <ring> <rel> [--out FILE]                 (no AWS)
+#   ops/release.sh render <ring> <rel> [--out FILE]   prints the deployment JSON (no AWS)
 #   ops/release.sh deploy <ring> <rel> [--confirm <ring>:<rel>] [--rollback] [--dry-run]
 #   ops/release.sh verify-canary <rel> <thing>
 #   ops/release.sh status <ring>
@@ -164,7 +164,10 @@ cmd_render() {
   load_env; require_vars AWS_REGION ACCOUNT_ID DATA_BUCKET
   out="${out:-$(build_dir)/deploy-$ring-$rel.json}"
   release_render "$ring" "$rel" "$out"
-  echo "$out"
+  # Administrators cannot read the station's state directory, so show the
+  # document itself; the path goes to stderr.
+  log "Rendered $out (no AWS calls)"
+  cat "$out"
 }
 
 cmd_deploy() {

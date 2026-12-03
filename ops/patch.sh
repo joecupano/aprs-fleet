@@ -117,7 +117,12 @@ cmd_scan() {
   printf '%s\n' "$drift" | sed '/^$/d' > "$dir/drift-$thing.txt"
   printf '%s\t%s\tscan\t%s\n' "$(now_iso)" "$thing" "$RING" >> "$dir/log.tsv"
   log "Plan $plan: $(grep -c . "$dir/packages.txt" || true) package(s), baseline $( [ "$hp_dev" = "$hp_ws" ] && echo current || echo "update ${hp_dev:0:12} -> ${hp_ws:0:12}")"
-  log "Review $dir/packages.txt, $dir/drift-$thing.txt and $dir/host-prep.sh"
+  # Administrators cannot read the station's state directory: show the plan here.
+  {
+    echo "Packages to upgrade (exact versions):"; sed 's/^/  /' "$dir/packages.txt"
+    echo "Baseline drift on $thing:"; sed 's/^/  /' "$dir/drift-$thing.txt"
+    echo "Host baseline in this plan: v$(sed -n 's/^HOST_PREP_VERSION=//p' "$dir/host-prep.sh") sha256 $(sed -n 's/^HOST_PREP_SHA256=//p' "$dir/plan.env")"
+  } >&2
   echo "$plan"
 }
 
