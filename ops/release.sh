@@ -73,6 +73,12 @@ cmd_prepare() {
     nucleus="${nucleus:-$(aws_latest aws.greengrass.NucleusLite)}"
     st="${st:-$(aws_latest aws.greengrass.SecureTunneling)}"
     lf="${lf:-$(aws_latest aws.greengrass.SystemLogForwarder)}"
+    local name val bad=""
+    for name in NucleusLite:"$nucleus" SecureTunneling:"$st" SystemLogForwarder:"$lf"; do
+      val="${name#*:}"
+      valid_semver "$val" || bad+=" aws.greengrass.${name%%:*} (got '${val:-nothing}')"
+    done
+    [ -z "$bad" ] || die "AWS returned no usable version in $AWS_REGION for:$bad. Check the public component names, or pin versions explicitly with --nucleus/--sectunnel/--logfwd."
   fi
   local tmp="$m.tmp.$$"
   cat > "$tmp" <<EOF
