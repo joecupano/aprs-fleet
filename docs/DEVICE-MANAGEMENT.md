@@ -1,0 +1,216 @@
+# Device management
+
+This document covers looking after the fleet once it is running: the Pis (shell access, OS patches, certificates, retirement) and the management station itself (administrators, audit, updates, keys and recovery). Software releases to the Pis are in [APP-MANAGEMENT.md](APP-MANAGEMENT.md).
+
+Every command runs as `iotctl …` from your own account on the management station. You must be in the `iot-management` group. Each command is written to the audit log with your account name.
+
+## Command overview
+
+| Workflow | Commands | Approval / rollback points |
+|---|---|---|
+| **Enrollment tokens** | `iotctl token create [--expires-days N] [--note …]`, `token list`, `token revoke <id>`, `token purge` | The secret is printed once; the management station stores only hashes. Revoking deletes the broker login |
+| **Status** | `iotctl status <thing>`, `iotctl health <thing>`, `iotctl data <thing>` | Read-only |
+| **Shell on a Pi** | `iotctl tunnel ssh <thing> [--minutes N]`, `tunnel list [<thing>]`, `tunnel close <tunnel-id>` | Opens a session as `iot-manager`, the Pi's only account, checking the pinned host key. The management station key is used on your behalf, with no forwarding and no escape character. The tunnel closes on exit |
+| **Patch the OS and baseline** | `iotctl patch detect\|scan\|apply\|reboot\|verify <thing> …` | Each command runs over one secure tunnel. `scan` changes nothing. A plan pins the OS target, the `host-prep.sh` SHA-256 and exact package versions. `apply` asks you to type `<thing>:<plan>`. Production requires a verified canary for the same plan. Reboots are explicit |
+| **Rotate a certificate** | `iotctl rotate start <thing>` → `rotate verify` → `rotate finalize` → `rotate verify` | The Pi makes the new key. If Greengrass doesn't reconnect, the Pi restores the previous pair itself. The old certificate stays ACTIVE until `finalize`, then INACTIVE (reversible); `rotate rollback` undoes. Use `rotate inventory` for expiry |
+| **Revoke on compromise** | `iotctl rotate revoke <thing> <cert-id>` | Immediate and irreversible |
+| **Retire a device** | `iotctl retire <thing>` (preview) → `iotctl retire <thing> --apply --confirm <thing>` | Revokes certificates, removes associations, ring membership and the core device, closes tunnels, unpins the host key and closes the enrollment record. Safe to re-run; S3 data is kept |
+| **Administrators** | `usermod -aG iot-management <user>` / `gpasswd -d <user> iot-management` (root) | Removing someone takes one step and needs no device change |
+| **Audit** | `iotctl audit [N]`, `/var/log/iot-fleet/audit.log`, syslog `iotctl` | Every command, with the person's account name. Tunnels, deployments and approvals are also tagged with it in AWS |
+
+---
+
+## The Pis
+
+### Check a Pi
+
+```bash
+iotctl status aprs-pi-1a2b3c4d                 # deployments and installed components
+iotctl health aprs-pi-1a2b3c4d                 # core device status and recent logs
+iotctl data   aprs-pi-1a2b3c4d                 # S3 objects and today's CSV
+```
+
+### Shell on a Pi
+
+```bash
+iotctl tunnel ssh aprs-pi-1a2b3c4d             # opens a secure tunnel and an SSH session as iot-manager
+```
+
+The Pi accepts SSH only from localhost, so the only way in is through an AWS IoT secure tunnel opened by the management station. The session checks the Pi's host key, pinned at enrollment. `iot-manager` has `sudo`. `pi-setup/aprs_check.sh` holds checks you can run in the session.
+
+### Enrollment tokens
+
+Creating tokens is part of [device setup](DEVICE-SETUP.md#4-create-tokens-management-station). Housekeeping:
+
+```bash
+iotctl token list                              # every token and its status
+iotctl token revoke <id>                       # an unused token you no longer need
+iotctl token purge                             # mark tokens past their expiry date as expired
+```
+
+### Patch the OS and baseline
+
+Greengrass deployments don't touch the operating system. OS packages and the host baseline (`device/host-prep.sh`) reach enrolled Pis only through `iotctl patch`:
+
+| Change | Path |
+|---|---|
+| OS packages, rtl-sdr/direwolf/boto3, udev/modprobe, firewall, sshd, first-boot agent, rotation helper | edit `device/host-prep.sh` (bump `HOST_PREP_VERSION`) → `iotctl patch scan` on a canary → `apply` → `verify` → production |
+| Greengrass nucleus lite | not patched: it comes from the `.deb` pinned in the image by `iotctl image pin-greengrass` (`artifacts.lock`). **Upgrading nucleus lite on enrolled devices is not automated yet**: the patch workflow carries `host-prep.sh` and exact apt versions, not the `.deb`. Until it does, reflash with a new image and re-enroll |
+
+The patch workflow, one Pi at a time:
+
+```bash
+iotctl patch detect aprs-pi-1a2b3c4d           # which OS and baseline it runs
+iotctl patch scan   aprs-pi-1a2b3c4d           # what would change (changes nothing)
+iotctl patch apply  aprs-pi-1a2b3c4d …         # ◀ APPROVAL POINT: type <thing>:<plan>
+iotctl patch reboot aprs-pi-1a2b3c4d           # only when you decide
+iotctl patch verify aprs-pi-1a2b3c4d
+```
+
+Patch a canary Pi first. Production Pis are refused until a canary has a `verified` entry for the same plan. Patching is supported on `raspios:12:aarch64` (`PATCH_TARGETS`).
+
+#### Patch recovery
+
+Each plan is recorded in `/var/lib/iot-fleet/patches/<plan>/` with:
+- `plan.env`
+- `packages.txt` (exact `name=version` pins)
+- `host-prep.sh` (the baseline applied)
+- `drift-<thing>.txt`
+- `apply-<thing>.log`
+- `log.tsv` (who did what, and when)
+
+Greengrass deployments never revert package or baseline changes.
+
+1. **The device is reachable but a package broke a component:**
+   - Open a session with `iotctl tunnel ssh <thing>` and check `/var/log/apt/history.log`.
+   - Downgrade the package with `sudo apt-get install <pkg>=<old-version>`, then `sudo systemctl restart greengrass-lite.target`.
+   - Run `iotctl patch verify` or `iotctl release verify-canary` again.
+2. **A baseline change broke the device:** apply a plan built from the reverted `device/host-prep.sh`. The previous baseline is kept in the earlier plan directory.
+3. **The device does not come back, or the tunnel no longer connects:** the Pi has no console login with a password, by design.
+   - Reflash it from the image and give it a new token.
+   - Retire the old identity first: `iotctl retire <thing> --apply --confirm <thing> --skip-drain`.
+4. **Stop the rollout:** production applies are refused until a canary has a `verified` entry for that same plan.
+
+### Certificates
+
+Each Pi's certificate proves its identity to AWS. Rotation replaces it with a new one, made from a new private key that the Pi generates itself:
+
+```bash
+iotctl rotate inventory                        # every device certificate and its expiry
+iotctl rotate start    aprs-pi-1a2b3c4d        # Pi makes a new key; AWS issues a new certificate
+iotctl rotate verify   aprs-pi-1a2b3c4d        # the Pi reconnected with the new certificate
+iotctl rotate finalize aprs-pi-1a2b3c4d        # old certificate → INACTIVE; the Pi destroys the old key
+iotctl rotate verify   aprs-pi-1a2b3c4d
+```
+
+If Greengrass doesn't reconnect with the new certificate, the Pi restores the previous pair itself. If anything looks wrong after `start`, run `iotctl rotate rollback <thing>` **before** `finalize`: it reactivates the previous certificate, deactivates the new one and puts the previous key pair back on the Pi. After `finalize` the previous key no longer exists on the Pi. `iotctl rotate inventory --days N` flags certificates expiring within N days (default 60).
+
+#### Certificate compromise
+
+1. Run `iotctl rotate revoke <thing> <cert-id>`. This is immediate and irreversible, and the device also loses its tunnel path.
+2. Either retire the device (`iotctl retire <thing> --apply --confirm <thing> --skip-drain`), or reflash it and enroll it again with a new token.
+3. Review CloudTrail and the S3 access history for `aprs/thing=<thing>/`.
+
+### Retire a device
+
+`iotctl retire <thing>` is read-only by default. It previews:
+- the certificates, and refuses if any certificate is shared with another thing
+- the ring groups and the core device record
+- any open tunnels and the pinned host key
+- the S3 prefix
+
+`iotctl retire <thing> --apply --confirm <thing>` takes these steps, and re-running it finishes any partial state:
+1. revokes the identity
+2. removes associations and records
+3. closes tunnels
+4. unpins the host key
+5. closes the enrollment record and revokes its token if one is still open
+
+S3 data is kept, with Glacier Instant Retrieval after 90 days and no expiration.
+
+**Returned hardware:** reflash the SD card before reuse. For disposal, physically destroy it. Flash storage cannot be reliably wiped file by file.
+
+---
+
+## The management station
+
+### Administrators
+
+```bash
+sudo usermod -aG iot-management alice          # add: alice logs out and back in, then can run iotctl
+sudo gpasswd -d alice iot-management           # remove: takes effect immediately
+```
+
+Removing someone is one step. Nothing on the Pis changes, because people never hold device keys or AWS credentials.
+
+### Audit
+
+```bash
+iotctl audit 50                                # last 50 entries
+```
+
+Every `iotctl` command is written to `/var/log/iot-fleet/audit.log` and to syslog (tag `iotctl`) with the person's account name. Tunnels, deployments and approvals are also tagged with it in AWS.
+
+### Update the management station's code
+
+The management station runs a read-only copy of this repository from `/opt/iot-fleet`. To update it, pull the new code into the management station's checkout and re-run the installer:
+
+```bash
+cd ~/aprs-fleet && git pull
+sudo station/install.sh --env station.env
+```
+
+Re-running `install.sh` is safe: it copies the code, re-renders the configuration from `station.env`, and keeps the CAs, keys, tokens, endpoints and state. Test changes on the workstation first ([TESTING.md](TESTING.md)).
+
+The checkout's `station.env` is the master copy. `install.sh` copies it over `/etc/iot-fleet/station.env` on every run, so edit the checkout's copy, never the one in `/etc`.
+
+### Management station key or CA change
+
+Every Pi's `iot-manager` accepts exactly one key: the management station's.
+
+To replace the management station SSH key:
+1. Add the new public key as a second line through a baseline change, and roll it out with `iotctl patch`, canary first.
+2. Switch the management station to the new key.
+3. Remove the old line with another baseline change.
+
+The baseline check accepts exactly one localhost-only key, so this is the one change that needs a deliberate two-step baseline edit.
+
+The station CA matters only for enrollment, so rebuild the image to change it ([DEVICE-SETUP.md](DEVICE-SETUP.md#build-the-image)). Enrolled devices are unaffected.
+
+### Certificates on the management station
+
+| Certificate | Lifetime | Used for | Renewal |
+|---|---|---|---|
+| Station CA | 10 years | signs the enrollment broker's certificate; built into images | rebuild the image (above) |
+| Enrollment broker (MQTT) server certificate | 825 days | Pis check it when they enroll | **not automated** (see below) |
+| Roles Anywhere CA | 10 years | AWS trusts it, as the trust anchor, to vouch for the management station | not needed within its lifetime |
+| Roles Anywhere client certificate (`CRED_MODE=rolesanywhere` only) | 365 days | the management station's AWS sign-in | **not automated** (see below) |
+
+> **Known gap: renewal of the two shorter-lived certificates is not automated or documented yet.** `install.sh` creates the Roles Anywhere client certificate only when none exists. It reissues the broker certificate only when the management station's address changes, not when the certificate nears expiry.
+> - When the **Roles Anywhere client certificate** expires, an on-premises management station loses AWS access: `iotctl` commands that call AWS fail.
+> - When the **broker certificate** expires, new Pis can't enroll. Enrolled Pis are unaffected.
+>
+> Until a renewal procedure exists, note both expiry dates when you install: `sudo openssl x509 -enddate -noout -in /var/lib/iot-fleet/rolesanywhere/cert.pem` and `sudo openssl x509 -enddate -noout -in /etc/iot-fleet/mqtt/server.crt`.
+
+### Backup and recovery
+
+`/var/lib/iot-fleet` and `/etc/iot-fleet` hold the management station's secrets and state: the CAs, the SSH key every Pi trusts, the enrollment records and the Roles Anywhere key. Back up both directories, encrypted.
+
+If the management station host is lost:
+1. Restore `/var/lib/iot-fleet` and `/etc/iot-fleet` from backup onto a new management station.
+2. Run `station/install.sh` again.
+
+Without a backup, enrolled Pis keep running and still accept Greengrass deployments, but nobody can open a shell on them or patch them, because the only SSH key they accept is gone. Getting that access back means building new images and re-enrolling every Pi.
+
+> **To be written:** a tested backup procedure (what to copy, how often, how to encrypt it) and a restore drill.
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| `iotctl: … is not a member of iot-management` | `id` shows your groups. Log out and in after being added |
+| `Host key verification failed` | The Pi was re-imaged. Do not edit `known_hosts`; retire and re-enroll the device |
+| Receiver/Uploader `Install` fails ("not installed") | Baseline drift: `iotctl patch scan <thing>`, then `apply` a plan |
+| `patch verification failed` | See [Patch recovery](#patch-recovery) |
+| `iotctl: refusing to run with stored AWS keys` | Remove the key files from `/var/lib/iot-fleet/.aws`. The management station uses its instance profile or Roles Anywhere |
+| AWS calls fail on an on-premises management station that worked before | The Roles Anywhere client certificate may have expired (365 days). See [Certificates on the management station](#certificates-on-the-management-station) |

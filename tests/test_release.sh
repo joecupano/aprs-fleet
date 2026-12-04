@@ -238,8 +238,8 @@ test_publish_checks_recipe_version_before_aws() {
 
 test_documented_entry_points_are_executable() {
   local refs f mode missing=""
-  refs="$(grep -ohE '(\./)?([0-9]+_[A-Za-z0-9_-]+\.sh|ops/[a-z-]+\.sh|station/(install\.sh|iotctl)|image/[a-z-]+\.sh|tests/[a-z_]+\.(sh|py))' "$REPO/README.md" "$REPO/docs/OPERATIONS.md" | sed 's#^\./##' | sort -u)"
-  [ -n "$refs" ] || fail "no entry points found in README"
+  refs="$(grep -ohE '(\./)?([0-9]+_[A-Za-z0-9_-]+\.sh|ops/[a-z-]+\.sh|station/(install\.sh|iotctl)|image/[a-z-]+\.sh|tests/[a-z_]+\.(sh|py))' "$REPO/README.md" "$REPO"/docs/*.md | sed 's#^\./##' | sort -u)"
+  [ -n "$refs" ] || fail "no entry points found in README.md or docs/"
   for f in $refs; do
     [ -f "$REPO/$f" ] || { missing+=" $f(missing)"; continue; }
     mode="$(git -C "$REPO" ls-files -s -- "$f" | awk '{print $1}')"

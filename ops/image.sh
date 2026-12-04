@@ -10,7 +10,7 @@
 #       Everything an image build needs, none of it secret: host-prep.sh, the
 #       Pi's station.conf, the station CA certificate, the station's iot-manager
 #       public key, and the pinned Greengrass nucleus lite files. Use with
-#       image/build-pi-gen.sh --bundle, or on a build Pi (docs/OPERATIONS.md).
+#       image/build-pi-gen.sh --bundle, or on a build Pi (docs/DEVICE-SETUP.md).
 set -euo pipefail
 # shellcheck source=../lib/common.sh
 source "$(cd "$(dirname "$0")/.." && pwd)/lib/common.sh"

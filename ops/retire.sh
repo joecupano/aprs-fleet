@@ -114,4 +114,4 @@ prev=""; [ -f "$record" ] && prev="$(cat "$record")"
 cat > "$record" <<EOF
 {"thing":"$thing","retiredAt":"$(now_iso)","retiredBy":"$APRS_ACTOR","revokedCertificates":[$(printf '"%s",' "${revoked[@]:-}" | sed 's/,$//; s/^""$//')],"s3Prefix":"s3://$DATA_BUCKET/aprs/thing=$thing/","previous":${prev:-null}}
 EOF
-log "Retired $thing. Sanitize the hardware before reuse (docs/OPERATIONS.md 'Retirement')."
+log "Retired $thing. Sanitize the hardware before reuse (docs/DEVICE-MANAGEMENT.md 'Retire a device')."

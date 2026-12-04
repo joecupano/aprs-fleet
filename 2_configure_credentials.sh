@@ -5,7 +5,7 @@
 # Run on the administrator's workstation, never on the management station.
 #
 # IAM Identity Center must already be set up (user, AdministratorAccess permission set,
-# account assignment). See README, Setup, step 2, for how, and for where each answer comes from.
+# account assignment). See docs/FIRST-TIME-SETUP.md, Part 2, step 2, for how, and for where each answer comes from.
 #
 # You need your AWS access portal URL before you start. Find it in the AWS console:
 #   IAM Identity Center > Dashboard > "AWS access portal URL"
