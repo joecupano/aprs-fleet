@@ -39,7 +39,7 @@ DEVICE_CODE=false
 
 for arg in "$@"; do
   case "$arg" in
-    --device-code) DEVICE_CODE=true ;;
+    --use-device-code) DEVICE_CODE=true ;;
     *) echo "Unknown argument: $arg" >&2; exit 1 ;;
   esac
 done
