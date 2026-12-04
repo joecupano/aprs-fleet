@@ -4,7 +4,7 @@
 # members of the iot-management group may do that (sudoers); every command is
 # written to /var/log/iot-fleet/audit.log and syslog with the person's account.
 #
-#   iotctl token create [--expires-days N] [--note TEXT] > /media/<you>/bootfs/iot-enroll.token
+#   iotctl token create [--expires-days N] [--note TEXT]   (copy into workstation/write-token.sh)
 #   iotctl token list | revoke <id> | purge
 #   iotctl enroll queue | show <thing|token> | approve <thing|token> <ring> [--approve-production]
 #                 reject <thing|token> --reason TEXT | verify <thing> | status <thing>

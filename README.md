@@ -41,7 +41,7 @@ flowchart LR
 
 ```
 aprs-fleet/
-├── 1_…sh through 8_…sh           # AWS bootstrap (one-time, AWS account administrator's workstation)
+├── 1_…sh through 8_…sh           # AWS bootstrap (one-time, on the administrator workstation)
 ├── station/
 │   ├── install.sh            # installs/updates the management station (root)
 │   ├── iotctl                # the administration command (runs as iot-manager)
@@ -49,6 +49,7 @@ aprs-fleet/
 ├── ops/                      # what iotctl runs: release, enroll, patch, rotate, retire, tunnel, status, image ...
 ├── lib/                      # shell helpers, fleetlib.py (policies, deployments),
 │                             # enrollsvc.py (tokens, queue, MQTT listener), stationlib.py (management station config)
+├── workstation/              # run on the administrator workstation: write-token.sh, write-tokens.sh (tokens onto SD cards)
 ├── device/host-prep.sh       # the Pi baseline: account, firewall, sshd, first-boot agent, helpers
 ├── image/                    # optional pi-gen build from the management station's image bundle
 ├── components/               # Greengrass components (Receiver 1.1.0, Uploader 1.1.0)
@@ -60,19 +61,104 @@ aprs-fleet/
 
 On the management station: code in `/opt/iot-fleet` (read-only), state and secrets in `/var/lib/iot-fleet` (iot-manager only), configuration in `/etc/iot-fleet`, audit log in `/var/log/iot-fleet/audit.log`.
 
-## Prerequisites
+## The machines and what each one needs
 
-- **Management station:** a Debian 13 or Ubuntu 24.04+ host, either an EC2 instance or an on-premises VM, with:
-  - outbound HTTPS to AWS, and reachable by the Pis
-  - AWS CLI v2 and AWS IoT [`localproxy`](https://github.com/aws-samples/aws-iot-securetunneling-localproxy) in `/usr/local/bin` (installed in Setup step 2b; `localproxy` is built on the workstation in 2a)
-  - for an on-premises VM: [`aws_signing_helper`](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html) in `/usr/local/bin`
+The project uses three kinds of machine. Each has its own job, and the setup steps below always say which machine a command runs on.
 
-  `install.sh` installs mosquitto, nginx (stream module), dnsmasq, chrony and python3-paho-mqtt.
-- **Network:** at first boot and afterwards, the Pis reach the management station on TCP 443, 8443, 8883 and 8884 and UDP 53 and 123. Restrict these to the Pi networks (`PI_NETWORKS`) in your firewall or security group.
-- **AWS bootstrap:** an account administrator with short-lived IAM Identity Center credentials, needed once for the bootstrap steps. After that, no person needs AWS credentials.
-- **Each receiver:** Raspberry Pi with 64-bit Raspberry Pi OS (Bookworm), an RTL-SDR dongle and a 2 m antenna. No keyboard, console or SSH access is needed.
+| Machine | What it is | Who uses it | Holds |
+|---|---|---|---|
+| **Administrator workstation** | your own Ubuntu laptop, desktop or VM | the person setting up AWS and the management station | your personal AWS sign-in (short-lived), build tools, a checkout of this repository |
+| **Management station** | a dedicated Ubuntu 24.04 server or VM (EC2 or on-premises) | administrators, through `iotctl` only | the fleet's secrets and its AWS role. No build tools, no personal AWS credentials |
+| **Raspberry Pi receivers** | the APRS receivers in the field | nobody logs in directly | each Pi's own private key, created on the Pi |
+
+### Administrator workstation
+
+The workstation is where you **prepare** things: you set up AWS, compile software, build SD-card images and set up the management station over SSH. It is the only machine that ever holds administrator-level AWS credentials, and only for the one-time bootstrap. Once the management station is running, day-to-day fleet work happens on the management station, not here.
+
+**What the workstation does:**
+
+| Function | When | Setup step |
+|---|---|---|
+| Sign in to AWS as an administrator and create the fleet's AWS resources (S3 buckets, IAM roles, IoT policy and groups) | once, at the start | 1 (bootstrap steps 1–8) |
+| Compile `localproxy` (the AWS Secure Tunneling client) for the management station, which has no compilers | once, and again when you upgrade `localproxy` | 2a |
+| Connect over SSH to a fresh Ubuntu 24.04 server or VM and turn it into the management station: copy files to it and run the installer there | once per management station | 2b–2f |
+| Roles Anywhere only: fetch the management station's public CA certificate and register it in AWS | once per management station | 2e |
+| Build Pi SD-card images: flash a build Pi with Raspberry Pi Imager, or run the optional pi-gen build in Docker | when the Pi baseline or Greengrass changes | 3, [docs/OPERATIONS.md](docs/OPERATIONS.md#building-the-sd-card-image) |
+| Flash each receiver's SD card and write its one-time enrollment token onto it (`workstation/write-token.sh`, `workstation/write-tokens.sh`) | for each new Pi | 5 |
+| Edit and test this repository's code (`tests/run.sh`) before the management station picks it up | whenever you change code | [Testing](#testing) |
+
+**What the workstation never does:**
+
+- It never connects to a Pi. Pis accept connections only from the management station.
+- It never runs `iotctl` or holds fleet secrets (the management station's keys, enrollment tokens or device certificates).
+- It is never the management station itself. Keep the two machines separate so your personal administrator credentials and the build tools never sit next to the fleet's secrets.
+
+**Requirements:**
+
+- **Operating system:** Ubuntu 24.04 (desktop, server, a VM, or WSL2 on Windows). Other recent Debian-based systems usually work, but the commands below are tested on Ubuntu 24.04.
+- **CPU architecture:** `localproxy` must be compiled for the **same CPU architecture and Ubuntu release as the management station**, because it uses the system's shared libraries. Run `uname -m` on both machines: `x86_64` and `aarch64` are different. If they differ, build `localproxy` in a throwaway Ubuntu 24.04 VM or container with the management station's architecture.
+- **Network:** internet access (AWS, GitHub, Ubuntu package mirrors) and SSH access to the management station. The workstation does not need to be on the Pi network.
+- **A web browser** for the AWS sign-in (IAM Identity Center opens a browser page to approve the login).
+
+**Software to install**, grouped by what it is for. Install only the groups you need.
+
+| For | Install | Notes |
+|---|---|---|
+| Everything (base tools) | `sudo apt install -y git curl unzip openssl python3 openssh-client` | Most are already on Ubuntu. Used by the bootstrap scripts and `tests/run.sh` |
+| AWS bootstrap | AWS CLI v2: run `./1_install_aws-cli.sh` from the checkout | The script downloads the official installer from AWS. Do not use the Ubuntu `awscli` package, which is version 1 |
+| Building `localproxy` | `sudo apt install -y build-essential cmake libssl-dev zlib1g-dev` | Compilers and `-dev` packages belong here, never on the management station |
+| pi-gen image build (optional) | `sudo apt install -y docker.io qemu-user-static binfmt-support`, then `sudo usermod -aG docker $USER` and log out and back in | `qemu-user-static` lets an `x86_64` workstation build the 64-bit ARM image. Not needed on an `aarch64` workstation |
+| Writing SD cards | [Raspberry Pi Imager](https://www.raspberrypi.com/software/) (`sudo snap install rpi-imager`) and an SD-card reader | For the build Pi and for each receiver's card |
+
+**WSL2 note:** WSL2 works for the AWS bootstrap, the `localproxy` build (when the management station is `x86_64`) and pi-gen (with Docker running inside WSL2 or Docker Desktop). WSL2 cannot see SD-card readers by default, so run Raspberry Pi Imager on Windows instead.
+
+**SSH access to the management station.** You set up the management station from the workstation over SSH, so before Setup step 2:
+
+1. Install Ubuntu Server 24.04 on the management station host and create your own administrator account with `sudo` rights (the installer's first user is fine).
+2. On the workstation, create an SSH key if you don't have one, and copy it to the management station:
+
+   ```bash
+   ssh-keygen -t ed25519                      # press Enter to accept the default file; set a passphrase
+   ssh-copy-id <you>@<management-station>     # asks for your password on the management station once
+   ssh <you>@<management-station>             # should now log in without a password
+   ```
+
+**What passes between the workstation and the management station.** Only these items. The enrollment tokens are the only secrets, and they travel only by copy and paste, never in a file:
+
+| Item | Direction | Why |
+|---|---|---|
+| `localproxy` binary | workstation → management station | the management station has no compilers (step 2b) |
+| AWS names from `env.sh` (region, account ID, bucket names, role names) | workstation → management station | typed into `station.env` (step 2c) |
+| `rolesanywhere-ca.pem` | management station → workstation | Roles Anywhere only. This is a CA *certificate*: a public file that lets AWS check the management station's identity. Its private key never leaves the management station (step 2e) |
+| `RA_TRUST_ANCHOR_ARN`, `RA_PROFILE_ARN`, `RA_ROLE_ARN` | workstation → management station | Roles Anywhere only. These are AWS resource names, not passwords (step 2e) |
+| `aprs-image-bundle.tar` | management station → workstation | input to the image build (step 3). It holds only public keys and certificates |
+| enrollment tokens | management station → workstation | **secret**, one per SD card. Copied from the `iotctl token create` output and pasted into `workstation/write-token.sh` or `write-tokens.sh` (step 5) |
+
+### Management station
+
+- **Host:** a dedicated Ubuntu 24.04 (or Debian 13) server or VM, either an EC2 instance or an on-premises VM. A fresh install is best: `install.sh` sets it up from scratch.
+- **Network:** outbound HTTPS to AWS, and reachable by the Pis (see Network below).
+- **Software you install** in Setup step 2b (all prebuilt, nothing compiled here):
+  - AWS CLI v2, from `./1_install_aws-cli.sh`
+  - AWS IoT [`localproxy`](https://github.com/aws-samples/aws-iot-securetunneling-localproxy) in `/usr/local/bin`, built on the workstation in 2a
+  - for an on-premises VM only: [`aws_signing_helper`](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html) in `/usr/local/bin`
+- **Software `install.sh` installs for you:** mosquitto, nginx (stream module), dnsmasq, chrony and python3-paho-mqtt.
+
+### Raspberry Pi receivers
+
+- A Raspberry Pi with 64-bit Raspberry Pi OS (Bookworm), an RTL-SDR dongle and a 2 m antenna. No keyboard, console or SSH access is needed.
+
+### Network
+
+- At first boot and afterwards, the Pis reach the management station on TCP 443, 8443, 8883 and 8884 and UDP 53 and 123. Restrict these to the Pi networks (`PI_NETWORKS`) in your firewall or security group.
+
+### AWS account
+
+- An AWS account administrator with short-lived IAM Identity Center credentials, needed once for the bootstrap, on the workstation. After that, no person needs AWS credentials.
 
 ## Clean checkout
+
+Clone the repository on the workstation first. The management station gets its own checkout later, in Setup step 2b.
 
 ```bash
 git clone <repo-url> aprs-fleet && cd aprs-fleet
@@ -98,7 +184,7 @@ Every script the docs invoke is committed executable (Git mode `100755`). On a f
 
 ### 1. AWS bootstrap (one-time, AWS account administrator)
 
-Run these on the **administrator's own workstation** (laptop or desktop), from a checkout of this repository, or in AWS CloudShell. Do **not** run them on the management station: it never holds administrator credentials, only the least-privilege `APRSFleetStationRole` that step 8 creates. The workstation needs only the checkout and a browser for the SSO login (`./2_configure_credentials.sh`). Nothing here touches a Pi.
+Run these on the **administrator workstation** (see [Administrator workstation](#administrator-workstation)), from its checkout of this repository, or in AWS CloudShell. Do **not** run them on the management station: it never holds administrator credentials, only the least-privilege `APRSFleetStationRole` that step 8 creates. For this step the workstation needs only the base tools, the checkout and a browser for the SSO login (`./2_configure_credentials.sh`). Nothing here touches a Pi.
 
 **Order depends on where the management station runs.** Do steps 1 to 7 first in both cases. Step 8 then differs:
 - **Management station on EC2:** run `./8_create_station-role.sh ec2` now, then continue to Setup step 2.
@@ -184,13 +270,13 @@ Run `ops/policy.sh render` to inspect every policy offline.
 
 ### 2. Install the management station
 
-Do these sub-steps in order. Each one says which machine it runs on: the **workstation** (the administrator's own machine from step 1) or the **management station**. The management station is not a development machine: **never install compilers, `cmake`, `-dev` packages or other build tools on it.** Anything that must be compiled is built on the workstation, and only the finished binary is copied over.
+Do these sub-steps in order. Each one says which machine it runs on: the **workstation** or the **management station**. Before you start, you need a fresh Ubuntu 24.04 server or VM for the management station that you can reach from the workstation with `ssh` (see [SSH access to the management station](#administrator-workstation)). The management station is not a development machine: **never install compilers, `cmake`, `-dev` packages or other build tools on it.** Anything that must be compiled is built on the workstation, and only the finished binary is copied over.
 
 #### 2a. Build `localproxy` (workstation)
 
 AWS IoT Secure Tunneling's `localproxy` has no prebuilt package, so build it before touching the management station. `install.sh` stops if it is missing.
 
-1. The binary must match the management station's CPU and OS, because it links to the system's shared libraries. Check `uname -m` on both machines. Build on Ubuntu 24.04 of the same architecture as the management station. If your workstation differs, build in a throwaway Ubuntu 24.04 VM or container of the management station's architecture, not on the management station.
+1. The binary must match the management station's CPU architecture and Ubuntu release (see the workstation [requirements](#administrator-workstation)). Check `uname -m` on both machines. If they differ, build in a throwaway Ubuntu 24.04 VM or container of the management station's architecture, not on the management station.
 2. Outside this repository (for example in your home directory), follow the project's [build instructions](https://github.com/aws-samples/aws-iot-securetunneling-localproxy/blob/main/docs/BUILD.md). On Ubuntu:
 
    ```bash
@@ -282,13 +368,17 @@ iotctl endpoints                               # as alice: looks up and records 
 
 ### 3. Build the image (per management station; again when the baseline or Greengrass changes)
 
+On the management station, pin the Greengrass version and create the image bundle:
+
 ```bash
 iotctl image pin-greengrass 2.2.0 <deb-url> <sha256-from-the-release-page>
 iotctl image bundle > aprs-image-bundle.tar    # host-prep.sh, station.conf, management station CA, management station key, pinned .deb; no secrets
 ```
 
-- **Default:** apply the bundle on a build Pi and capture the card. Steps are in [docs/OPERATIONS.md](docs/OPERATIONS.md#building-the-sd-card-image).
-- **Optional:** `PIGEN_REF=<tag> image/build-pi-gen.sh --bundle aprs-image-bundle.tar` for a reproducible pi-gen build.
+Then, on the workstation, copy the bundle over (`scp <you>@<management-station>:aprs-image-bundle.tar .`) and build the image one of two ways:
+
+- **Default:** flash a build Pi with Raspberry Pi Imager, apply the bundle on it and capture the card. Steps are in [docs/OPERATIONS.md](docs/OPERATIONS.md#building-the-sd-card-image).
+- **Optional:** `PIGEN_REF=<tag> image/build-pi-gen.sh --bundle aprs-image-bundle.tar` for a reproducible pi-gen build. This needs Docker on the workstation (see the [workstation software table](#administrator-workstation)).
 
 The image has a single account, `iot-manager`, which accepts only the management station's key. Its firewall allows only the management station. It contains no per-device identity and no token.
 
@@ -302,10 +392,35 @@ iotctl release render APRS-Ring0 r1            # inspect build/deploy-APRS-Ring0
 
 ### 5. Enroll Pis
 
+Each Pi needs a **one-time enrollment token** on its SD card. The token is a password for a single enrollment: the management station creates it and keeps only a hash of it, and the Pi presents it on first boot to ask to join the fleet. The token is created on the management station, but you write it onto the card on the workstation, where the card reader is. You copy it from one terminal to the other. Two scripts on the workstation check the token and the card for you, because a Pi with a bad token fails without any message: it has no screen.
+
+**5a. Flash the cards (workstation).** Write the image from step 3 onto each card with Raspberry Pi Imager. Leave the card in the reader. Ubuntu mounts its boot partition at `/media/$USER/bootfs`.
+
+**5b. Create tokens (management station).** Each token is printed once and never again. The note is how you will recognise the Pi when it asks to enroll, so say where the card goes (letters, digits, spaces and `._:/-` only).
+
 ```bash
-# For each SD card, after flashing the image (the token is shown only once):
-iotctl token create --note "rack 2, card 7" > /media/$USER/bootfs/iot-enroll.token
-# Boot the Pi. It generates its keys and asks to be enrolled. Then on the management station:
+iotctl token create --note "rack 2 card 7"                                     # one card
+for n in 1 2 3; do iotctl token create --note "batch 2026-12-04 card $n"; done  # several cards: label the cards 1, 2, 3
+```
+
+**5c. Write the tokens onto the cards (workstation).** Copy the printed line or lines, then:
+
+```bash
+workstation/write-token.sh          # one card: paste the token when asked
+workstation/write-tokens.sh         # several cards: paste all the lines, press Enter on an empty line,
+                                    # then insert each numbered card in turn when asked
+```
+
+- **What the scripts check:** the target is a Pi boot partition; the token is complete (the same format check the Pi makes); the card doesn't already hold a token, which catches a card you forgot to swap. They read the file back after writing it.
+- **What they print:** only the token id (the part before the `.`), never the secret. Match the ids against `iotctl token list` on the management station. The pasted token isn't shown on screen.
+- **Another mount point:** pass it as an argument, for example `workstation/write-token.sh /mnt/e`. On WSL2, mount the card's Windows drive letter first: `sudo mount -t drvfs E: /mnt/e`.
+- **Replacing a token on a card:** `workstation/write-token.sh --force`, then revoke the old token on the management station with `iotctl token revoke <id>` (the script prints the id).
+- **Tokens not written** (skipped, or the batch ended early) stay valid until they expire. The batch script lists them; revoke any you won't use.
+- **Eject each card** before you remove it (eject icon in the Files app). The scripts flush the file to the card, but ejecting is still the safe way to remove it.
+
+**5d. Boot and approve (management station).** Put each card in its Pi and power it on. The Pi generates its keys and asks to be enrolled. Then:
+
+```bash
 iotctl enroll queue                            # thing, token, SSH host key fingerprint, OS, last seen
 iotctl enroll show aprs-pi-1a2b3c4d
 iotctl enroll approve aprs-pi-1a2b3c4d APRS-Ring0     # ◀ APPROVAL POINT: type aprs-pi-1a2b3c4d:APRS-Ring0
@@ -314,7 +429,7 @@ iotctl enroll verify aprs-pi-1a2b3c4d          # after the Pi picked up its cert
 
 - **Tokens:** single-use and expire after 14 days by default (`--expires-days`). The management station keeps only hashes. The Pi moves the token off the boot partition at first start and destroys it once enrolled.
 - **Approval:**
-  - shows who created the token and its note, so you can match the request to the card you flashed
+  - shows who created the token, its id and its note, so you can match the request to the card you flashed
   - issues the certificate from the Pi's CSR, binds it exclusively to the thing, adds the thing to the ring, and pins the Pi's SSH host key
   - releases the certificate to the Pi
 - **Refusals:** a request whose thing name is already in use, already in another group, or claimed by two tokens is refused or held as a conflict. `iotctl enroll reject <thing|token> --reason …` closes a request and revokes its token.
@@ -431,6 +546,7 @@ This runs, without AWS, network or Pi:
 | `tests/test_host_prep.sh` | Pi baseline, image stage |
 | `tests/test_station.sh` | management station install, `iotctl` identity and audit |
 | `tests/test_lifecycle.sh` | patch, rotate, retire over a faked tunnel |
+| `tests/test_tokencard.sh` | workstation token writers: format and card checks, batch order, unswapped cards |
 | `tests/test_enrollsvc.py` | the full first-boot protocol between the real agent and the real management station service, in-process |
 
 Live acceptance on a sandbox with two Pis: [docs/OPERATIONS.md](docs/OPERATIONS.md#sandbox-acceptance-sequence-two-pis).

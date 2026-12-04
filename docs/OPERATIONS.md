@@ -70,10 +70,11 @@ An rpi-image-gen build works the same way: run `host-prep.sh apply --image …` 
 
 ### Per card
 
-After flashing, mount the boot partition and write that card's token:
+After flashing, create the card's token on the management station and write it onto the card on the workstation. See README step 5 for the details and for several cards at once:
 
 ```bash
-iotctl token create --note "<where this card goes>" > /media/$USER/bootfs/iot-enroll.token
+iotctl token create --note "<where this card goes>"     # management station: copy the printed line
+workstation/write-token.sh                              # workstation, card in the reader: paste it
 ```
 
 ## How changes reach devices

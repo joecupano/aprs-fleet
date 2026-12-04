@@ -14,7 +14,7 @@
 #   --prepare-only  set up checkout, stage and config, write the manifest; no build
 #
 # The image contains no secret and no per-device identity. After flashing each
-# card, write its one-time token: iotctl token create > /media/$USER/bootfs/iot-enroll.token
+# card, write its one-time token: iotctl token create, then workstation/write-token.sh
 #
 # Recorded in build/image/<img>.manifest and /etc/iot-fleet/image-release:
 # pi-gen commit, host-prep.sh sha256, bundle checksums, station key fingerprint.
