@@ -58,12 +58,10 @@ if aws configure list-profiles | grep -qx "$PROFILE"; then
   echo "Profile '$PROFILE' already exists; logging in again."
   sso_login
 else
-  aws configure sso --profile "$PROFILE"
-  # On a VM/VDI/SSH the configure step opens a browser that can't reach localhost.
-  # The profile config is written before the browser opens, so we just re-run the
-  # login with the right flow if --device-code was requested.
-  if $DEVICE_CODE && aws configure list-profiles | grep -qx "$PROFILE"; then
-    sso_login
+  if $DEVICE_CODE; then
+    aws configure sso --profile "$PROFILE" --use-device-code
+  else
+    aws configure sso --profile "$PROFILE"
   fi
 fi
 
