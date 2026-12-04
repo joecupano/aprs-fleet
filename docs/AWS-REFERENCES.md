@@ -2,6 +2,8 @@
 
 Documentation for every AWS service and API this project uses, grouped by where it appears. Identity, credential and certificate management comes first because it carries the most risk. Verify links against current AWS documentation, since AWS reorganizes pages occasionally.
 
+"Step N" means step N of the AWS setup in [FIRST-TIME-SETUP.md](FIRST-TIME-SETUP.md#part-2-aws-services-setup), which is the script `N_…sh`.
+
 ## 1. Identity, credentials and certificates
 
 ### 1.1 Administrator access: IAM Identity Center (SSO)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # OPTIONAL reproducible image build with pi-gen. The default path is still to
-# apply the bundle's host-prep.sh on a build Pi (docs/OPERATIONS.md); both
+# apply the bundle's host-prep.sh on a build Pi (docs/DEVICE-SETUP.md); both
 # produce the same baseline.
 #
 #   iotctl image bundle > aprs-image-bundle.tar          (on the management station)

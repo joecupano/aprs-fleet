@@ -183,7 +183,7 @@ cmd_verify() {
       --query 'max_by(Contents, &LastModified).LastModified' --output text 2>/dev/null || true)"
   if [ -n "$last" ] && [ "$last" != None ] && [ "$(iso_to_epoch "$last")" -gt "$since" ]; then log "fresh APRS upload at $last"
   else warn "no APRS upload since the patch was applied"; fails=1; fi
-  [ "$fails" = 0 ] || die "patch verification failed for $thing; see docs/OPERATIONS.md 'Patch recovery'"
+  [ "$fails" = 0 ] || die "patch verification failed for $thing; see docs/DEVICE-MANAGEMENT.md 'Patch recovery'"
   printf '%s\t%s\tverified\t%s\n' "$(now_iso)" "$thing" "$RING" >> "$dir/log.tsv"
   log "Verified $thing for plan $plan"
 }

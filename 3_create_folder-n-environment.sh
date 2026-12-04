@@ -9,7 +9,7 @@
 # WORKSTATION
 set -euo pipefail
 cd "$(dirname "$0")" || exit 1
-[ ! -e /etc/iot-fleet/station.env ] || { echo "ERROR: this is an AWS bootstrap step: run it on the administrator workstation (with your SSO login), not on the management station (README, Setup step 1)" >&2; exit 1; }   # repo root
+[ ! -e /etc/iot-fleet/station.env ] || { echo "ERROR: this is an AWS bootstrap step: run it on the administrator workstation (with your SSO login), not on the management station (docs/FIRST-TIME-SETUP.md, Part 2)" >&2; exit 1; }   # repo root
 mkdir -p ./{iam,iot,releases,build}
 install -d -m 0700 ./ssh
 
