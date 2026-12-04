@@ -22,20 +22,49 @@
 #   CLI default output:       json
 # The profile name is fixed to "aprs", which the later scripts expect.
 #
+# Running on a VM, VDI, or over SSH (no local browser)?
+#   The normal flow opens a browser and waits for a localhost callback that never arrives.
+#   Pass --device-code to use the RFC 8628 device authorization flow instead: the script
+#   prints a URL and a short code; open the URL in any browser on any machine, enter the
+#   code, approve, and the CLI completes — no localhost callback needed.
+#
 # The session lasts several hours. When commands fail with "Token has expired", run:
 #   aws sso login --profile aprs
+#   (add --use-device-code if you are on a VM/VDI/SSH session)
 #
 set -euo pipefail
 
 PROFILE=aprs
+DEVICE_CODE=false
+
+for arg in "$@"; do
+  case "$arg" in
+    --device-code) DEVICE_CODE=true ;;
+    *) echo "Unknown argument: $arg" >&2; exit 1 ;;
+  esac
+done
+
+sso_login() {
+  if $DEVICE_CODE; then
+    aws sso login --profile "$PROFILE" --use-device-code
+  else
+    aws sso login --profile "$PROFILE"
+  fi
+}
 
 command -v aws >/dev/null || { echo "ERROR: aws not found; run ./1_install_aws-cli.sh first" >&2; exit 1; }
 
 if aws configure list-profiles | grep -qx "$PROFILE"; then
   echo "Profile '$PROFILE' already exists; logging in again."
-  aws sso login --profile "$PROFILE"
+  sso_login
 else
   aws configure sso --profile "$PROFILE"
+  # On a VM/VDI/SSH the configure step opens a browser that can't reach localhost.
+  # The profile config is written before the browser opens, so we just re-run the
+  # login with the right flow if --device-code was requested.
+  if $DEVICE_CODE && aws configure list-profiles | grep -qx "$PROFILE"; then
+    sso_login
+  fi
 fi
 
 aws configure list-profiles | grep -qx "$PROFILE" \

@@ -246,6 +246,20 @@ Only steps 1 and 2 are interactive. Steps 3 to 8 ask nothing: they read `env.sh`
 
 The session lasts as long as the permission set's session duration. When a later command fails with `Token has expired`, run `aws sso login --profile aprs`.
 
+**Running on a VM, VDI, or over SSH (no local browser):** The normal flow opens a browser and waits for a `localhost` callback that the browser can't deliver when the CLI is running on a remote machine. Add `--device-code` to the script:
+
+```bash
+./2_configure_credentials.sh --device-code
+```
+
+The script configures the profile as normal (ignore the "server not found" in the browser — the config was already written), then immediately re-runs the login using the RFC 8628 device authorization flow. It prints a URL and a short code; open the URL in any browser on any machine, enter the code, approve, and the CLI on your workstation completes. No `localhost` callback is involved.
+
+For subsequent re-logins on a VM/VDI/SSH session:
+
+```bash
+aws sso login --profile aprs --use-device-code
+```
+
 ### Step 3: `./3_create_folder-n-environment.sh`
 
 - **Does:** creates the working folders (`iam/`, `iot/`, `releases/`, `build/`, and `ssh/` with mode 0700) and writes `env.sh`, which holds the resource names every later script uses: the `aprs` profile, the region (default `us-east-1`), your account ID (looked up with `aws sts get-caller-identity`), the two bucket names (`aprs-sigint-data-<account>` and `aprs-gg-artifacts-<account>`), the token-exchange role and alias names, and the device policy name. An existing `env.sh` is kept unless you pass `--force`.
