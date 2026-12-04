@@ -61,7 +61,11 @@ if [ "$SKIP_SYSTEM" != 1 ]; then
   apt-get update -q
   apt-get install -y -q mosquitto nginx libnginx-mod-stream dnsmasq chrony python3 python3-paho-mqtt openssl openssh-client curl unzip git
   command -v aws >/dev/null || die "install AWS CLI v2 first: run ./1_install_aws-cli.sh from the repository root (as your normal user, it uses sudo; docs/FIRST-TIME-SETUP.md, step S3)"
-  command -v localproxy >/dev/null || die "install localproxy to /usr/local/bin/localproxy first. Build it on the administrator workstation, never here, and copy only the binary (docs/FIRST-TIME-SETUP.md, steps S2 and S3)"
+  [ -x "$SRC/bin/localproxy" ] || die "bin/localproxy is missing from the repository checkout. The repository includes a prebuilt binary for Ubuntu 24.04 x86-64. For other platforms, build it from source (https://github.com/aws-samples/aws-iot-securetunneling-localproxy/blob/main/docs/BUILD.md) and place it at bin/localproxy before running install.sh."
+  install -m 0755 "$SRC/bin/localproxy" /usr/local/bin/localproxy
+  if ldd /usr/local/bin/localproxy 2>&1 | grep -q 'not found'; then
+    die "localproxy is missing shared libraries. Install the runtime packages that provide them (for example libssl3, zlib1g, libstdc++6; these are normally present on Ubuntu Server 24.04)."
+  fi
   # aws_signing_helper is used only once the RA_* ARNs are present (it backs the
   # AWS CLI's credential_process). The first Roles Anywhere run, which creates the
   # CA that bootstrap step 8 needs, can therefore proceed without it.

@@ -26,8 +26,7 @@ Each row finishes before the next starts.
 | Part 2, steps 1–7 | workstation | create the AWS resources |
 | Part 2, step 8 | workstation | **EC2 management station only**, now. For an on-premises VM it runs in S6 |
 | S1 | management station host, workstation | install Ubuntu Server 24.04, set up SSH from the workstation |
-| S2 | workstation | build `localproxy` |
-| S3 | management station | clone the repository; install the AWS CLI, `localproxy` and, for Roles Anywhere, `aws_signing_helper` |
+| S3 | management station | clone the repository; install the AWS CLI and, for Roles Anywhere, `aws_signing_helper` |
 | S4 | management station | create `station.env` |
 | S5 | management station | `sudo station/install.sh --env station.env` |
 | S6 | workstation, then management station | Roles Anywhere only: step 8 with the management station's CA, add the `RA_*` lines, run `install.sh` again |
@@ -39,12 +38,11 @@ Each row finishes before the next starts.
 
 ### What the workstation is for
 
-The workstation is where you **prepare** things: you set up AWS, compile software, build SD-card images and set up the management station over SSH. It is the only machine that ever holds administrator-level AWS credentials, and only for the one-time AWS setup. Once the management station is running, day-to-day fleet work happens on the management station, not here.
+The workstation is where you **prepare** things: you set up AWS, build SD-card images and set up the management station over SSH. It is the only machine that ever holds administrator-level AWS credentials, and only for the one-time AWS setup. Once the management station is running, day-to-day fleet work happens on the management station, not here.
 
 | Function | When | Where documented |
 |---|---|---|
 | Sign in to AWS as an administrator and create the fleet's AWS resources (S3 buckets, IAM roles, IoT policy and groups) | once, at the start | [Part 2](#part-2-aws-services-setup) |
-| Compile `localproxy` (the AWS Secure Tunneling client) for the management station, which has no compilers | once, and again when you upgrade `localproxy` | [S2](#s2-build-localproxy-workstation) |
 | Connect over SSH to a fresh Ubuntu 24.04 server or VM and turn it into the management station: copy files to it and run the installer there | once per management station | [Part 3](#part-3-management-station-setup) |
 | Roles Anywhere only: fetch the management station's public CA certificate and register it in AWS | once per management station | [S6](#s6-roles-anywhere-handoff-workstation-then-management-station-rolesanywhere-only) |
 | Build Pi SD-card images: flash a build Pi with Raspberry Pi Imager, or run the optional pi-gen build in Docker | when the Pi baseline or Greengrass changes | [DEVICE-SETUP.md](DEVICE-SETUP.md) |
@@ -60,7 +58,6 @@ The workstation is where you **prepare** things: you set up AWS, compile softwar
 ### Workstation requirements
 
 - **Operating system:** Ubuntu 24.04 (desktop, server, a VM, or WSL2 on Windows). Other recent Debian-based systems usually work, but the commands here are tested on Ubuntu 24.04.
-- **CPU architecture:** `localproxy` must be compiled for the **same CPU architecture and Ubuntu release as the management station**, because it uses the system's shared libraries. Run `uname -m` on both machines: `x86_64` and `aarch64` are different. If they differ, build `localproxy` in a throwaway Ubuntu 24.04 VM or container with the management station's architecture.
 - **Network:** internet access (AWS, GitHub, Ubuntu package mirrors) and SSH access to the management station. The workstation does not need to be on the Pi network.
 - **A web browser** for the AWS sign-in (IAM Identity Center opens a browser page to approve the login).
 
@@ -72,11 +69,10 @@ Grouped by what it is for. Install only the groups you need.
 |---|---|---|
 | Everything (base tools) | `sudo apt install -y git curl unzip openssl python3 openssh-client` | Most are already on Ubuntu. Used by the AWS setup scripts and `tests/run.sh` |
 | AWS setup | AWS CLI v2: `./1_install_aws-cli.sh`, run from the checkout in [Part 2, step 1](#step-1-1_install_aws-clish) | The script downloads the official installer from AWS. Do not use the Ubuntu `awscli` package, which is version 1 |
-| Building `localproxy` | `sudo apt install -y build-essential cmake libssl-dev zlib1g-dev` | Compilers and `-dev` packages belong here, never on the management station |
 | pi-gen image build (optional) | `sudo apt install -y docker.io qemu-user-static binfmt-support`, then `sudo usermod -aG docker $USER` and log out and back in | `qemu-user-static` lets an `x86_64` workstation build the 64-bit ARM image. Not needed on an `aarch64` workstation |
 | Writing SD cards | [Raspberry Pi Imager](https://www.raspberrypi.com/software/) (`sudo snap install rpi-imager`) and an SD-card reader | For the build Pi and for each receiver's card |
 
-**WSL2 note:** WSL2 works for the AWS setup, the `localproxy` build (when the management station is `x86_64`) and pi-gen (with Docker running inside WSL2 or Docker Desktop). WSL2 cannot see SD-card readers by default, so run Raspberry Pi Imager on Windows instead.
+**WSL2 note:** WSL2 works for the AWS setup and pi-gen (with Docker running inside WSL2 or Docker Desktop). WSL2 cannot see SD-card readers by default, so run Raspberry Pi Imager on Windows instead.
 
 ### Get the repository
 
@@ -95,7 +91,6 @@ Only these items. The enrollment tokens are the only secrets, and they travel on
 
 | Item | Direction | Why |
 |---|---|---|
-| `localproxy` binary | workstation → management station | the management station has no compilers (S3) |
 | AWS names from `env.sh` (region, account ID, bucket names, role names) | workstation → management station | typed into `station.env` (S4) |
 | `rolesanywhere-ca.pem` | management station → workstation | Roles Anywhere only. This is a CA *certificate*: a public file that lets AWS check the management station's identity. Its private key never leaves the management station (S6) |
 | `RA_TRUST_ANCHOR_ARN`, `RA_PROFILE_ARN`, `RA_ROLE_ARN` | workstation → management station | Roles Anywhere only. These are AWS resource names, not passwords (S6) |
@@ -307,7 +302,7 @@ Run `ops/policy.sh render` to write every policy this part uses to `build/polici
 
 ## Part 3: Management Station Setup
 
-Do these steps in order. Each one says which machine it runs on: the **workstation** or the **management station**. The management station is not a development machine: **never install compilers, `cmake`, `-dev` packages or other build tools on it.** Anything that must be compiled is built on the workstation, and only the finished binary is copied over.
+Do these steps in order. Each one says which machine it runs on: the **workstation** or the **management station**. The management station is not a development machine: **never install compilers, `cmake`, `-dev` packages or other build tools on it.**
 
 ### Management station requirements
 
@@ -318,7 +313,7 @@ Do these steps in order. Each one says which machine it runs on: the **workstati
   - reachable from the workstation by SSH
 - **Software you install** in S3 (all prebuilt, nothing compiled here):
   - AWS CLI v2, from `./1_install_aws-cli.sh`
-  - AWS IoT [`localproxy`](https://github.com/aws-samples/aws-iot-securetunneling-localproxy) in `/usr/local/bin`, built on the workstation in S2
+  - AWS IoT [`localproxy`](https://github.com/aws-samples/aws-iot-securetunneling-localproxy) in `/usr/local/bin`, installed automatically by `install.sh` from `bin/localproxy` in the repository (prebuilt for Ubuntu 24.04 x86-64)
   - for an on-premises VM only: [`aws_signing_helper`](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html) in `/usr/local/bin`
 - **Software `install.sh` installs for you:** mosquitto, nginx (stream module), dnsmasq, chrony and python3-paho-mqtt.
 
@@ -335,35 +330,11 @@ You set up the management station from the workstation over SSH.
    ssh <you>@<management-station>             # should now log in without a password
    ```
 
-### S2. Build `localproxy` (workstation)
-
-AWS IoT Secure Tunneling's `localproxy` has no prebuilt package, so build it before touching the management station. `install.sh` stops if it is missing.
-
-1. The binary must match the management station's CPU architecture and Ubuntu release (see [Workstation requirements](#workstation-requirements)). Check `uname -m` on both machines. If they differ, build in a throwaway Ubuntu 24.04 VM or container of the management station's architecture, not on the management station.
-2. Outside this repository (for example in your home directory), follow the project's [build instructions](https://github.com/aws-samples/aws-iot-securetunneling-localproxy/blob/main/docs/BUILD.md). On Ubuntu:
-
-   ```bash
-   sudo apt install -y build-essential cmake git curl libssl-dev zlib1g-dev
-   git clone https://github.com/aws-samples/aws-iot-securetunneling-localproxy
-   cd aws-iot-securetunneling-localproxy && mkdir -p build && cd build
-   cmake .. -DLINK_STATIC_OPENSSL=OFF
-   make -j2                       # takes a while; downloads about 140 MB of dependencies
-   ```
-   The result is `build/bin/localproxy`. You copy it to the management station in S3.
-
 ### S3. Install the prerequisite tools (management station)
 
 1. **Get this repository** onto the management station (`git clone <repo-url> aprs-fleet`, then `cd aprs-fleet`). Every later command on the management station runs from this checkout.
 2. **AWS CLI v2** (prebuilt): `./1_install_aws-cli.sh`, as your normal user (it uses `sudo`). It needs only `curl` and `unzip`.
-3. **`localproxy`** (from S2): copy only the binary across and install it:
-
-   ```bash
-   scp build/bin/localproxy <you>@<management-station>:/tmp/localproxy     # on the workstation
-   sudo install -m 0755 /tmp/localproxy /usr/local/bin/localproxy          # on the management station
-   ldd /usr/local/bin/localproxy | grep 'not found'                        # prints nothing if all libraries are present
-   ```
-   If `ldd` lists a missing library, install the runtime package that provides it (for example `libssl3`, `zlib1g` or `libstdc++6`, which are normally already present on Ubuntu Server). Do not install `-dev` packages.
-4. **`aws_signing_helper`** (`CRED_MODE=rolesanywhere` only; prebuilt): download the Linux build for the management station's architecture from the [credential helper page](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html), compare its SHA-256 (`sha256sum aws_signing_helper`) with the value on that page, and install it:
+3. **`aws_signing_helper`** (`CRED_MODE=rolesanywhere` only; prebuilt): download the Linux build for the management station's architecture from the [credential helper page](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html), compare its SHA-256 (`sha256sum aws_signing_helper`) with the value on that page, and install it:
 
    ```bash
    sudo install -m 0755 aws_signing_helper /usr/local/bin/aws_signing_helper
@@ -371,7 +342,7 @@ AWS IoT Secure Tunneling's `localproxy` has no prebuilt package, so build it bef
    ```
    If it is missing, the first `install.sh` run only warns, because AWS access is not switched on until the second run. The second run (S6) refuses to continue without it.
 
-Check before going on: `aws --version`, `command -v localproxy` and, for Roles Anywhere, `command -v aws_signing_helper` each print a result.
+Check before going on: `aws --version` and, for Roles Anywhere, `command -v aws_signing_helper` each print a result.
 
 ### S4. Create `station.env` (management station)
 
