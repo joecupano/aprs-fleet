@@ -67,6 +67,7 @@ aprs-fleet/
 ├── station/
 │   ├── install.sh            # installs/updates the management station (root)
 │   ├── iotctl                # the administration command (runs as iot-manager)
+│   ├── renew-certs.sh        # issues and renews the management station's certificates (root; daily timer)
 │   └── station.env.example   # management station configuration template
 ├── ops/                      # what iotctl runs: release, enroll, patch, rotate, retire, tunnel, status, image ...
 ├── lib/                      # shell helpers, fleetlib.py (policies, deployments),
@@ -81,4 +82,4 @@ aprs-fleet/
 └── docs/                     # setup, device and application management, testing, AWS references
 ```
 
-On the management station: code in `/opt/iot-fleet` (read-only), state and secrets in `/var/lib/iot-fleet` (iot-manager only), configuration in `/etc/iot-fleet`, audit log in `/var/log/iot-fleet/audit.log`.
+On the management station: code in `/opt/iot-fleet` (read-only), state and secrets in `/var/lib/iot-fleet` (iot-manager only), configuration in `/etc/iot-fleet`, CA keys in `/etc/iot-fleet/private` (root only), audit log in `/var/log/iot-fleet/audit.log`.

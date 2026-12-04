@@ -26,6 +26,7 @@ This runs, without AWS, network or Pi:
 | `tests/test_policies.sh` | device and management station policy scope |
 | `tests/test_host_prep.sh` | Pi baseline, image stage |
 | `tests/test_station.sh` | management station install, `iotctl` identity and audit |
+| `tests/test_certs.sh` | management station certificates: renewal, the try-before-switch step, root-only CA keys, migration from the older layout |
 | `tests/test_lifecycle.sh` | patch, rotate, retire over a faked tunnel |
 | `tests/test_tokencard.sh` | workstation token writers: format and card checks, batch order, unswapped cards |
 | `tests/test_enrollsvc.py` | the full first-boot protocol between the real agent and the real management station service, in-process |
