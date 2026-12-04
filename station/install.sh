@@ -66,13 +66,9 @@ if [ "$SKIP_SYSTEM" != 1 ]; then
   if ldd /usr/local/bin/localproxy 2>&1 | grep -q 'not found'; then
     die "localproxy is missing shared libraries. Install the runtime packages that provide them (for example libssl3, zlib1g, libstdc++6; these are normally present on Ubuntu Server 24.04)."
   fi
-  # aws_signing_helper is used only once the RA_* ARNs are present (it backs the
-  # AWS CLI's credential_process). The first Roles Anywhere run, which creates the
-  # CA that bootstrap step 8 needs, can therefore proceed without it.
-  if [ "$MODE" = rolesanywhere ] && [ ! -x /usr/local/bin/aws_signing_helper ]; then
-    helper_msg="aws_signing_helper is not installed in /usr/local/bin. Download it from https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html, check its SHA-256 against that page, then: sudo install -m 0755 aws_signing_helper /usr/local/bin/aws_signing_helper (docs/FIRST-TIME-SETUP.md, step S3)"
-    if [ "$RA_PENDING" = 1 ]; then warn "$helper_msg. It is required on the next run, after you add the RA_* lines."
-    else die "$helper_msg"; fi
+  if [ "$MODE" = rolesanywhere ]; then
+    [ -x "$SRC/bin/aws_signing_helper" ] || die "bin/aws_signing_helper is missing from the repository checkout. The repository includes a prebuilt binary for Ubuntu 24.04 x86-64. For other platforms, download it from https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html and place it at bin/aws_signing_helper before running install.sh."
+    install -m 0755 "$SRC/bin/aws_signing_helper" /usr/local/bin/aws_signing_helper
   fi
 fi
 

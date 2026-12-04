@@ -26,7 +26,7 @@ Each row finishes before the next starts.
 | Part 2, steps 1–7 | workstation | create the AWS resources |
 | Part 2, step 8 | workstation | **EC2 management station only**, now. For an on-premises VM it runs in S6 |
 | S1 | management station host, workstation | install Ubuntu Server 24.04, set up SSH from the workstation |
-| S3 | management station | clone the repository; install the AWS CLI and, for Roles Anywhere, `aws_signing_helper` |
+| S3 | management station | clone the repository; install the AWS CLI |
 | S4 | management station | create `station.env` |
 | S5 | management station | `sudo station/install.sh --env station.env` |
 | S6 | workstation, then management station | Roles Anywhere only: step 8 with the management station's CA, add the `RA_*` lines, run `install.sh` again |
@@ -314,7 +314,7 @@ Do these steps in order. Each one says which machine it runs on: the **workstati
 - **Software you install** in S3 (all prebuilt, nothing compiled here):
   - AWS CLI v2, from `./1_install_aws-cli.sh`
   - AWS IoT [`localproxy`](https://github.com/aws-samples/aws-iot-securetunneling-localproxy) in `/usr/local/bin`, installed automatically by `install.sh` from `bin/localproxy` in the repository (prebuilt for Ubuntu 24.04 x86-64)
-  - for an on-premises VM only: [`aws_signing_helper`](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html) in `/usr/local/bin`
+  - for an on-premises VM only: [`aws_signing_helper`](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html) in `/usr/local/bin`, installed automatically by `install.sh` from `bin/aws_signing_helper` in the repository (prebuilt for Ubuntu 24.04 x86-64)
 - **Software `install.sh` installs for you:** mosquitto, nginx (stream module), dnsmasq, chrony and python3-paho-mqtt.
 
 ### S1. Prepare the host and SSH access (management station host, then workstation)
@@ -334,15 +334,7 @@ You set up the management station from the workstation over SSH.
 
 1. **Get this repository** onto the management station (`git clone <repo-url> aprs-fleet`, then `cd aprs-fleet`). Every later command on the management station runs from this checkout.
 2. **AWS CLI v2** (prebuilt): `./1_install_aws-cli.sh`, as your normal user (it uses `sudo`). It needs only `curl` and `unzip`.
-3. **`aws_signing_helper`** (`CRED_MODE=rolesanywhere` only; prebuilt): download the Linux build for the management station's architecture from the [credential helper page](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html), compare its SHA-256 (`sha256sum aws_signing_helper`) with the value on that page, and install it:
-
-   ```bash
-   sudo install -m 0755 aws_signing_helper /usr/local/bin/aws_signing_helper
-   aws_signing_helper version
-   ```
-   If it is missing, the first `install.sh` run only warns, because AWS access is not switched on until the second run. The second run (S6) refuses to continue without it.
-
-Check before going on: `aws --version` and, for Roles Anywhere, `command -v aws_signing_helper` each print a result.
+Check before going on: `aws --version` prints a result.
 
 ### S4. Create `station.env` (management station)
 
@@ -386,7 +378,7 @@ Step 8 was deferred until now because it needs the CA that S5 created. Only the 
    scp <you>@<management-station>:/etc/iot-fleet/rolesanywhere-ca.pem ca.pem
    ./8_create_station-role.sh rolesanywhere ca.pem     # prints RA_TRUST_ANCHOR_ARN, RA_PROFILE_ARN, RA_ROLE_ARN
    ```
-2. **Management station:** add the three printed `RA_*` lines to `station.env`. Check that `aws_signing_helper` is installed (S3, item 4), then run the installer again:
+2. **Management station:** add the three printed `RA_*` lines to `station.env`, then run the installer again:
 
    ```bash
    sudo station/install.sh --env station.env
