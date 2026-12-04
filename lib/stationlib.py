@@ -4,7 +4,7 @@
   check-env FILE [--allow-missing-ra]  validate station.env
   render KIND --env FILE         print one config (no system changes):
      mosquitto | mosquitto-acl | nginx | dnsmasq | chrony | sudoers |
-     aws-config | enrolld-unit | pi-station-conf
+     aws-config | enrolld-unit | renew-unit | renew-timer | pi-station-conf
   check-creds DIR                fail if any AWS config/credentials file under DIR
                                  holds static access keys (short-lived only)
 
@@ -191,8 +191,10 @@ address=/{env['STATION_HOST']}/{env['STATION_PI_IP']}
 # secrets. sudo logs every invocation with the person's account name.
 Defaults:%iot-management env_reset
 %iot-management ALL=(iot-manager) {nopw}{FLEET}/station/iotctl
-# The service account may only reload the enrollment broker (password file changes).
+# The service account may only reload the enrollment broker (password file changes)
+# and run certificate renewal (iotctl station renew-certs), with these exact arguments.
 iot-manager ALL=(root) NOPASSWD: /usr/bin/systemctl reload mosquitto.service
+iot-manager ALL=(root) NOPASSWD: {FLEET}/station/renew-certs.sh renew, {FLEET}/station/renew-certs.sh renew --force
 """
     if kind == "aws-config":
         if env["CRED_MODE"] == "ec2":
@@ -205,7 +207,7 @@ region = {env['AWS_REGION']}
 # credentials from the station's X.509 certificate; no keys stored.
 [profile iot-fleet]
 region = {env['AWS_REGION']}
-credential_process = /usr/local/bin/aws_signing_helper credential-process --certificate {STATE}/rolesanywhere/cert.pem --private-key {STATE}/rolesanywhere/key.pem --trust-anchor-arn {env['RA_TRUST_ANCHOR_ARN']} --profile-arn {env['RA_PROFILE_ARN']} --role-arn {env['RA_ROLE_ARN']}
+credential_process = /usr/local/bin/aws_signing_helper credential-process --certificate {STATE}/rolesanywhere/current/cert.pem --private-key {STATE}/rolesanywhere/current/key.pem --trust-anchor-arn {env['RA_TRUST_ANCHOR_ARN']} --profile-arn {env['RA_PROFILE_ARN']} --role-arn {env['RA_ROLE_ARN']}
 """
     if kind == "enrolld-unit":
         return f"""[Unit]
@@ -229,6 +231,29 @@ PrivateTmp=yes
 
 [Install]
 WantedBy=multi-user.target
+"""
+    if kind == "renew-unit":
+        return f"""[Unit]
+Description=IoT fleet: renew the management station's certificates before they expire
+Documentation=file://{FLEET}/docs/DEVICE-MANAGEMENT.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart={FLEET}/station/renew-certs.sh renew
+"""
+    if kind == "renew-timer":
+        return """[Unit]
+Description=IoT fleet: daily check of the management station's certificates
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
 """
     if kind == "pi-station-conf":
         lines = ["# Baked into the Pi image: how to reach the management station",

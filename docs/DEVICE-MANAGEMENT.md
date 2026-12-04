@@ -1,6 +1,6 @@
 # Device management
 
-This document covers looking after the fleet once it is running: the Pis (shell access, OS patches, certificates, retirement) and the management station itself (administrators, audit, updates, keys and recovery). Software releases to the Pis are in [APP-MANAGEMENT.md](APP-MANAGEMENT.md).
+This document covers looking after the fleet once it is running: the Pis (shell access, OS patches, certificates, retirement) and the management station itself (administrators, audit, updates, keys, certificates and recovery). Software releases to the Pis are in [APP-MANAGEMENT.md](APP-MANAGEMENT.md).
 
 Every command runs as `iotctl …` from your own account on the management station. You must be in the `iot-management` group. Each command is written to the audit log with your account name.
 
@@ -16,6 +16,7 @@ Every command runs as `iotctl …` from your own account on the management stati
 | **Revoke on compromise** | `iotctl rotate revoke <thing> <cert-id>` | Immediate and irreversible |
 | **Retire a device** | `iotctl retire <thing>` (preview) → `iotctl retire <thing> --apply --confirm <thing>` | Revokes certificates, removes associations, ring membership and the core device, closes tunnels, unpins the host key and closes the enrollment record. Safe to re-run; S3 data is kept |
 | **Administrators** | `usermod -aG iot-management <user>` / `gpasswd -d <user> iot-management` (root) | Removing someone takes one step and needs no device change |
+| **Station certificates** | `iotctl station certs`, `iotctl station renew-certs [--force]` | Renewal is automatic (daily timer); these show status and renew on demand |
 | **Audit** | `iotctl audit [N]`, `/var/log/iot-fleet/audit.log`, syslog `iotctl` | Every command, with the person's account name. Tunnels, deployments and approvals are also tagged with it in AWS |
 
 ---
@@ -179,22 +180,40 @@ The station CA matters only for enrollment, so rebuild the image to change it ([
 
 ### Certificates on the management station
 
+The management station has two CAs of its own and two certificates they sign. The CA keys are kept in `/etc/iot-fleet/private`, readable only by root: not even the `iot-manager` service account can read them.
+
 | Certificate | Lifetime | Used for | Renewal |
 |---|---|---|---|
-| Station CA | 10 years | signs the enrollment broker's certificate; built into images | rebuild the image (above) |
-| Enrollment broker (MQTT) server certificate | 825 days | Pis check it when they enroll | **not automated** (see below) |
-| Roles Anywhere CA | 10 years | AWS trusts it, as the trust anchor, to vouch for the management station | not needed within its lifetime |
-| Roles Anywhere client certificate (`CRED_MODE=rolesanywhere` only) | 365 days | the management station's AWS sign-in | **not automated** (see below) |
+| Station CA (`/etc/iot-fleet/station-ca.pem`) | 10 years | signs the enrollment broker's certificate; built into images | rebuild the image ([above](#management-station-key-or-ca-change)) |
+| Enrollment broker server certificate (`/etc/iot-fleet/mqtt/server.crt`) | 825 days | Pis check it when they enroll | **automatic** |
+| Roles Anywhere CA (`/etc/iot-fleet/rolesanywhere-ca.pem`) | 10 years | AWS trusts it, as the trust anchor, to vouch for the management station | not needed within its lifetime |
+| Roles Anywhere client certificate (`/var/lib/iot-fleet/rolesanywhere/current/`, `CRED_MODE=rolesanywhere` only) | 365 days | the management station's AWS sign-in | **automatic** |
 
-> **Known gap: renewal of the two shorter-lived certificates is not automated or documented yet.** `install.sh` creates the Roles Anywhere client certificate only when none exists. It reissues the broker certificate only when the management station's address changes, not when the certificate nears expiry.
-> - When the **Roles Anywhere client certificate** expires, an on-premises management station loses AWS access: `iotctl` commands that call AWS fail.
-> - When the **broker certificate** expires, new Pis can't enroll. Enrolled Pis are unaffected.
->
-> Until a renewal procedure exists, note both expiry dates when you install: `sudo openssl x509 -enddate -noout -in /var/lib/iot-fleet/rolesanywhere/cert.pem` and `sudo openssl x509 -enddate -noout -in /etc/iot-fleet/mqtt/server.crt`.
+**How automatic renewal works.** A systemd timer, `iot-fleet-renew-certs.timer`, runs `station/renew-certs.sh renew` as root once a day. It renews a certificate when fewer than 30 days remain, and does nothing otherwise. Renewal happens entirely on the management station: AWS and the Pis trust the CAs, not the individual certificates, so nothing changes in AWS and no administrator credentials are needed.
+
+- **Roles Anywhere client certificate:** a new private key and certificate are made, then tried against AWS first (`aws sts get-caller-identity` as `iot-manager`). Only if AWS accepts them does the management station switch to them, in one step. The previous pair is kept. If AWS refuses the new pair or can't be reached, the current pair stays in use and the timer tries again the next day.
+- **Enrollment broker certificate:** reissued, then mosquitto is restarted. It is also reissued straight away when the management station's address (`STATION_HOST`, `STATION_PI_IP`) changes.
+- **Every renewal and failure** is written to the audit log (`/var/log/iot-fleet/audit.log`) and to syslog (tag `iot-fleet-renew-certs`).
+
+**Commands:**
+
+```bash
+iotctl station certs                           # each certificate, its expiry and its state
+iotctl station renew-certs                     # renew now whatever is due (what the timer does)
+iotctl station renew-certs --force             # renew both now, due or not
+systemctl list-timers iot-fleet-renew-certs.timer   # when the timer last ran and runs next
+journalctl -u iot-fleet-renew-certs.service    # the timer's output
+```
+
+**If renewal stops working,** every `iotctl` command prints a warning once a certificate has fewer than 21 days left: the timer has then failed for 9 days in a row. Run `iotctl station certs` to see which certificate, and `journalctl -u iot-fleet-renew-certs.service` to see why. A Roles Anywhere renewal that AWS keeps refusing usually means the trust anchor in AWS no longer matches `/etc/iot-fleet/rolesanywhere-ca.pem`.
+
+**If a certificate has already expired,** run `iotctl station renew-certs`. An expired Roles Anywhere certificate can be renewed without AWS access, because AWS is only asked after the new pair exists.
+
+**Replacing the Roles Anywhere CA** (not needed within its 10 years) changes what AWS trusts, so it needs step 8 again from the workstation ([FIRST-TIME-SETUP.md, S6](FIRST-TIME-SETUP.md#s6-roles-anywhere-handoff-workstation-then-management-station-rolesanywhere-only)). There is no automated procedure for it.
 
 ### Backup and recovery
 
-`/var/lib/iot-fleet` and `/etc/iot-fleet` hold the management station's secrets and state: the CAs, the SSH key every Pi trusts, the enrollment records and the Roles Anywhere key. Back up both directories, encrypted.
+`/var/lib/iot-fleet` and `/etc/iot-fleet` hold the management station's secrets and state: the SSH key every Pi trusts, the enrollment records and the Roles Anywhere client key in `/var/lib/iot-fleet`, and the two CA keys in `/etc/iot-fleet/private`. Back up both directories, encrypted, including `/etc/iot-fleet/private`, which only root can read. If the CA keys are lost, `install.sh` refuses to create new ones, because new CAs would match neither the images in use nor the trust anchor in AWS.
 
 If the management station host is lost:
 1. Restore `/var/lib/iot-fleet` and `/etc/iot-fleet` from backup onto a new management station.
@@ -213,4 +232,5 @@ Without a backup, enrolled Pis keep running and still accept Greengrass deployme
 | Receiver/Uploader `Install` fails ("not installed") | Baseline drift: `iotctl patch scan <thing>`, then `apply` a plan |
 | `patch verification failed` | See [Patch recovery](#patch-recovery) |
 | `iotctl: refusing to run with stored AWS keys` | Remove the key files from `/var/lib/iot-fleet/.aws`. The management station uses its instance profile or Roles Anywhere |
-| AWS calls fail on an on-premises management station that worked before | The Roles Anywhere client certificate may have expired (365 days). See [Certificates on the management station](#certificates-on-the-management-station) |
+| `WARNING: the … certificate expires in N days and automatic renewal has not happened` | The renewal timer has been failing. See [Certificates on the management station](#certificates-on-the-management-station) |
+| AWS calls fail on an on-premises management station that worked before | Run `iotctl station certs`. If the Roles Anywhere client certificate has expired, run `iotctl station renew-certs` |

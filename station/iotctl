@@ -17,6 +17,7 @@
 #   iotctl endpoints                 look up the IoT endpoints (after AWS bootstrap)
 #   iotctl image pin-greengrass <version> <deb-url> <sha256> [--package NAME] | bundle
 #   iotctl policy render
+#   iotctl station certs | renew-certs [--force]   management station certificates
 #   iotctl audit [N]                 last N audit entries
 set -euo pipefail
 umask 077
@@ -29,7 +30,7 @@ SVC_USER="${IOTCTL_SERVICE_USER:-iot-manager}"
 GROUP=iot-management
 
 die() { echo "iotctl: $*" >&2; exit 1; }
-usage() { sed -n '2,23s/^# \{0,1\}//p' "$0"; exit 2; }
+usage() { sed -n '2,24s/^# \{0,1\}//p' "$0"; exit 2; }
 
 # ---- who is acting
 [ "$(id -un)" = "$SVC_USER" ] || die "run 'iotctl' (it switches to $SVC_USER through sudo); do not call this file directly"
@@ -58,6 +59,8 @@ cd "$STATE"
 python3 -I "$FLEET/lib/stationlib.py" check-creds "$STATE/.aws" >/dev/null || die "refusing to run with stored AWS keys"
 
 cmd="${1:-}"; shift || true
+# Early warning if the daily certificate renewal (iot-fleet-renew-certs.timer) has stopped working.
+case "$cmd" in ""|help|-h|--help|station) ;; *) "$FLEET/station/renew-certs.sh" warn || true ;; esac
 ops() { "$FLEET/ops/$1.sh" "${@:2}"; }
 enrollpy() { IOT_MQTT_PASSWD="${IOT_MQTT_PASSWD:-/etc/iot-fleet/mqtt/passwd}" python3 -I "$FLEET/lib/enrollsvc.py" "$@"; }
 
@@ -91,6 +94,16 @@ case "$cmd" in
   endpoints) run ops endpoints "$@" ;;
   image)    run ops image "$@" ;;
   policy)   run ops policy "$@" ;;
+  station)
+    sub="${1:-}"; shift || true
+    case "$sub" in
+      certs) run "$FLEET/station/renew-certs.sh" status ;;
+      renew-certs)
+        # Renewal runs as root (the CA keys are root-only), through one exact sudo rule.
+        case "$*" in ""|--force) ;; *) die "usage: iotctl station renew-certs [--force]" ;; esac
+        run sudo -n "$FLEET/station/renew-certs.sh" renew "$@" ;;
+      *) usage ;;
+    esac ;;
   audit)
     n="${1:-50}"; [[ "$n" =~ ^[0-9]{1,5}$ ]] || die "audit [N]"
     tail -n "$n" "$AUDIT" ;;

@@ -38,7 +38,7 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
   (set -a; . "$REPO/tests/fixtures/env.sh"; python3 -I lib/fleetlib.py render-policy station --out "$T/policies/station.json")
   for f in "$T"/build/*.json "$T"/policies/*.json; do python3 -I -m json.tool "$f" >/dev/null; echo "  valid: $(basename "$f")"; done
   [ ! -s "$T/aws.log" ] || { echo "rendering called AWS"; exit 1; }
-  for k in mosquitto mosquitto-acl nginx dnsmasq chrony sudoers aws-config enrolld-unit pi-station-conf; do
+  for k in mosquitto mosquitto-acl nginx dnsmasq chrony sudoers aws-config enrolld-unit renew-unit renew-timer pi-station-conf; do
     python3 -I lib/stationlib.py render "$k" --env tests/fixtures/station.env > "$T/station-$k"
     echo "  rendered: station $k"
   done

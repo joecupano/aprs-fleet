@@ -7,17 +7,21 @@
 #   group   iot-management   people allowed to administer the fleet
 #   user    iot-manager      service account; owns every secret; no login
 #   /opt/iot-fleet           this tooling, root-owned, read-only to everyone else
-#   /var/lib/iot-fleet       state + secrets (iot-manager, 0700): station CA,
-#                            device SSH key, enrollment tokens/queue, releases ...
+#   /var/lib/iot-fleet       state + secrets (iot-manager, 0700): device SSH key,
+#                            Roles Anywhere client key, enrollment tokens/queue, releases ...
 #   /var/log/iot-fleet/audit.log   per-person audit trail (iotctl)
-#   /etc/iot-fleet           station.env, MQTT broker files, station-ca.pem (public)
+#   /etc/iot-fleet           station.env, MQTT broker files, station-ca.pem and
+#                            rolesanywhere-ca.pem (public)
+#   /etc/iot-fleet/private   the two CA keys (root only, 0700)
 #   /usr/local/bin/iotctl    what people run: sudo -u iot-manager .../iotctl
 # Configures mosquitto (enrollment, MQTT/TLS), nginx stream (TLS pass-through
 # to AWS for the Pis), dnsmasq (DNS for the Pis), chrony (NTP for the Pis),
 # iot-enrolld, and AWS credentials for iot-manager: EC2 instance profile or
 # IAM Roles Anywhere. No AWS access keys are stored, ever.
 #
-# Re-running is safe: existing keys, CA, tokens and state are kept.
+# Certificates are issued and renewed by station/renew-certs.sh, here and daily by
+# iot-fleet-renew-certs.timer (root).
+# Re-running is safe: existing keys, CAs, tokens and state are kept.
 # Add people:    usermod -aG iot-management <user>
 # Remove people: gpasswd -d <user> iot-management    (one step; nothing on the Pis changes)
 set -euo pipefail
@@ -86,33 +90,47 @@ install -d -m 0755 "$ROOT$FLEET"
 own -R root:root "$ROOT$FLEET"
 
 # ---- state, logs, config
-install -d -m 0700 "$ROOT$STATE" "$ROOT$STATE/ssh" "$ROOT$STATE/ca" "$ROOT$STATE/mqtt" "$ROOT$STATE/.aws" "$ROOT$STATE/enroll"
+install -d -m 0700 "$ROOT$STATE" "$ROOT$STATE/ssh" "$ROOT$STATE/mqtt" "$ROOT$STATE/.aws" "$ROOT$STATE/enroll"
 install -d -m 0750 "$ROOT$LOGDIR"; touch "$ROOT$LOGDIR/audit.log"; chmod 0640 "$ROOT$LOGDIR/audit.log"
 install -d -m 0755 "$ROOT$ETC"; install -d -m 0750 "$ROOT$ETC/mqtt"
 install -m 0640 "$envfile" "$ROOT$ETC/station.env"
 own -R "$SVC:$SVC" "$ROOT$STATE"; own "$SVC:$GROUP" "$ROOT$LOGDIR" "$ROOT$LOGDIR/audit.log"
 own "root:$SVC" "$ROOT$ETC/station.env"; own "$SVC:mosquitto" "$ROOT$ETC/mqtt"
 
-# ---- station CA + MQTT server certificate (Pis pin the CA from their image)
-CA="$ROOT$STATE/ca"
-if [ ! -s "$CA/ca.key" ]; then
+# ---- CA keys: root only. iot-manager never reads them; renew-certs.sh (root) signs.
+PRIV="$ROOT$ETC/private" RA="$ROOT$STATE/rolesanywhere"
+no_link() { local p; for p in "$@"; do [ ! -L "$p" ] || die "$p is a symbolic link; refusing to continue"; done; }
+no_link "$PRIV" "$ROOT$STATE/ca" "$ROOT$STATE/ca/ca.key" "$RA" "$RA/ca.key" "$RA/cert.pem" "$RA/key.pem" "$RA/certs"
+install -d -m 0700 "$PRIV"; own root:root "$PRIV"
+# Migrate an older install, which kept the CA keys in iot-manager's state directory.
+if [ -s "$ROOT$STATE/ca/ca.key" ] && [ ! -e "$PRIV/station-ca.key" ]; then
+  install -m 0644 "$ROOT$STATE/ca/ca.pem" "$ROOT$ETC/station-ca.pem"
+  mv "$ROOT$STATE/ca/ca.key" "$PRIV/station-ca.key"
+  rm -f "$ROOT$STATE/ca/ca.pem" "$ROOT$STATE/ca/ca.srl"; rmdir "$ROOT$STATE/ca" 2>/dev/null || true
+  log "moved the station CA key to $ETC/private (root only)"
+fi
+if [ -s "$RA/ca.key" ] && [ ! -e "$PRIV/rolesanywhere-ca.key" ]; then
+  install -m 0644 "$RA/ca.pem" "$ROOT$ETC/rolesanywhere-ca.pem"
+  mv "$RA/ca.key" "$PRIV/rolesanywhere-ca.key"
+  rm -f "$RA/ca.pem" "$RA/ca.srl" "$RA/ext" "$RA/station.csr"
+  log "moved the Roles Anywhere CA key to $ETC/private (root only)"
+fi
+if [ -s "$RA/cert.pem" ] && [ -s "$RA/key.pem" ] && [ ! -e "$RA/current" ]; then
+  ts="$(date -u -d "$(openssl x509 -in "$RA/cert.pem" -noout -startdate | sed 's/^notBefore=//')" +%Y%m%dT%H%M%SZ)"
+  install -d -m 0700 "$RA/certs" "$RA/certs/$ts"
+  mv "$RA/cert.pem" "$RA/key.pem" "$RA/certs/$ts/"
+  ln -s "certs/$ts" "$RA/current"
+  log "moved the Roles Anywhere client certificate to $STATE/rolesanywhere/current"
+fi
+
+# Station CA: Pis pin it from their image; it signs the enrollment broker's certificate.
+if [ ! -s "$PRIV/station-ca.key" ]; then
+  [ ! -s "$ROOT$ETC/station-ca.pem" ] || die "the station CA key is missing but $ETC/station-ca.pem exists. Restore $ETC/private from backup: a new CA would not match the images in use (docs/DEVICE-MANAGEMENT.md, 'Backup and recovery')"
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
-    -subj "/CN=IoT fleet station CA" -keyout "$CA/ca.key" -out "$CA/ca.pem" 2>/dev/null
-  chmod 600 "$CA/ca.key"; log "created station CA"
+    -subj "/CN=IoT fleet station CA" -keyout "$PRIV/station-ca.key" -out "$ROOT$ETC/station-ca.pem" 2>/dev/null
+  log "created station CA"
 fi
-san="DNS:$HOST"; [[ "$HOST" =~ ^[0-9.]+$|: ]] && san="IP:$HOST"
-[[ "$PI_IP" != "$HOST" ]] && san="$san,IP:$PI_IP"
-if [ ! -s "$ROOT$ETC/mqtt/server.key" ] || [ "$(cat "$ROOT$ETC/mqtt/server.san" 2>/dev/null)" != "$san" ]; then
-  t="$(mktemp -d)"
-  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$HOST" \
-    -keyout "$t/server.key" -out "$t/server.csr" 2>/dev/null
-  printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' "$san" > "$t/ext"
-  openssl x509 -req -in "$t/server.csr" -CA "$CA/ca.pem" -CAkey "$CA/ca.key" -CAcreateserial \
-    -days 825 -extfile "$t/ext" -out "$t/server.crt" 2>/dev/null
-  install -m 0640 "$t/server.key" "$ROOT$ETC/mqtt/server.key"; install -m 0644 "$t/server.crt" "$ROOT$ETC/mqtt/server.crt"
-  rm -rf "$t"; echo "$san" > "$ROOT$ETC/mqtt/server.san"; own root:mosquitto "$ROOT$ETC/mqtt/server.key"
-fi
-install -m 0644 "$CA/ca.pem" "$ROOT$ETC/station-ca.pem"
+chmod 0600 "$PRIV/station-ca.key"; chmod 0644 "$ROOT$ETC/station-ca.pem"; own root:root "$PRIV/station-ca.key"
 
 # ---- device access key (iot-manager on every Pi trusts only this key)
 [ -s "$ROOT$STATE/ssh/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C "iot-manager@station" -f "$ROOT$STATE/ssh/id_ed25519"
@@ -128,23 +146,19 @@ if ! grep -q '^iot-enrolld:' "$pw"; then
 fi
 chmod 0640 "$pw"; own "$SVC:mosquitto" "$pw"
 
-# ---- Roles Anywhere identity (CRED_MODE=rolesanywhere)
+# ---- Roles Anywhere CA (CRED_MODE=rolesanywhere): AWS trusts it as the trust anchor.
 if [ "$MODE" = rolesanywhere ]; then
-  RA="$ROOT$STATE/rolesanywhere"; install -d -m 0700 "$RA"
-  if [ ! -s "$RA/key.pem" ]; then
+  install -d -m 0700 "$RA"
+  if [ ! -s "$PRIV/rolesanywhere-ca.key" ]; then
+    [ ! -s "$ROOT$ETC/rolesanywhere-ca.pem" ] || die "the Roles Anywhere CA key is missing but $ETC/rolesanywhere-ca.pem exists. Restore $ETC/private from backup: AWS trusts the existing CA (docs/DEVICE-MANAGEMENT.md, 'Backup and recovery')"
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
       -subj "/CN=IoT fleet station Roles Anywhere CA" -addext "basicConstraints=critical,CA:TRUE" \
-      -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout "$RA/ca.key" -out "$RA/ca.pem" 2>/dev/null
-    openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$HOST" \
-      -keyout "$RA/key.pem" -out "$RA/station.csr" 2>/dev/null
-    printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\n' > "$RA/ext"
-    openssl x509 -req -in "$RA/station.csr" -CA "$RA/ca.pem" -CAkey "$RA/ca.key" -CAcreateserial -days 365 \
-      -extfile "$RA/ext" -out "$RA/cert.pem" 2>/dev/null
-    chmod 600 "$RA"/*.key "$RA/key.pem"
+      -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout "$PRIV/rolesanywhere-ca.key" -out "$ROOT$ETC/rolesanywhere-ca.pem" 2>/dev/null
+    log "created Roles Anywhere CA"
   fi
-  install -m 0644 "$RA/ca.pem" "$ROOT$ETC/rolesanywhere-ca.pem"
+  chmod 0600 "$PRIV/rolesanywhere-ca.key"; chmod 0644 "$ROOT$ETC/rolesanywhere-ca.pem"; own root:root "$PRIV/rolesanywhere-ca.key"
   log "Roles Anywhere CA for the trust anchor: $ETC/rolesanywhere-ca.pem (give it to the AWS admin for step 8)"
-  log "Roles Anywhere CA fingerprint: $(openssl x509 -in "$RA/ca.pem" -noout -fingerprint -sha256 | sed 's/.*=//') (step 8 must report the same)"
+  log "Roles Anywhere CA fingerprint: $(openssl x509 -in "$ROOT$ETC/rolesanywhere-ca.pem" -noout -fingerprint -sha256 | sed 's/.*=//') (step 8 must report the same)"
 fi
 own -R "$SVC:$SVC" "$ROOT$STATE"
 
@@ -159,6 +173,8 @@ render nginx         "$ROOT/etc/nginx/streams-enabled/iot-fleet.conf" 0644
 render dnsmasq       "$ROOT/etc/dnsmasq.d/iot-fleet.conf" 0644
 render chrony        "$ROOT/etc/chrony/conf.d/iot-fleet.conf" 0644
 render enrolld-unit  "$ROOT/etc/systemd/system/iot-enrolld.service" 0644
+render renew-unit    "$ROOT/etc/systemd/system/iot-fleet-renew-certs.service" 0644
+render renew-timer   "$ROOT/etc/systemd/system/iot-fleet-renew-certs.timer" 0644
 if [ "$RA_PENDING" = 1 ]; then
   warn "Roles Anywhere ARNs (RA_*) not set yet: AWS access is not configured. This is expected on the first run. Next (docs/FIRST-TIME-SETUP.md, step S6): on the workstation, copy /etc/iot-fleet/rolesanywhere-ca.pem and run ./8_create_station-role.sh rolesanywhere ca.pem; add the printed RA_* lines to station.env here; run install.sh again."
 else
@@ -170,6 +186,14 @@ if [ "$SKIP_SYSTEM" != 1 ]; then visudo -cqf /etc/sudoers.d/iot-fleet.tmp || die
 mv -f "$ROOT/etc/sudoers.d/iot-fleet.tmp" "$ROOT/etc/sudoers.d/iot-fleet"
 [ "$RA_PENDING" = 1 ] || own "$SVC:$SVC" "$ROOT$STATE/.aws/config"
 slib check-creds "$ROOT$STATE" >/dev/null
+
+# ---- certificates: issue what is missing, renew what is due (the timer does this daily)
+"$SRC/station/renew-certs.sh" renew || {
+  [ -s "$ROOT$ETC/mqtt/server.crt" ] || die "could not issue the enrollment broker certificate"
+  [ "$MODE" != rolesanywhere ] || [ -s "$RA/current/cert.pem" ] || die "could not issue the Roles Anywhere client certificate"
+  warn "certificate renewal did not complete; the current certificates are kept. Check: iotctl station certs"
+}
+own -R "$SVC:$SVC" "$ROOT$STATE"
 nginx_conf="$ROOT/etc/nginx/nginx.conf"
 if [ -f "$nginx_conf" ] && ! grep -q 'streams-enabled' "$nginx_conf"; then
   printf '\n# iot-fleet: TLS pass-through for the Pis\ninclude /etc/nginx/streams-enabled/*.conf;\n' >> "$nginx_conf"
@@ -185,6 +209,7 @@ chmod 0755 "$ROOT/usr/local/bin/iotctl"
 # ---- services
 sysrun systemctl daemon-reload
 sysrun systemctl enable --now mosquitto.service dnsmasq.service chrony.service iot-enrolld.service
+sysrun systemctl enable --now iot-fleet-renew-certs.timer
 sysrun nginx -t
 sysrun systemctl enable --now nginx.service
 sysrun systemctl reload nginx.service

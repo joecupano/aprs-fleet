@@ -18,15 +18,17 @@ test_install_creates_accounts_state_and_configs() {
   grep -qx 'groupadd iot-management' "$APRS_SYSRUN_LOG"
   grep -qx 'useradd --system --home-dir /var/lib/iot-fleet --no-create-home --shell /usr/sbin/nologin --user-group iot-manager' "$APRS_SYSRUN_LOG"
   grep -qx 'systemctl enable --now mosquitto.service dnsmasq.service chrony.service iot-enrolld.service' "$APRS_SYSRUN_LOG"
+  grep -qx 'systemctl enable --now iot-fleet-renew-certs.timer' "$APRS_SYSRUN_LOG"
   # code installed read-only, tests excluded; state private
   assert_file "$(sf /opt/iot-fleet/station/iotctl)"; [ -x "$(sf /opt/iot-fleet/station/iotctl)" ] || fail "iotctl not executable"
   assert_no_file "$(sf /opt/iot-fleet/tests)"
   assert_eq "$(stat -c %a "$(sf /var/lib/iot-fleet)")" 700
   assert_eq "$(stat -c %a "$(sf /var/log/iot-fleet/audit.log)")" 640
-  # secrets exist only in state; public CA published
-  assert_eq "$(stat -c %a "$(sf /var/lib/iot-fleet/ca/ca.key)")" 600
+  # CA key root-only, outside iot-manager's state; public CA published
+  assert_eq "$(stat -c %a "$(sf /etc/iot-fleet/private)")" 700
+  assert_eq "$(stat -c %a "$(sf /etc/iot-fleet/private/station-ca.key)")" 600
+  assert_no_file "$(sf /var/lib/iot-fleet/ca)"
   assert_file "$(sf /var/lib/iot-fleet/ssh/id_ed25519)"
-  cmp -s "$(sf /etc/iot-fleet/station-ca.pem)" "$(sf /var/lib/iot-fleet/ca/ca.pem)"
   openssl verify -CAfile "$(sf /etc/iot-fleet/station-ca.pem)" "$(sf /etc/iot-fleet/mqtt/server.crt)" >/dev/null
   openssl x509 -in "$(sf /etc/iot-fleet/mqtt/server.crt)" -noout -ext subjectAltName | grep -q 'DNS:iot-mgmt.example.net'
   grep -q '^iot-enrolld:\$7\$101\$' "$(sf /etc/iot-fleet/mqtt/passwd)"
@@ -34,6 +36,9 @@ test_install_creates_accounts_state_and_configs() {
   # sudo: the group may run only iotctl, as iot-manager
   grep -qx '%iot-management ALL=(iot-manager) /opt/iot-fleet/station/iotctl' "$(sf /etc/sudoers.d/iot-fleet)"
   grep -qx 'iot-manager ALL=(root) NOPASSWD: /usr/bin/systemctl reload mosquitto.service' "$(sf /etc/sudoers.d/iot-fleet)"
+  grep -qx 'iot-manager ALL=(root) NOPASSWD: /opt/iot-fleet/station/renew-certs.sh renew, /opt/iot-fleet/station/renew-certs.sh renew --force' "$(sf /etc/sudoers.d/iot-fleet)"
+  grep -qx 'ExecStart=/opt/iot-fleet/station/renew-certs.sh renew' "$(sf /etc/systemd/system/iot-fleet-renew-certs.service)"
+  grep -qx 'OnCalendar=daily' "$(sf /etc/systemd/system/iot-fleet-renew-certs.timer)"
   grep -q 'exec sudo -u iot-manager /opt/iot-fleet/station/iotctl' "$(sf /usr/local/bin/iotctl)"
   # AWS: instance profile, no keys
   ! grep -qi 'aws_access_key_id\|aws_secret' "$(sf /var/lib/iot-fleet/.aws/config)" || fail "keys in aws config"
@@ -61,9 +66,11 @@ test_rendered_gateway_only_serves_the_pis() {
 test_reinstall_keeps_ca_keys_and_tokens() {
   station_env
   run_ok "$REPO/station/install.sh" --env "$SENV"
-  local ca key; ca="$(sha256sum "$(sf /var/lib/iot-fleet/ca/ca.key)")"; key="$(sha256sum "$(sf /var/lib/iot-fleet/ssh/id_ed25519)")"
+  local ca key crt; ca="$(sha256sum "$(sf /etc/iot-fleet/private/station-ca.key)")"; key="$(sha256sum "$(sf /var/lib/iot-fleet/ssh/id_ed25519)")"
+  crt="$(sha256sum "$(sf /etc/iot-fleet/mqtt/server.crt)")"
   run_ok "$REPO/station/install.sh" --env "$SENV"
-  assert_eq "$(sha256sum "$(sf /var/lib/iot-fleet/ca/ca.key)")" "$ca"
+  assert_eq "$(sha256sum "$(sf /etc/iot-fleet/private/station-ca.key)")" "$ca"
+  assert_eq "$(sha256sum "$(sf /etc/iot-fleet/mqtt/server.crt)")" "$crt" "(broker certificate not due, so not reissued)"
   assert_eq "$(sha256sum "$(sf /var/lib/iot-fleet/ssh/id_ed25519)")" "$key"
   assert_eq "$(grep -c '^iot-enrolld:' "$(sf /etc/iot-fleet/mqtt/passwd)")" 1
 }
@@ -83,9 +90,12 @@ RA_PROFILE_ARN=arn:aws:rolesanywhere:us-east-1:111122223333:profile/00000000-000
 RA_ROLE_ARN=arn:aws:iam::111122223333:role/APRSFleetStationRole
 EOF
   run_ok "$REPO/station/install.sh" --env "$T/ra.env"
-  grep -q '^credential_process = /usr/local/bin/aws_signing_helper credential-process --certificate /var/lib/iot-fleet/rolesanywhere/cert.pem' "$(sf /var/lib/iot-fleet/.aws/config)"
-  openssl verify -CAfile "$(sf /etc/iot-fleet/rolesanywhere-ca.pem)" "$(sf /var/lib/iot-fleet/rolesanywhere/cert.pem)" >/dev/null
-  openssl x509 -in "$(sf /var/lib/iot-fleet/rolesanywhere/cert.pem)" -noout -ext basicConstraints | grep -q 'CA:FALSE'
+  grep -q '^credential_process = /usr/local/bin/aws_signing_helper credential-process --certificate /var/lib/iot-fleet/rolesanywhere/current/cert.pem --private-key /var/lib/iot-fleet/rolesanywhere/current/key.pem' "$(sf /var/lib/iot-fleet/.aws/config)"
+  openssl verify -CAfile "$(sf /etc/iot-fleet/rolesanywhere-ca.pem)" "$(sf /var/lib/iot-fleet/rolesanywhere/current/cert.pem)" >/dev/null
+  openssl x509 -in "$(sf /var/lib/iot-fleet/rolesanywhere/current/cert.pem)" -noout -ext basicConstraints | grep -q 'CA:FALSE'
+  assert_eq "$(stat -c %a "$(sf /etc/iot-fleet/private/rolesanywhere-ca.key)")" 600
+  assert_no_file "$(sf /var/lib/iot-fleet/rolesanywhere/ca.key)"
+  assert_no_aws
 }
 
 test_install_refuses_unsafe_station_env() {
