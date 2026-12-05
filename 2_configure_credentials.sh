@@ -17,10 +17,16 @@
 #   SSO start URL:            <the access portal URL above>
 #   SSO region:               the region IAM Identity Center is enabled in (for example us-east-1)
 #   SSO registration scopes:  (press Enter)
-# A browser opens: approve the request. Then choose your account and the AdministratorAccess role.
+# A browser opens: approve the request. Then choose the FLEET member account (for example
+# aprs-fleet) and the AdministratorAccess role. Never the management account: step 3 refuses it.
 #   CLI default region:       us-east-1
 #   CLI default output:       json
 # The profile name is fixed to "aprs", which the later scripts expect.
+#
+#   ./2_configure_credentials.sh --org
+# configures a second profile, "aprs-org", for the Organization's MANAGEMENT account
+# (choose that account and AdministratorAccess in the wizard). Only org/setup-org.sh
+# uses it. Reuse the same SSO session name (aprs): one sign-in serves both profiles.
 #
 # Running on a VM, VDI, or over SSH (no local browser)?
 #   The normal flow opens a browser and waits for a localhost callback that never arrives.
@@ -40,6 +46,7 @@ DEVICE_CODE=false
 for arg in "$@"; do
   case "$arg" in
     --use-device-code) DEVICE_CODE=true ;;
+    --org) PROFILE=aprs-org ;;
     *) echo "Unknown argument: $arg" >&2; exit 1 ;;
   esac
 done
@@ -72,5 +79,9 @@ aws configure list-profiles | grep -qx "$PROFILE" \
 AWS_PROFILE=$PROFILE aws sts get-caller-identity
 
 echo
-echo "In each new shell before the next scripts: export AWS_PROFILE=$PROFILE"
-echo "(3_create_folder-n-environment.sh already defaults to it.)"
+if [ "$PROFILE" = aprs ]; then
+  echo "In each new shell before the next scripts: export AWS_PROFILE=$PROFILE"
+  echo "(3_create_folder-n-environment.sh already defaults to it.)"
+else
+  echo "Only org/setup-org.sh uses this profile (it passes --profile $PROFILE itself)."
+fi

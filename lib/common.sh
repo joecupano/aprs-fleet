@@ -56,6 +56,18 @@ bootstrap_env() {
   load_env
 }
 
+# The fleet lives in a MEMBER account of an AWS Organization: service control
+# policies (org/setup-org.sh) don't apply to the management account, and TEAM,
+# as Identity Center's delegated administrator, can't grant access to it.
+# require_member_account <account id>: refuse otherwise. Uses the current profile.
+require_member_account() {
+  local mgmt
+  mgmt="$(aws organizations describe-organization --query Organization.MasterAccountId --output text 2>/dev/null)" \
+    || die "account $1 is not in an AWS Organization. The fleet needs its own member account (docs/FIRST-TIME-SETUP.md, Step 2 prerequisites)"
+  [ "$mgmt" != "$1" ] \
+    || die "account $1 is the Organization's management account. Sign the aprs profile into the fleet member account instead (docs/FIRST-TIME-SETUP.md, Step 2 prerequisites)"
+}
+
 require_vars() {
   local v
   for v in "$@"; do [ -n "${!v:-}" ] || die "$v is not set (check env.sh)"; done

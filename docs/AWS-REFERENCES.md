@@ -8,7 +8,7 @@ Documentation for every AWS service and API this project uses, grouped by where 
 
 ### 1.1 Administrator access: IAM Identity Center (SSO)
 
-Used by bootstrap steps 1 and 2 (`aws configure sso`, `aws sso login`). The administrator uses short-lived credentials, and no long-lived access keys exist.
+Used by bootstrap steps 1 and 2 (`aws configure sso`, `aws sso login`). The administrator uses short-lived credentials, and no long-lived access keys exist. After the setup, standing administrator access is replaced by TEAM (section 1.1a).
 
 - [What is IAM Identity Center](https://docs.aws.amazon.com/singlesignon/latest/userguide/what-is.html)
 - [Getting started with IAM Identity Center (enable it)](https://docs.aws.amazon.com/singlesignon/latest/userguide/get-set-up-for-idc.html)
@@ -25,6 +25,36 @@ Used by bootstrap steps 1 and 2 (`aws configure sso`, `aws sso login`). The admi
 - [AWS CloudShell](https://docs.aws.amazon.com/cloudshell/latest/userguide/welcome.html)
 - [IAM security best practices (temporary credentials over long-term keys)](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html)
 - [`aws sts get-caller-identity`](https://docs.aws.amazon.com/cli/latest/reference/sts/get-caller-identity.html)
+
+### 1.1a Accounts, people and guardrails (step 2 prerequisites, `org/setup-org.sh`, step 9, Part 4)
+
+Used to put the fleet in its own member account, guard it with a service control policy, replace standing administrator access with read-only and break-glass permission sets and approved TEAM requests, and alert on Identity Center and Organization changes, elevated sessions and root activity.
+
+- [AWS Organizations: terminology and concepts (management and member accounts)](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_getting-started_concepts.html)
+- [Creating a member account in your organization](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_accounts_create.html)
+- [Best practices for the management account](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_best-practices_mgmt-acct.html)
+- [Enabling and disabling policy types (SCPs)](https://docs.aws.amazon.com/organizations/latest/userguide/enable-policy-type.html)
+- [SCP syntax](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps_syntax.html)
+- [Quotas for AWS Organizations (SCP size)](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_reference_limits.html)
+- [IAM condition key `aws:PrincipalArn`](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html#condition-keys-principalarn)
+- [IAM Identity Center delegated administration](https://docs.aws.amazon.com/singlesignon/latest/userguide/delegated-admin.html)
+- [Creating a trail for an organization](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/creating-trail-organization.html)
+- [TEAM: prerequisites (including that it can't grant management-account access)](https://aws-samples.github.io/iam-identity-center-team/docs/deployment/prerequisites.html)
+- [TEAM: deployment process](https://aws-samples.github.io/iam-identity-center-team/docs/deployment/deployment_process.html)
+- [TEAM: administrator guide (eligibility and approver policies)](https://aws-samples.github.io/iam-identity-center-team/docs/guides/admin.html)
+
+- [Root user best practices](https://docs.aws.amazon.com/IAM/latest/UserGuide/root-user-best-practices.html)
+- [Multi-factor authentication in IAM Identity Center](https://docs.aws.amazon.com/singlesignon/latest/userguide/enable-mfa.html)
+- [Add groups to the Identity Center directory](https://docs.aws.amazon.com/singlesignon/latest/userguide/addgroups.html)
+- [Logging IAM Identity Center API calls with CloudTrail](https://docs.aws.amazon.com/singlesignon/latest/userguide/logging-using-cloudtrail.html)
+- [Temporary elevated access management (TEAM) for IAM Identity Center](https://aws-samples.github.io/iam-identity-center-team/)
+- [Service control policies (they don't apply to the management account)](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html)
+- [Creating a CloudTrail trail](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-create-and-update-a-trail.html)
+- [Amazon S3 bucket policy for CloudTrail](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/create-s3-bucket-policy-for-cloudtrail.html)
+- [EventBridge: events from AWS services via CloudTrail](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-service-event-cloudtrail.html)
+- [EventBridge event pattern operators (including wildcard)](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-create-pattern-operators.html)
+- [EventBridge input transformation](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-transform-target-input.html)
+- [Amazon SNS email notifications](https://docs.aws.amazon.com/sns/latest/dg/sns-email-notifications.html)
 
 ### 1.2 Management station credentials: EC2 instance profile
 

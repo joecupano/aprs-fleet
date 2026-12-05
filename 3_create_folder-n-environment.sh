@@ -31,4 +31,6 @@ ENV
 fi
 
 source ./env.sh
-echo "Region: $AWS_REGION  Data bucket: $DATA_BUCKET"
+source lib/common.sh
+require_member_account "$ACCOUNT_ID"
+echo "Account: $ACCOUNT_ID (member of the Organization)  Region: $AWS_REGION  Data bucket: $DATA_BUCKET"
