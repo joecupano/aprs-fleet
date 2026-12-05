@@ -108,7 +108,7 @@ If Greengrass doesn't reconnect with the new certificate, the Pi restores the pr
 
 #### Certificate compromise
 
-1. Run `iotctl rotate revoke <thing> <cert-id>`. This is immediate and irreversible, and the device also loses its tunnel path.
+1. Run `iotctl rotate revoke <thing> <cert-id>`. This is immediate and irreversible, and the device also loses its tunnel path. If the management station is down, a member of `APRSFleetBreakGlass` can revoke the certificate in the AWS console instead ([break-glass](FIRST-TIME-SETUP.md#break-glass-when-the-management-station-is-down)).
 2. Either retire the device (`iotctl retire <thing> --apply --confirm <thing> --skip-drain`), or reflash it and enroll it again with a new token.
 3. Review CloudTrail and the S3 access history for `aprs/thing=<thing>/`.
 
@@ -142,7 +142,9 @@ sudo usermod -aG iot-management alice          # add: alice logs out and back in
 sudo gpasswd -d alice iot-management           # remove: takes effect immediately
 ```
 
-Removing someone is one step. Nothing on the Pis changes, because people never hold device keys or AWS credentials.
+Removing someone is one step. Nothing on the Pis changes, because people never hold device keys, and `iotctl` uses the station's own AWS role, not theirs.
+
+**AWS console access** is separate, and managed in IAM Identity Center by group membership: `APRSFleetOperators` (read-only) and `APRSFleetBreakGlass` (emergency stop only). Nobody keeps `AdministratorAccess` on the fleet account after the setup: members of `APRSFleetAdmins` request it through TEAM, and a member of `APRSFleetApprovers` approves ([FIRST-TIME-SETUP.md, Part 4](FIRST-TIME-SETUP.md#part-4-lock-down-administrator-access)). Even then, the fleet's service control policy keeps deployments, device certificates and tunnels to the management station. Every group-membership change sends an alert email.
 
 ### Audit
 
@@ -211,7 +213,7 @@ journalctl -u iot-fleet-renew-certs.service    # the timer's output
 
 **If a certificate has already expired,** run `iotctl station renew-certs`. An expired Roles Anywhere certificate can still be renewed: the new pair is signed locally by the station's own CA, so no working AWS credentials are needed. AWS must be reachable, though, because the new pair is tested against it before the station switches to it.
 
-**Replacing the Roles Anywhere CA** (not needed within its 10 years) changes what AWS trusts, so it needs step 8 again from the workstation ([FIRST-TIME-SETUP.md, S6](FIRST-TIME-SETUP.md#s6-roles-anywhere-handoff-workstation-then-management-station-rolesanywhere-only)). There is no automated procedure for it.
+**Replacing the Roles Anywhere CA** (not needed within its 10 years) changes what AWS trusts, so it needs step 8 again from the workstation ([FIRST-TIME-SETUP.md, S6](FIRST-TIME-SETUP.md#s6-roles-anywhere-handoff-workstation-then-management-station-rolesanywhere-only)), with administrator access requested through TEAM ([When you need administrator access again](FIRST-TIME-SETUP.md#when-you-need-administrator-access-again)). There is no automated procedure for it.
 
 ### Backup and recovery
 

@@ -17,7 +17,7 @@ EOF
 test_all_policies_render_and_lint() {
   render
   local f
-  for f in thing tes tes-trust data-bucket art-bucket; do
+  for f in thing tes tes-trust data-bucket art-bucket access-readonly access-breakglass fleet-scp; do
     assert_file "$T/p/$f.json"
     python3 -I -m json.tool "$T/p/$f.json" >/dev/null
   done
@@ -160,6 +160,105 @@ EOF
   run_ok python3 -I "$REPO/lib/fleetlib.py" render-policy station-trust-rolesanywhere --out "$T/t.json" \
     --trust-anchor-arn arn:aws:rolesanywhere:us-east-1:111122223333:trust-anchor/00000000-0000-4000-8000-000000000001
   grep -q '"aws:SourceArn"' "$T/t.json"
+}
+
+
+test_people_permission_sets_cannot_change_the_fleet() {
+  render
+  pycheck '
+def acts(doc): return {a for x in doc["Statement"] if x["Effect"] == "Allow" for a in lst(x["Action"])}
+ro, bg = load("access-readonly"), load("access-breakglass")
+# read-only: only verbs that observe
+readverbs = ("Describe", "List", "Get", "Filter", "StartLiveTail", "StartQuery", "StopQuery", "LookupEvents")
+for a in acts(ro):
+    assert a.split(":")[1].startswith(readverbs), a
+# break-glass: exactly the stop actions, plus look-ups
+stop = {a for a in acts(bg) if not a.split(":")[1].startswith(("Describe", "List", "Get"))}
+assert stop == {"iot:UpdateCertificate", "greengrass:CancelDeployment", "iot:CancelJob", "iot:CloseTunnel",
+                "rolesanywhere:DisableTrustAnchor", "rolesanywhere:DisableProfile",
+                "ec2:DisassociateIamInstanceProfile"}, stop
+# neither can deploy, publish, issue, open tunnels, touch IAM or policies
+for doc in (ro, bg):
+    for a in acts(doc):
+        assert not a.startswith(("iam:", "sts:", "sso:", "organizations:")), a
+        assert a not in ("greengrass:CreateDeployment", "greengrass:CreateComponentVersion", "iot:OpenTunnel",
+                         "iot:CreateCertificateFromCsr", "iot:AttachPolicy", "iot:CreatePolicyVersion",
+                         "iot:AddThingToThingGroup", "s3:PutObject"), a
+        assert not a.endswith(":*"), a
+# data access stays inside the APRS prefix; logs inside the fleet log groups
+s = stmts(ro)
+assert s["ReadAprsData"]["Resource"] == "arn:aws:s3:::aprs-sigint-data-111122223333/aprs/*"
+assert s["ReadFleetLogs"]["Resource"] == "arn:aws:logs:us-east-1:111122223333:log-group:/aws/greengrass/*"
+d = stmts(bg)["DetachStationInstanceProfile"]["Condition"]["ArnEquals"]["ec2:InstanceProfile"]
+assert d == "arn:aws:iam::111122223333:instance-profile/APRSFleetStationProfile", d
+'
+  # the generic linter (no allowances) rejects both: the Resource "*" allow-lists are explicit
+  run_fail python3 -I "$REPO/lib/fleetlib.py" check-policy "$T/p/access-readonly.json"
+  run_fail python3 -I "$REPO/lib/fleetlib.py" check-policy "$T/p/access-breakglass.json"
+}
+
+fleetpy_env() { (set -a; . "$REPO/tests/fixtures/env.sh"; python3 -I "$REPO/lib/fleetlib.py" "$@"); }
+
+test_access_alert_patterns() {
+  local k
+  for k in identity-center elevated-session organization root; do fleetpy_env render-alert "$k" --out "$T/$k.json" || fail "render $k"; done
+  python3 -I - "$T" <<'PY'
+import json, sys, os
+L = lambda n: json.load(open(os.path.join(sys.argv[1], n + ".json")))
+ic = L("identity-center")["detail"]
+assert set(ic["eventSource"]) == {"sso.amazonaws.com", "identitystore.amazonaws.com"}
+assert {"CreateAccountAssignment", "PutInlinePolicyToPermissionSet", "CreateGroupMembership"} <= set(ic["eventName"])
+el = L("elevated-session")["detail"]
+w = [x["wildcard"] for x in el["requestParameters"]["roleArn"]]
+assert any("AWSReservedSSO_AdministratorAccess_" in x for x in w) and any("AWSReservedSSO_APRSFleetBreakGlass_" in x for x in w), w
+assert any("AWSReservedSSO_APRSOrgAdministrator_" in x for x in w), w
+assert all(x.startswith("arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/") for x in w), w
+og = L("organization")["detail"]
+assert og["eventSource"] == ["organizations.amazonaws.com"]
+assert {"AttachPolicy", "DetachPolicy", "UpdatePolicy", "RegisterDelegatedAdministrator", "LeaveOrganization"} <= set(og["eventName"])
+rt = L("root")
+assert rt["detail"] == {"userIdentity": {"type": ["Root"]}}
+assert "AWS Console Sign In via CloudTrail" in rt["detail-type"]
+PY
+  fleetpy_env render-policy alert-topic --topic arn:aws:sns:eu-west-1:111122223333:aprs-access-alerts --out "$T/topic.json" || fail "topic"
+  grep -q 'arn:aws:events:eu-west-1:111122223333:rule/aprs-access-\*' "$T/topic.json"
+  ! fleetpy_env render-policy alert-topic --topic arn:aws:sns:eu-west-1:999999999999:aprs-access-alerts >/dev/null 2>&1 \
+    || fail "accepted another account's topic"
+}
+
+test_fleet_scp_lets_only_the_station_start_things() {
+  fleetpy_env render-policy fleet-scp --out "$T/scp.json" || fail "render"
+  python3 -I - "$T/scp.json" <<'PY'
+import json, re, sys
+d = json.load(open(sys.argv[1]))
+assert len(re.sub(r"\s", "", json.dumps(d))) <= 5120, "SCP over the 5,120 character limit"
+s = {x["Sid"]: x for x in d["Statement"]}
+assert all(x["Effect"] == "Deny" for x in d["Statement"]), "an SCP here only denies"
+st = s["OnlyTheStationStartsThingsOnPis"]
+assert st["Condition"] == {"ArnNotLike": {"aws:PrincipalArn": "arn:aws:iam::111122223333:role/APRSFleetStationRole"}}
+assert {"greengrass:CreateDeployment", "greengrass:CreateComponentVersion", "iot:OpenTunnel",
+        "iot:CreateCertificateFromCsr", "iot:AttachPolicy", "iot:AttachThingPrincipal",
+        "iot:AddThingToThingGroup", "iot:CreateJob"} == set(st["Action"]), st["Action"]
+# break-glass must keep working for people while the station is down
+denied = {a for x in d["Statement"] for a in (x["Action"] if isinstance(x["Action"], list) else [x["Action"]])}
+for a in ("iot:UpdateCertificate", "greengrass:CancelDeployment", "iot:CancelJob", "iot:CloseTunnel",
+          "rolesanywhere:DisableTrustAnchor", "rolesanywhere:DisableProfile", "ec2:DisassociateIamInstanceProfile"):
+    assert a not in denied, a
+au = s["OnlyAdministratorsChangeFleetAudit"]
+assert "cloudtrail:StopLogging" in au["Action"] and "events:DeleteRule" in au["Action"]
+assert au["Condition"]["ArnNotLike"]["aws:PrincipalArn"].endswith("AWSReservedSSO_AdministratorAccess_*")
+assert all(":111122223333:" in r for r in au["Resource"]), au["Resource"]
+assert s["StayInTheOrganization"]["Action"] == "organizations:LeaveOrganization"
+PY
+}
+
+test_organization_trail_bucket_policy() {
+  fleetpy_env render-policy trail-bucket --bucket b --trail aprs-org-trail --org-id o-abcdefghij --out "$T/tb.json" || fail "render"
+  grep -q '"arn:aws:s3:::b/AWSLogs/o-abcdefghij/\*"' "$T/tb.json" || fail "org prefix"
+  grep -q '"arn:aws:s3:::b/AWSLogs/111122223333/\*"' "$T/tb.json" || fail "account prefix"
+  ! fleetpy_env render-policy trail-bucket --bucket b --trail t --org-id bogus >/dev/null 2>&1 || fail "accepted a bad org id"
+  fleetpy_env render-policy trail-bucket --bucket b --trail t --out "$T/tb1.json"
+  ! grep -q 'o-' "$T/tb1.json" || fail "org prefix without --org-id"
 }
 
 run_tests

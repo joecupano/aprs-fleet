@@ -15,7 +15,12 @@ Subcommands
   render-recipe --dir D --bucket B [--out O]
                                  substitute the artifact bucket into a recipe
   render-policy KIND [--out O]
-                                 KIND: thing | tes | tes-trust | data-bucket | art-bucket
+                                 KIND: thing | tes | tes-trust | data-bucket | art-bucket |
+                                 station[-trust-*] | access-readonly | access-breakglass |
+                                 trail-bucket --bucket B --trail T [--org-id O] | alert-topic --topic ARN |
+                                 fleet-scp
+  render-alert KIND [--out O]    EventBridge pattern: identity-center | elevated-session |
+                                 organization | root
   check-policy FILE              lint an IAM/IoT policy for over-broad grants
   json-equal A B                 exit 0 if two JSON files are semantically equal
 """
@@ -434,18 +439,225 @@ def art_bucket_policy():
     ]}
 
 
+# --------------------------------------------------------------------------- people (Identity Center)
+# Step 9 attaches these as inline policies of two permission sets. After the
+# setup, nobody keeps AdministratorAccess: operators look (read-only) and a
+# small break-glass group can only STOP things while the station is down.
+# Neither can deploy, issue certificates, open tunnels or touch IAM.
+STATION_PROFILE = "APRSFleetStationProfile"
+
+
+def access_readonly_policy():
+    r = env_req("AWS_REGION", REGION)
+    acct = env_req("ACCOUNT_ID", ACCOUNT)
+    data = env_req("DATA_BUCKET", BUCKET)
+    pol = env_req("DEVICE_POLICY", IAM_NAME)
+    iot = f"arn:aws:iot:{r}:{acct}"
+    gg = f"arn:aws:greengrass:{r}:{acct}"
+    things = f"{iot}:thing/aprs-pi-*"
+    rings = [f"{iot}:thinggroup/APRS-Ring0", f"{iot}:thinggroup/APRS-Ring1"]
+    fleet_logs = f"arn:aws:logs:{r}:{acct}:log-group:/aws/greengrass/*"
+    return {"Version": "2012-10-17", "Statement": [
+        {"Sid": "ViewFleetThings", "Effect": "Allow",
+         "Action": ["iot:DescribeThing", "iot:ListThingPrincipals", "iot:ListThingGroupsForThing"],
+         "Resource": things},
+        {"Sid": "ViewRings", "Effect": "Allow",
+         "Action": ["iot:DescribeThingGroup", "iot:ListThingsInThingGroup"], "Resource": rings},
+        {"Sid": "ViewCertificates", "Effect": "Allow",
+         "Action": ["iot:DescribeCertificate", "iot:ListPrincipalThings", "iot:ListAttachedPolicies"],
+         "Resource": f"{iot}:cert/*"},
+        {"Sid": "ViewDevicePolicy", "Effect": "Allow", "Action": ["iot:GetPolicy", "iot:ListPolicyVersions"],
+         "Resource": f"{iot}:policy/{pol}"},
+        {"Sid": "ViewTunnels", "Effect": "Allow", "Action": "iot:DescribeTunnel", "Resource": f"{iot}:tunnel/*"},
+        {"Sid": "ViewCoreDevices", "Effect": "Allow",
+         "Action": ["greengrass:GetCoreDevice", "greengrass:ListEffectiveDeployments",
+                    "greengrass:ListInstalledComponents"],
+         "Resource": f"{gg}:coreDevices:aprs-pi-*"},
+        {"Sid": "ViewDeployments", "Effect": "Allow", "Action": "greengrass:GetDeployment",
+         "Resource": f"{gg}:deployments:*"},
+        {"Sid": "ViewComponents", "Effect": "Allow",
+         "Action": ["greengrass:DescribeComponent", "greengrass:ListComponentVersions"],
+         "Resource": [f"{gg}:components:com.ne2z.aprs.*", f"{gg}:components:aws.greengrass.*",
+                      f"arn:aws:greengrass:{r}:aws:components:aws.greengrass.*"]},
+        {"Sid": "FindLogGroups", "Effect": "Allow", "Action": "logs:DescribeLogGroups",
+         "Resource": f"arn:aws:logs:{r}:{acct}:log-group:*"},
+        {"Sid": "ReadFleetLogs", "Effect": "Allow",
+         "Action": ["logs:DescribeLogStreams", "logs:GetLogEvents", "logs:FilterLogEvents",
+                    "logs:StartLiveTail", "logs:StartQuery"],
+         "Resource": fleet_logs},
+        {"Sid": "ReadAprsData", "Effect": "Allow", "Action": "s3:GetObject",
+         "Resource": f"arn:aws:s3:::{data}/aprs/*"},
+        {"Sid": "ListAprsData", "Effect": "Allow", "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+         "Resource": f"arn:aws:s3:::{data}"},
+        {"Sid": "ListWithoutResourceScope", "Effect": "Allow",
+         "Action": sorted(ACCESS_READONLY_WILDCARD_OK), "Resource": "*"},
+    ]}
+
+
+def access_breakglass_policy():
+    r = env_req("AWS_REGION", REGION)
+    acct = env_req("ACCOUNT_ID", ACCOUNT)
+    iot = f"arn:aws:iot:{r}:{acct}"
+    gg = f"arn:aws:greengrass:{r}:{acct}"
+    things = f"{iot}:thing/aprs-pi-*"
+    rings = [f"{iot}:thinggroup/APRS-Ring0", f"{iot}:thinggroup/APRS-Ring1"]
+    return {"Version": "2012-10-17", "Statement": [
+        # UpdateCertificate can't be limited to INACTIVE/REVOKED by IAM; it can also
+        # reactivate an INACTIVE certificate. Every use alerts (step 9).
+        {"Sid": "DeactivateOrRevokeCertificates", "Effect": "Allow",
+         "Action": ["iot:UpdateCertificate", "iot:DescribeCertificate", "iot:ListPrincipalThings"],
+         "Resource": f"{iot}:cert/*"},
+        {"Sid": "FindFleetCertificates", "Effect": "Allow",
+         "Action": ["iot:ListThingPrincipals", "iot:ListThingsInThingGroup"], "Resource": rings + [things]},
+        {"Sid": "CancelRingDeployments", "Effect": "Allow",
+         "Action": ["greengrass:CancelDeployment", "greengrass:GetDeployment"],
+         "Resource": rings + [f"{gg}:deployments:*"]},
+        {"Sid": "CancelDeploymentJobs", "Effect": "Allow", "Action": ["iot:CancelJob", "iot:DescribeJob"],
+         "Resource": rings + [f"{iot}:job/*"]},
+        {"Sid": "CloseTunnels", "Effect": "Allow", "Action": ["iot:CloseTunnel", "iot:DescribeTunnel"],
+         "Resource": f"{iot}:tunnel/*"},
+        {"Sid": "DisableStationRolesAnywhere", "Effect": "Allow",
+         "Action": ["rolesanywhere:DisableTrustAnchor", "rolesanywhere:DisableProfile",
+                    "rolesanywhere:GetTrustAnchor", "rolesanywhere:GetProfile"],
+         "Resource": [f"arn:aws:rolesanywhere:{r}:{acct}:trust-anchor/*",
+                      f"arn:aws:rolesanywhere:{r}:{acct}:profile/*"]},
+        {"Sid": "DetachStationInstanceProfile", "Effect": "Allow",
+         "Action": "ec2:DisassociateIamInstanceProfile", "Resource": f"arn:aws:ec2:{r}:{acct}:instance/*",
+         "Condition": {"ArnEquals": {"ec2:InstanceProfile": f"arn:aws:iam::{acct}:instance-profile/{STATION_PROFILE}"}}},
+        {"Sid": "ListWithoutResourceScope", "Effect": "Allow",
+         "Action": sorted(ACCESS_BREAKGLASS_WILDCARD_OK), "Resource": "*"},
+    ]}
+
+
+def trail_bucket_policy(bucket, trail, org_id=None):
+    """Bucket policy for a CloudTrail trail in ACCOUNT_ID. With org_id: an
+    organization trail, which also writes under AWSLogs/<org id>/."""
+    r = env_req("AWS_REGION", REGION)
+    acct = env_req("ACCOUNT_ID", ACCOUNT)
+    if org_id is not None and not re.match(r"^o-[a-z0-9]{10,32}$", org_id):
+        fail(f"invalid organization id {org_id!r}")
+    src = {"StringEquals": {"aws:SourceArn": f"arn:aws:cloudtrail:{r}:{acct}:trail/{trail}"}}
+    prefixes = [f"arn:aws:s3:::{bucket}/AWSLogs/{acct}/*"]
+    if org_id:
+        prefixes.append(f"arn:aws:s3:::{bucket}/AWSLogs/{org_id}/*")
+    return {"Version": "2012-10-17", "Statement": [
+        deny_insecure(bucket),
+        {"Sid": "CloudTrailAclCheck", "Effect": "Allow", "Principal": {"Service": "cloudtrail.amazonaws.com"},
+         "Action": "s3:GetBucketAcl", "Resource": f"arn:aws:s3:::{bucket}", "Condition": src},
+        {"Sid": "CloudTrailWrite", "Effect": "Allow", "Principal": {"Service": "cloudtrail.amazonaws.com"},
+         "Action": "s3:PutObject", "Resource": prefixes if org_id else prefixes[0],
+         "Condition": {"StringEquals": {"s3:x-amz-acl": "bucket-owner-full-control",
+                                        "aws:SourceArn": src["StringEquals"]["aws:SourceArn"]}}},
+    ]}
+
+
+def alert_topic_policy(topic):
+    acct = env_req("ACCOUNT_ID", ACCOUNT)
+    m = re.match(r"^arn:aws[a-z-]*:sns:([a-z0-9-]+):([0-9]{12}):aprs-access-alerts$", topic or "")
+    if not m or m.group(2) != acct:
+        fail("alert-topic needs --topic <arn of aprs-access-alerts in this account>")
+    return {"Version": "2012-10-17", "Statement": [
+        {"Sid": "AccountOwner", "Effect": "Allow", "Principal": {"AWS": f"arn:aws:iam::{acct}:root"},
+         "Action": ["sns:GetTopicAttributes", "sns:SetTopicAttributes", "sns:Subscribe",
+                    "sns:ListSubscriptionsByTopic", "sns:Publish", "sns:DeleteTopic"], "Resource": topic},
+        {"Sid": "FleetAccessAlertRules", "Effect": "Allow", "Principal": {"Service": "events.amazonaws.com"},
+         "Action": "sns:Publish", "Resource": topic,
+         "Condition": {"ArnLike": {"aws:SourceArn": f"arn:aws:events:{m.group(1)}:{acct}:rule/aprs-access-*"}}},
+    ]}
+
+
+# Service control policy for the fleet MEMBER account (org/setup-org.sh). SCPs
+# don't apply to an Organization's management account, which is why the fleet
+# lives in a member account. Two rules:
+#   1. only the station role may START anything on the Pis: deployments,
+#      component versions, jobs, tunnels, certificates, policy and ring changes.
+#      Break-glass actions (cancel, deactivate, close, disable) stay possible.
+#   2. only an AdministratorAccess session (granted through TEAM) may change the
+#      fleet account's trail and access alerts.
+SCP_STATION_ONLY = ["greengrass:CreateDeployment", "greengrass:CreateComponentVersion", "iot:CreateJob",
+                    "iot:OpenTunnel", "iot:CreateCertificateFromCsr", "iot:AttachPolicy",
+                    "iot:AttachThingPrincipal", "iot:AddThingToThingGroup"]
+
+
+def fleet_scp():
+    acct = env_req("ACCOUNT_ID", ACCOUNT)
+    station = f"arn:aws:iam::{acct}:role/APRSFleetStationRole"
+    admin = f"arn:aws:iam::{acct}:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_AdministratorAccess_*"
+    return {"Version": "2012-10-17", "Statement": [
+        {"Sid": "OnlyTheStationStartsThingsOnPis", "Effect": "Deny", "Action": SCP_STATION_ONLY,
+         "Resource": "*", "Condition": {"ArnNotLike": {"aws:PrincipalArn": station}}},
+        {"Sid": "OnlyAdministratorsChangeFleetAudit", "Effect": "Deny",
+         "Action": ["cloudtrail:StopLogging", "cloudtrail:DeleteTrail", "cloudtrail:UpdateTrail",
+                    "cloudtrail:PutEventSelectors", "events:DeleteRule", "events:DisableRule",
+                    "events:PutRule", "events:PutTargets", "events:RemoveTargets",
+                    "sns:DeleteTopic", "sns:SetTopicAttributes", "sns:Unsubscribe"],
+         "Resource": [f"arn:aws:cloudtrail:*:{acct}:trail/aprs-account-trail",
+                      f"arn:aws:events:*:{acct}:rule/aprs-access-*",
+                      f"arn:aws:sns:*:{acct}:aprs-access-alerts"],
+         "Condition": {"ArnNotLike": {"aws:PrincipalArn": admin}}},
+        {"Sid": "StayInTheOrganization", "Effect": "Deny", "Action": "organizations:LeaveOrganization",
+         "Resource": "*"},
+    ]}
+
+
+# EventBridge patterns for the access alerts (CloudTrail management events).
+# Sessions that alert (elevated-session): the fleet's administrator set (granted
+# through TEAM), break-glass, and the management account's own administrator set.
+ADMIN_SETS = ["AdministratorAccess", "APRSFleetBreakGlass", "APRSOrgAdministrator"]
+
+
+def alert_pattern(kind):
+    acct = env_req("ACCOUNT_ID", ACCOUNT)
+    api = "AWS API Call via CloudTrail"
+    if kind == "identity-center":
+        return {"detail-type": [api], "detail": {
+            "eventSource": ["sso.amazonaws.com", "identitystore.amazonaws.com"],
+            "eventName": ["CreateAccountAssignment", "DeleteAccountAssignment",
+                          "CreatePermissionSet", "UpdatePermissionSet", "DeletePermissionSet",
+                          "PutInlinePolicyToPermissionSet", "DeleteInlinePolicyFromPermissionSet",
+                          "AttachManagedPolicyToPermissionSet", "DetachManagedPolicyFromPermissionSet",
+                          "AttachCustomerManagedPolicyReferenceToPermissionSet",
+                          "PutPermissionsBoundaryToPermissionSet",
+                          "CreateGroupMembership", "DeleteGroupMembership"]}}
+    if kind == "elevated-session":
+        return {"detail-type": [api], "detail": {
+            "eventSource": ["sts.amazonaws.com"], "eventName": ["AssumeRoleWithSAML"],
+            "requestParameters": {"roleArn": [
+                {"wildcard": f"arn:aws:iam::{acct}:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_{s}_*"}
+                for s in ADMIN_SETS]}}}
+    if kind == "organization":
+        return {"detail-type": [api], "detail": {
+            "eventSource": ["organizations.amazonaws.com"],
+            "eventName": ["CreatePolicy", "UpdatePolicy", "DeletePolicy", "AttachPolicy", "DetachPolicy",
+                          "EnablePolicyType", "DisablePolicyType", "RegisterDelegatedAdministrator",
+                          "DeregisterDelegatedAdministrator", "MoveAccount",
+                          "RemoveAccountFromOrganization", "LeaveOrganization"]}}
+    if kind == "root":
+        return {"detail-type": [api, "AWS Console Sign In via CloudTrail"],
+                "detail": {"userIdentity": {"type": ["Root"]}}}
+    fail(f"unknown alert {kind}")
+
+
+def cmd_render_alert(a):
+    write_json(alert_pattern(a.kind), a.out)
+
+
 def cmd_render_policy(a):
     kinds = {"thing": thing_policy, "tes": tes_policy, "tes-trust": tes_trust, "station": station_policy,
              "station-trust-ec2": lambda: station_trust("ec2"),
              "station-trust-rolesanywhere": lambda: station_trust("rolesanywhere", a.trust_anchor_arn or ""),
-             "data-bucket": data_bucket_policy, "art-bucket": art_bucket_policy}
+             "data-bucket": data_bucket_policy, "art-bucket": art_bucket_policy,
+             "access-readonly": access_readonly_policy, "access-breakglass": access_breakglass_policy,
+             "alert-topic": lambda: alert_topic_policy(a.topic), "fleet-scp": fleet_scp,
+             "trail-bucket": lambda: trail_bucket_policy(a.bucket or fail("trail-bucket needs --bucket"),
+                                                          a.trail or fail("trail-bucket needs --trail"), a.org_id)}
     doc = kinds[a.kind]()
     if a.kind == "thing":
         size = len(re.sub(r"\s", "", json.dumps(doc)))
         if size > IOT_POLICY_MAX:
             fail(f"IoT policy is {size} characters without whitespace; AWS allows {IOT_POLICY_MAX}")
     if not a.kind.endswith("trust") and "trust-" not in a.kind:
-        problems = lint_policy(doc, STATION_WILDCARD_OK if a.kind == "station" else frozenset())
+        problems = lint_policy(doc, WILDCARD_OK_BY_KIND.get(a.kind, frozenset()))
         if problems:
             fail("; ".join(problems))
     write_json(doc, a.out)
@@ -461,6 +673,19 @@ STATION_WILDCARD_OK = {
     "greengrass:ListCoreDevices", "greengrass:ListComponents", "greengrass:ListDeployments",
     "iot:ListTunnels", "iot:ListThingGroups",
 }
+# Permission sets for people: list/query actions with no resource-level permissions
+ACCESS_READONLY_WILDCARD_OK = {
+    "iot:ListThings", "iot:ListThingGroups", "iot:ListCertificates", "iot:ListTunnels", "iot:ListPolicies",
+    "greengrass:ListCoreDevices", "greengrass:ListDeployments", "greengrass:ListComponents",
+    "logs:GetQueryResults", "logs:StopQuery", "logs:DescribeQueries",
+    "s3:ListAllMyBuckets", "cloudtrail:LookupEvents",
+}
+ACCESS_BREAKGLASS_WILDCARD_OK = {
+    "iot:ListThings", "iot:ListCertificates", "iot:ListTunnels", "greengrass:ListDeployments",
+    "rolesanywhere:ListTrustAnchors", "rolesanywhere:ListProfiles", "ec2:DescribeIamInstanceProfileAssociations",
+}
+WILDCARD_OK_BY_KIND = {"station": STATION_WILDCARD_OK, "access-readonly": ACCESS_READONLY_WILDCARD_OK,
+                       "access-breakglass": ACCESS_BREAKGLASS_WILDCARD_OK}
 
 
 def lint_policy(doc, extra_ok=frozenset()):
@@ -516,10 +741,15 @@ def main():
     s.add_argument("--bucket", required=True); s.add_argument("--out"); s.set_defaults(fn=cmd_render_recipe)
     s = sub.add_parser("render-policy")
     s.add_argument("kind", choices=["thing", "tes", "tes-trust", "data-bucket", "art-bucket", "station",
-                                    "station-trust-ec2", "station-trust-rolesanywhere"])
+                                    "station-trust-ec2", "station-trust-rolesanywhere",
+                                    "access-readonly", "access-breakglass", "trail-bucket", "alert-topic",
+                                    "fleet-scp"])
     s.add_argument("--trust-anchor-arn")
+    s.add_argument("--bucket"); s.add_argument("--trail"); s.add_argument("--topic"); s.add_argument("--org-id")
     s.add_argument("--out")
     s.set_defaults(fn=cmd_render_policy)
+    s = sub.add_parser("render-alert"); s.add_argument("kind", choices=["identity-center", "elevated-session", "organization", "root"])
+    s.add_argument("--out"); s.set_defaults(fn=cmd_render_alert)
     s = sub.add_parser("check-policy"); s.add_argument("file"); s.add_argument("--station", action="store_true")
     s.set_defaults(fn=cmd_check_policy)
     s = sub.add_parser("json-equal"); s.add_argument("a"); s.add_argument("b"); s.set_defaults(fn=cmd_json_equal)

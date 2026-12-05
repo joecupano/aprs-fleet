@@ -1,6 +1,6 @@
 # Quick start
 
-The steps alone, for readers who already know AWS, IAM Identity Center and Linux server administration. Each step names the machine it runs on. For explanations, the security model and the details of every script, see [FIRST-TIME-SETUP.md](FIRST-TIME-SETUP.md) (Parts 1–3) and [DEVICE-SETUP.md](DEVICE-SETUP.md) (Part 4).
+The steps alone, for readers who already know AWS Organizations, IAM Identity Center and Linux server administration. Each step names the machine it runs on. For explanations, the security model and the details of every script, see [FIRST-TIME-SETUP.md](FIRST-TIME-SETUP.md) (Parts 1–3) and [DEVICE-SETUP.md](DEVICE-SETUP.md) (Part 4).
 
 **Two paths.** The steps depend on where the management station runs:
 
@@ -11,7 +11,14 @@ The steps alone, for readers who already know AWS, IAM Identity Center and Linux
 
 - **Workstation:** Ubuntu 24.04 (WSL2 works), a browser, and SSH access to the management station.
 - **Management station:** a fresh, dedicated Ubuntu Server 24.04 host with outbound HTTPS to AWS. The Pis must reach it on TCP 443, 8443, 8883 and 8884 and UDP 53 and 123. Allow these only from the Pi networks.
-- **AWS:** IAM Identity Center enabled as an **organization instance**, with a user assigned to the account through an `AdministratorAccess` permission set. Have the AWS access portal URL and the Identity Center region ready. If it isn't set up yet, see [Step 2 prerequisites](FIRST-TIME-SETUP.md#step-2-2_configure_credentialssh).
+- **AWS console, before anything else**, in the account that becomes the Organization's management account ([Step 2 prerequisites](FIRST-TIME-SETUP.md#step-2-2_configure_credentialssh-then-2_configure_credentialssh---org)):
+  1. Root user: MFA on, no access keys.
+  2. An AWS Organization (all features) with two new member accounts: the **fleet account** (for example `aprs-fleet`) and the **TEAM account** (for example `aprs-team`). Root MFA on each.
+  3. IAM Identity Center enabled as an **organization instance**, with MFA required at every sign-in.
+  4. Groups (exact names), with users added: `APRSFleetAdmins`, `APRSFleetApprovers` (different people from the admins), `APRSFleetOperators`, `APRSFleetBreakGlass`, `APRSOrgAdmins`, `TEAMAdmins`, `TEAMAuditors`.
+  5. Permission set `AdministratorAccess` (4-hour sessions), assigned to the **group** `APRSFleetAdmins` on the **fleet account** only.
+  6. Permission set `APRSOrgAdministrator` (the AdministratorAccess policy, 1-hour sessions), assigned to `APRSOrgAdmins` on the **management account**. Never assign `AdministratorAccess` there: TEAM couldn't manage it.
+  7. The AWS access portal URL and the Identity Center region at hand.
 
 ## Part 1: Administrator workstation
 
@@ -39,14 +46,20 @@ Run these from the checkout. Never run them on the management station; the scrip
 
 ```bash
 ./1_install_aws-cli.sh                         # AWS CLI v2
-./2_configure_credentials.sh                   # SSO profile "aprs"; add --use-device-code if there's no local browser
+./2_configure_credentials.sh                   # profile "aprs": fleet account, AdministratorAccess
+./2_configure_credentials.sh --org             # profile "aprs-org": management account, APRSOrgAdministrator
+                                               # (add --use-device-code to either if there's no local browser)
 export AWS_REGION=us-east-1                    # optional; this is the default
-./3_create_folder-n-environment.sh             # writes env.sh
+./3_create_folder-n-environment.sh             # writes env.sh; refuses the management account
+org/setup-org.sh --alert-email <address>       # management account: permission sets, SCP, org trail, alerts
 ./4_create_s3-buckets-n-policy.sh              # data and artifact buckets
 ./5_create-token-exchange-role-n-alias.sh      # device role and role alias
 ./6_create_iot-core-device-policy.sh           # APRSCoreDevicePolicy
 ./7_create_iot-deployment-groups.sh            # APRS-Ring0, APRS-Ring1
+./9_create_access-controls.sh --alert-email <address>   # fleet account: session and root alerts
 ```
+
+Don't `export AWS_PROFILE=aprs-org`; `org/setup-org.sh` passes the profile itself. Confirm the subscription emails that `org/setup-org.sh` and step 9 trigger, one per region and account. Neither needs the management station, so run them now and the alerts are working while you build the station. From `org/setup-org.sh` on, the service control policy `APRSFleetGuardrails` lets only `APRSFleetStationRole` deploy, issue device certificates or open tunnels in the fleet account.
 
 **EC2 only:**
 
@@ -58,7 +71,7 @@ Then attach the instance profile `APRSFleetStationProfile` to the management sta
 
 **On-premises VM:** skip step 8 for now. It runs in M5.
 
-When the SSO session expires (`Token has expired`), run `aws sso login --profile aprs`, adding `--use-device-code` if there's no local browser. Steps 3 to 8 are safe to re-run.
+When the SSO session expires (`Token has expired`), run `aws sso login --profile aprs` (or `aprs-org`), adding `--use-device-code` if there's no local browser. Steps 3 to 9 and `org/setup-org.sh` are safe to re-run.
 
 ## Part 3: Management station
 
@@ -130,6 +143,18 @@ sudo usermod -aG iot-management <admin>        # once for each administrator
 # that administrator logs out and back in, then runs:
 iotctl endpoints                               # first AWS call; confirms the station's credentials work
 ```
+
+### M7. Replace standing administrator access with TEAM
+
+Once `iotctl endpoints` works ([FIRST-TIME-SETUP.md, Part 4](FIRST-TIME-SETUP.md#part-4-lock-down-administrator-access)):
+
+1. **Deploy TEAM into the TEAM account**, following its [prerequisites](https://aws-samples.github.io/iam-identity-center-team/docs/deployment/prerequisites.html) and [deployment process](https://aws-samples.github.io/iam-identity-center-team/docs/deployment/deployment_process.html). Admin and auditor groups: `TEAMAdmins`, `TEAMAuditors`.
+2. **In TEAM** ([admin guide](https://aws-samples.github.io/iam-identity-center-team/docs/guides/admin.html)): an eligibility policy for group `APRSFleetAdmins` → fleet account → `AdministratorAccess`, short max duration, approval required; an approver policy for the fleet account → `APRSFleetApprovers`.
+3. **Test it:** request, approve, sign in, see the `aprs-access-elevated-session` alert, end the request.
+4. **Identity Center console:** set `AdministratorAccess` to 1-hour sessions, then remove its assignment to `APRSFleetAdmins` on the fleet account.
+5. Check: a `DeleteAccountAssignment` alert email arrives, and `iotctl endpoints` still works.
+
+From then on, administrator access to the fleet account comes only through an approved TEAM request. Organization-level changes (`org/setup-org.sh`, the SCP, TEAM itself) use `APRSOrgAdministrator`, which TEAM can't grant. Every session alerts.
 
 ## Part 4: Build the Pi image (workstation)
 
