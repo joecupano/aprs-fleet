@@ -64,18 +64,17 @@ Build the image from the bundle one of two ways. Both apply the same bundle, so 
 #### Default: apply the bundle on a build Pi
 
 1. **Workstation:** flash Raspberry Pi OS Lite 64-bit (Bookworm) onto the build Pi's card with Raspberry Pi Imager. In Imager's settings, create a user and turn on SSH so you can reach the build Pi; `host-prep.sh` locks that user later. Boot the build Pi with internet access and copy the bundle to it: `scp aprs-image-bundle.tar <user>@<build-pi>:`.
-2. **Build Pi:**
+2. **Build Pi:** apply the baseline, remove per-device identity and shut down, all in **one** `sudo` command:
    ```bash
    tar -xf aprs-image-bundle.tar && cd bundle && sha256sum -c SHA256SUMS
-   sudo bash host-prep.sh apply --station-conf station.conf --station-ca station-ca.pem \
-     --station-key station-key.pub --greengrass greengrass
+   sudo sh -c 'bash host-prep.sh apply --station-conf station.conf --station-ca station-ca.pem \
+       --station-key station-key.pub --greengrass greengrass \
+     && rm -f /etc/ssh/ssh_host_* && truncate -s0 /etc/machine-id && poweroff'
    ```
-   This creates `iot-manager` and locks every other login account, including the one Raspberry Pi Imager created. It also installs the firewall and Greengrass nucleus lite, and enables first-boot enrollment.
-3. **Build Pi:** remove per-device identity and shut down. Don't boot the card again after this, or it gets a new identity and you have to repeat this step:
-   ```bash
-   sudo rm -f /etc/ssh/ssh_host_* && sudo truncate -s0 /etc/machine-id && sudo poweroff
-   ```
-4. **Workstation:** put the build Pi's card in the reader and copy it to an image file. Raspberry Pi Imager can write cards but can't read them, so use `dd`:
+   - `host-prep.sh apply` creates `iot-manager`, installs the firewall and Greengrass nucleus lite, and enables first-boot enrollment. It also **locks and expires every other login account, including the one Raspberry Pi Imager created, and removes it from `sudo`**. From then on your account can't use `sudo` or log in again, which is why the cleanup has to run in the same command.
+   - Your SSH session drops when the Pi powers off. Don't boot the card again, or it gets a new identity and you have to rebuild it.
+   - If `apply` fails partway, your account may already be locked. Reflash the build card and start again.
+3. **Workstation:** put the build Pi's card in the reader and copy it to an image file. Raspberry Pi Imager can write cards but can't read them, so use `dd`:
    ```bash
    lsblk -o NAME,SIZE,MODEL,MOUNTPOINTS            # find the card, e.g. sdb; check the size so you don't pick a system disk
    sudo umount /dev/sdX?* 2>/dev/null || true      # unmount its partitions (bootfs, rootfs)
@@ -84,7 +83,7 @@ Build the image from the bundle one of two ways. Both apply the same bundle, so 
    ```
    Replace `sdX` with the card's device name. The image is as large as the card, so a small build card (8–16 GB) keeps it small. It works on any receiver card of the same size or larger.
    - **WSL2:** WSL2 can't see the card reader. Read the card on Windows with a tool that can read cards, such as Win32 Disk Imager (**Read**).
-5. Record the bundle's SHA-256 (`sha256sum aprs-image-bundle.tar`) with the image. `iotctl patch detect <thing>` later reports which baseline each device runs.
+4. Record the bundle's SHA-256 (`sha256sum aprs-image-bundle.tar`) with the image. `iotctl patch detect <thing>` later reports which baseline each device runs.
 
 #### Optional: reproducible build with pi-gen
 

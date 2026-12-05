@@ -42,7 +42,7 @@ Run this only when an AWS sandbox account, a sandbox management station and two 
 1. [First-time setup](FIRST-TIME-SETUP.md) Part 2 (AWS steps 1–8) in the sandbox account.
 2. First-time setup Part 3: install the management station and run `iotctl endpoints`. Add one administrator, `alice`. Create a second account, `bob`, but do not add it to `iot-management`.
 3. Build two images ([DEVICE-SETUP.md](DEVICE-SETUP.md)): Pi A from the build-Pi path, Pi B from pi-gen.
-4. `iotctl release prepare r1`, then `publish-release r1`.
+4. `iotctl release prepare r1 --mycall N0CALL-10` (a synthetic callsign), then `iotctl release publish-release r1`.
 
 | # | Action | Expected |
 |---|---|---|

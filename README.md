@@ -2,7 +2,7 @@
 
 A fleet of Raspberry Pi APRS receivers managed with **AWS IoT Greengrass nucleus lite**. Each Pi listens on 144.390 MHz with an RTL-SDR dongle, decodes packets with Direwolf, and uploads daily CSV logs to Amazon S3.
 
-A single **management station** is the control point and the Pis' only trusted peer. Administrators log in to their own accounts on the management station and run `iotctl`. People never hold AWS credentials or device keys.
+A single **management station** is the control point and the Pis' only trusted peer. Administrators log in to their own accounts on the management station and run `iotctl`. Apart from a short-lived sign-in for the one-time AWS setup, people never hold AWS credentials or device keys.
 
 ## How it works
 
@@ -66,6 +66,7 @@ New to the project? Start with [docs/FIRST-TIME-SETUP.md](docs/FIRST-TIME-SETUP.
 ```
 aprs-fleet/
 ├── 1_…sh through 8_…sh           # AWS setup (one-time, on the administrator workstation)
+├── bin/                      # prebuilt localproxy and aws_signing_helper (Ubuntu 24.04 x86-64), installed by station/install.sh
 ├── station/
 │   ├── install.sh            # installs/updates the management station (root)
 │   ├── iotctl                # the administration command (runs as iot-manager)
