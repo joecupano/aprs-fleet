@@ -704,7 +704,7 @@ install_greengrass() {   # install_greengrass <dir with artifacts.lock, .deb, Am
   deb="$(kv "$lock" GREENGRASS_LITE_DEB)"; sha="$(kv "$lock" GREENGRASS_LITE_SHA256)"
   pkg="$(kv "$lock" GREENGRASS_LITE_PACKAGE)"; ver="$(kv "$lock" GREENGRASS_LITE_VERSION)"
   [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$pkg" =~ ^[a-z0-9][a-z0-9+.-]+$ && "$sha" =~ ^[0-9a-f]{64}$ && "$deb" =~ ^[A-Za-z0-9._+-]+\.deb$ ]] \
-    || die "artifacts.lock is not pinned (run: iotctl image pin-greengrass)"
+    || die "artifacts.lock is not pinned (run on the workstation: workstation/image.sh pin-greengrass)"
   [ "$(sha256sum "$d/$deb" | cut -c1-64)" = "$sha" ] || die "sha256 mismatch for $deb"
   [ "$(sha256sum "$d/AmazonRootCA1.pem" | cut -c1-64)" = "$(kv "$lock" AMAZON_ROOT_CA1_SHA256)" ] || die "sha256 mismatch for AmazonRootCA1.pem"
   install -d -m 0755 "$ROOT$GG_DIR" "$ROOT$CONF_DIR"

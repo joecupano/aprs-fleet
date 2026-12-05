@@ -12,6 +12,9 @@
 #   /var/log/iot-fleet/audit.log   per-person audit trail (iotctl)
 #   /etc/iot-fleet           station.env, MQTT broker files, station-ca.pem and
 #                            rolesanywhere-ca.pem (public)
+#   /etc/iot-fleet/public    what Pi images need from the station, all public:
+#                            station-ca.pem, station-key.pub, station.conf,
+#                            host-prep.sha256 (fetched by workstation/image.sh)
 #   /etc/iot-fleet/private   the two CA keys (root only, 0700)
 #   /usr/local/bin/iotctl    what people run: sudo -u iot-manager .../iotctl
 # Configures mosquitto (enrollment, MQTT/TLS), nginx stream (TLS pass-through
@@ -167,6 +170,20 @@ render() { slib render "$1" --env "$ROOT$ETC/station.env" > "$2.tmp" && chmod "$
 if [ "$nopw" = 1 ] && ! grep -q '^SUDO_NOPASSWD=' "$ROOT$ETC/station.env"; then echo "SUDO_NOPASSWD=1" >> "$ROOT$ETC/station.env"; fi
 install -d -m 0755 "$ROOT/etc/mosquitto/conf.d" "$ROOT/etc/nginx/streams-enabled" "$ROOT/etc/dnsmasq.d" \
   "$ROOT/etc/chrony/conf.d" "$ROOT/etc/sudoers.d" "$ROOT/etc/systemd/system" "$ROOT/usr/local/bin"
+
+# ---- public identity for Pi images. The station builds no images: the
+# administrator's workstation fetches these (public, read-only) files with
+# workstation/image.sh bundle. Re-published on every run, so a changed key,
+# CA or address shows up here after install.sh.
+PUB="$ROOT$ETC/public"
+no_link "$PUB"; install -d -m 0755 "$PUB"
+install -m 0644 "$ROOT$ETC/station-ca.pem" "$PUB/station-ca.pem"
+install -m 0644 "$ROOT$STATE/ssh/id_ed25519.pub" "$PUB/station-key.pub"
+render pi-station-conf "$PUB/station.conf" 0644
+(cd "$SRC/device" && sha256sum host-prep.sh) > "$PUB/host-prep.sha256.tmp" && chmod 0644 "$PUB/host-prep.sha256.tmp" \
+  && mv -f "$PUB/host-prep.sha256.tmp" "$PUB/host-prep.sha256"
+own -R root:root "$PUB"
+
 render mosquitto     "$ROOT/etc/mosquitto/conf.d/iot-fleet.conf" 0644
 render mosquitto-acl "$ROOT$ETC/mqtt/acl" 0644
 render nginx         "$ROOT/etc/nginx/streams-enabled/iot-fleet.conf" 0644

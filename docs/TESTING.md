@@ -25,6 +25,7 @@ This runs, without AWS, network or Pi:
 | `tests/test_enroll.sh` | queue approval, collisions, retries |
 | `tests/test_policies.sh` | device and management station policy scope |
 | `tests/test_host_prep.sh` | Pi baseline, image stage |
+| `tests/test_image.sh` | image inputs on the workstation: the station's published public identity, Greengrass pin, bundle checks (baseline match, bad station files), pi-gen hand-off, refusal on the management station |
 | `tests/test_station.sh` | management station install, `iotctl` identity and audit |
 | `tests/test_certs.sh` | management station certificates: renewal, the try-before-switch step, root-only CA keys, migration from the older layout |
 | `tests/test_lifecycle.sh` | patch, rotate, retire over a faked tunnel |

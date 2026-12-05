@@ -15,7 +15,6 @@
 #   iotctl tunnel ssh <thing> | list [<thing>] | close <tunnel-id>
 #   iotctl status <thing> | data <thing> | health <thing>
 #   iotctl endpoints                 look up the IoT endpoints (after AWS bootstrap)
-#   iotctl image pin-greengrass <version> <deb-url> <sha256> [--package NAME] | bundle
 #   iotctl policy render
 #   iotctl station certs | renew-certs [--force]   management station certificates
 #   iotctl audit [N]                 last N audit entries
@@ -30,7 +29,7 @@ SVC_USER="${IOTCTL_SERVICE_USER:-iot-manager}"
 GROUP=iot-management
 
 die() { echo "iotctl: $*" >&2; exit 1; }
-usage() { sed -n '2,24s/^# \{0,1\}//p' "$0"; exit 2; }
+usage() { sed -n '2,23s/^# \{0,1\}//p' "$0"; exit 2; }
 
 # ---- who is acting
 [ "$(id -un)" = "$SVC_USER" ] || die "run 'iotctl' (it switches to $SVC_USER through sudo); do not call this file directly"
@@ -92,7 +91,6 @@ case "$cmd" in
   tunnel)   run ops tunnel "$@" ;;
   status|data|health) run ops status "$cmd" "$@" ;;
   endpoints) run ops endpoints "$@" ;;
-  image)    run ops image "$@" ;;
   policy)   run ops policy "$@" ;;
   station)
     sub="${1:-}"; shift || true

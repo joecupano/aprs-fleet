@@ -50,6 +50,7 @@ flowchart LR
 | I want to… | Read |
 |---|---|
 | Set everything up for the first time: my workstation, the AWS account and the management station | [docs/FIRST-TIME-SETUP.md](docs/FIRST-TIME-SETUP.md) |
+| Get just the setup steps for the workstation, the management station and the Pi image, without the explanations | [docs/QUICK-START.md](docs/QUICK-START.md) |
 | Understand the security model: keys, certificates, AWS roles and who trusts whom | [docs/FIRST-TIME-SETUP.md, Security model](docs/FIRST-TIME-SETUP.md#security-model) |
 | Build the Pi image and add a new Pi to the fleet | [docs/DEVICE-SETUP.md](docs/DEVICE-SETUP.md) |
 | Look after running Pis and the management station: shell access, OS patches, certificates, retirement, administrators, updates, backup | [docs/DEVICE-MANAGEMENT.md](docs/DEVICE-MANAGEMENT.md) |
@@ -69,12 +70,13 @@ aprs-fleet/
 │   ├── iotctl                # the administration command (runs as iot-manager)
 │   ├── renew-certs.sh        # issues and renews the management station's certificates (root; daily timer)
 │   └── station.env.example   # management station configuration template
-├── ops/                      # what iotctl runs: release, enroll, patch, rotate, retire, tunnel, status, image ...
+├── ops/                      # what iotctl runs: release, enroll, patch, rotate, retire, tunnel, status ...
 ├── lib/                      # shell helpers, fleetlib.py (policies, deployments),
 │                             # enrollsvc.py (tokens, queue, MQTT listener), stationlib.py (management station config)
-├── workstation/              # run on the administrator workstation: write-token.sh, write-tokens.sh (tokens onto SD cards)
+├── workstation/              # run on the administrator workstation: image.sh (Greengrass pin, image bundle),
+│                             # write-token.sh, write-tokens.sh (tokens onto SD cards)
 ├── device/host-prep.sh       # the Pi baseline: account, firewall, sshd, first-boot agent, helpers
-├── image/                    # optional pi-gen build from the management station's image bundle
+├── image/                    # greengrass/artifacts.lock (pinned nucleus lite), optional pi-gen build
 ├── components/               # Greengrass components (Receiver 1.1.0, Uploader 1.1.0)
 ├── deployments/ring.template.json
 ├── pi-setup/aprs_check.sh    # checks to run on a Pi through `iotctl tunnel ssh`
@@ -82,4 +84,4 @@ aprs-fleet/
 └── docs/                     # setup, device and application management, testing, AWS references
 ```
 
-On the management station: code in `/opt/iot-fleet` (read-only), state and secrets in `/var/lib/iot-fleet` (iot-manager only), configuration in `/etc/iot-fleet`, CA keys in `/etc/iot-fleet/private` (root only), audit log in `/var/log/iot-fleet/audit.log`.
+On the management station: code in `/opt/iot-fleet` (read-only), state and secrets in `/var/lib/iot-fleet` (iot-manager only), configuration in `/etc/iot-fleet`, CA keys in `/etc/iot-fleet/private` (root only), public identity for Pi images in `/etc/iot-fleet/public` (fetched by the workstation; the station builds no images), audit log in `/var/log/iot-fleet/audit.log`.

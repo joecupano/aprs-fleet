@@ -45,7 +45,7 @@ The workstation is where you **prepare** things: you set up AWS, build SD-card i
 | Sign in to AWS as an administrator and create the fleet's AWS resources (S3 buckets, IAM roles, IoT policy and groups) | once, at the start | [Part 2](#part-2-aws-services-setup) |
 | Connect over SSH to a fresh Ubuntu 24.04 server or VM and turn it into the management station: copy files to it and run the installer there | once per management station | [Part 3](#part-3-management-station-setup) |
 | Roles Anywhere only: fetch the management station's public CA certificate and register it in AWS | once per management station | [S6](#s6-roles-anywhere-handoff-workstation-then-management-station-rolesanywhere-only) |
-| Build Pi SD-card images: flash a build Pi with Raspberry Pi Imager, or run the optional pi-gen build in Docker | when the Pi baseline or Greengrass changes | [DEVICE-SETUP.md](DEVICE-SETUP.md) |
+| Build Pi SD-card images, start to finish: pin Greengrass, create the image bundle from the management station's public identity (`workstation/image.sh`), then flash a build Pi with Raspberry Pi Imager or run the optional pi-gen build in Docker. The management station takes no part | when the Pi baseline, Greengrass or the management station's key, CA or address changes | [DEVICE-SETUP.md](DEVICE-SETUP.md) |
 | Flash each receiver's SD card and write its one-time enrollment token onto it (`workstation/write-token.sh`, `workstation/write-tokens.sh`) | for each new Pi | [DEVICE-SETUP.md](DEVICE-SETUP.md) |
 | Edit and test this repository's code (`tests/run.sh`) before the management station picks it up | whenever you change code | [TESTING.md](TESTING.md) |
 
@@ -54,6 +54,8 @@ The workstation is where you **prepare** things: you set up AWS, build SD-card i
 - It never connects to a Pi. Pis accept connections only from the management station.
 - It never runs `iotctl` or holds fleet secrets (the management station's keys, enrollment tokens or device certificates).
 - It is never the management station itself. Keep the two machines separate so your personal administrator credentials and the build tools never sit next to the fleet's secrets.
+
+**What the management station never does:** build Pi images or hold image-build tools. It only publishes the public files the image needs (`/etc/iot-fleet/public/`).
 
 ### Workstation requirements
 
@@ -94,7 +96,7 @@ Only these items. The enrollment tokens are the only secrets, and they travel on
 | AWS names from `env.sh` (region, account ID, bucket names, role names) | workstation → management station | typed into `station.env` (S4) |
 | `rolesanywhere-ca.pem` | management station → workstation | Roles Anywhere only. This is a CA *certificate*: a public file that lets AWS check the management station's identity. Its private key never leaves the management station (S6) |
 | `RA_TRUST_ANCHOR_ARN`, `RA_PROFILE_ARN`, `RA_ROLE_ARN` | workstation → management station | Roles Anywhere only. These are AWS resource names, not passwords (S6) |
-| `aprs-image-bundle.tar` | management station → workstation | input to the image build ([DEVICE-SETUP.md](DEVICE-SETUP.md)). It holds only public keys and certificates |
+| the management station's public identity: `/etc/iot-fleet/public/` (`station-ca.pem`, `station-key.pub`, `station.conf`, `host-prep.sha256`) | management station → workstation | copied by `workstation/image.sh bundle` as input to the image build, which happens entirely on the workstation ([DEVICE-SETUP.md](DEVICE-SETUP.md)). All public: no private keys |
 | enrollment tokens | management station → workstation | **secret**, one per SD card. Copied from the `iotctl token create` output and pasted into `workstation/write-token.sh` or `write-tokens.sh` ([DEVICE-SETUP.md](DEVICE-SETUP.md)) |
 
 ---
@@ -364,7 +366,7 @@ sudo station/install.sh --env station.env
 - **`CRED_MODE=ec2`:** this run is complete. Make sure the instance profile from step 8 is attached to the instance, then go to S7.
 - **`CRED_MODE=rolesanywhere`:** this first run installs everything and creates the management station's Roles Anywhere CA (`/etc/iot-fleet/rolesanywhere-ca.pem`). It ends with a warning that AWS access is not configured yet. That is expected; continue with S6.
 
-The installer also creates the management station's CAs (keys in `/etc/iot-fleet/private`, root only), issues its certificates, and turns on `iot-fleet-renew-certs.timer`, which renews them automatically before they expire ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#certificates-on-the-management-station)).
+The installer also creates the management station's CAs (keys in `/etc/iot-fleet/private`, root only), publishes the public files that Pi images need in `/etc/iot-fleet/public/` (for the workstation to copy; the station builds no images), issues its certificates, and turns on `iot-fleet-renew-certs.timer`, which renews them automatically before they expire ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#certificates-on-the-management-station)).
 
 Re-running `install.sh` is always safe. It keeps the CAs, keys, tokens and state.
 

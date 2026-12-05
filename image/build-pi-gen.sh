@@ -3,13 +3,13 @@
 # apply the bundle's host-prep.sh on a build Pi (docs/DEVICE-SETUP.md); both
 # produce the same baseline.
 #
-#   iotctl image bundle > aprs-image-bundle.tar          (on the management station)
+#   workstation/image.sh bundle --station <user@host>     (writes aprs-image-bundle.tar)
 #   PIGEN_REF=<tag-or-commit> image/build-pi-gen.sh --bundle aprs-image-bundle.tar \
 #       [--pi-gen-dir DIR] [--prepare-only]
 #
 #   PIGEN_REF       required: an explicit pi-gen tag or commit (arm64 line for 64-bit)
 #   PIGEN_URL       pi-gen repository (default https://github.com/RPi-Distro/pi-gen.git)
-#   --bundle        station bundle: host-prep.sh, station.conf, station CA,
+#   --bundle        image bundle: host-prep.sh, station.conf, station CA,
 #                   station iot-manager public key, pinned Greengrass nucleus lite
 #   --prepare-only  set up checkout, stage and config, write the manifest; no build
 #
@@ -23,6 +23,8 @@
 set -euo pipefail
 die() { echo "ERROR: $*" >&2; exit 1; }
 log() { echo "==> $*" >&2; }
+[ ! -e "${APRS_STATION_ENV_MARKER:-/etc/iot-fleet/station.env}" ] \
+  || die "this is a workstation step: Pi images are built on the administrator workstation, not on the management station (docs/DEVICE-SETUP.md)"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PIGEN_URL="${PIGEN_URL:-https://github.com/RPi-Distro/pi-gen.git}"
 WORK="${APRS_STATE_DIR:-$ROOT}/build/image"
@@ -37,7 +39,7 @@ done
 # ---- validate inputs before touching anything
 [ -n "${PIGEN_REF:-}" ] || die "set PIGEN_REF to an explicit pi-gen tag or commit (no default, so builds are repeatable)"
 [[ "$PIGEN_REF" =~ ^[A-Za-z0-9._/-]{1,100}$ ]] || die "malformed PIGEN_REF"
-[ -f "$bundle" ] || die "--bundle <iotctl image bundle output> is required"
+[ -f "$bundle" ] || die "--bundle <aprs-image-bundle.tar from workstation/image.sh bundle> is required"
 mkdir -p "$WORK"
 B="$(mktemp -d)"; trap 'rm -rf "$B"' EXIT
 tar -C "$B" -xf "$bundle" --no-same-owner --no-same-permissions bundle/ || die "cannot read bundle"

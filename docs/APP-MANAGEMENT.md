@@ -23,7 +23,7 @@ Every command runs as `iotctl …` from your own account on the management stati
 | `aws.greengrass.SecureTunneling` | AWS | lets the management station open secure tunnels to the Pi. **Every release must include it:** it is the only management path to the Pis |
 | `aws.greengrass.SystemLogForwarder` | AWS | sends Greengrass logs to CloudWatch |
 
-Greengrass nucleus lite itself is not a component here. It is installed from the `.deb` pinned in the image ([DEVICE-SETUP.md](DEVICE-SETUP.md#1-pin-greengrass-and-create-the-image-bundle-management-station)).
+Greengrass nucleus lite itself is not a component here. It is installed from the `.deb` pinned in the image ([DEVICE-SETUP.md](DEVICE-SETUP.md#1-pin-greengrass-and-create-the-image-bundle-workstation)).
 
 ## How changes reach devices
 

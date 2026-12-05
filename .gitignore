@@ -1,4 +1,5 @@
-# Downloaded installer (pinned by device/artifacts.lock, which IS committed)
+# Downloaded installer (pinned by image/greengrass/artifacts.lock, which IS committed;
+# workstation/image.sh keeps the downloaded .deb under build/)
 device/artifacts/
 
 # Generated locally; may contain account IDs, ARNs or device identities
