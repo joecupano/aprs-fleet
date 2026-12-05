@@ -2,7 +2,7 @@
 set -euo pipefail
 # pi-gen substage: apply the APRS host baseline inside the image chroot (the
 # same device/host-prep.sh the patch workflow maintains). files/ holds the
-# station bundle (iotctl image bundle), unpacked by image/build-pi-gen.sh.
+# image bundle (workstation/image.sh bundle), unpacked by image/build-pi-gen.sh.
 install -d -m 0700 "${ROOTFS_DIR}/root/aprs-build"
 cp -r files/. "${ROOTFS_DIR}/root/aprs-build/"
 on_chroot <<'EOF'

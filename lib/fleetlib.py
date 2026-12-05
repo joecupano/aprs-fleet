@@ -37,7 +37,7 @@ BUCKET = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
 IAM_NAME = re.compile(r"^[A-Za-z0-9+=,.@_-]{1,64}$")
 
 # Deployed components. Greengrass nucleus lite itself is not a deployable public
-# component: it is installed from its .deb, pinned in the image's artifacts.lock.
+# component: it is installed from its .deb, pinned in image/greengrass/artifacts.lock.
 VERSION_KEYS = ["RX_VERSION", "UP_VERSION", "SECTUNNEL_VERSION", "LOGFWD_VERSION"]
 ACTOR = re.compile(r"^[a-z_][a-z0-9_.-]{0,31}$")
 MANIFEST_KEYS = ["RELEASE"] + VERSION_KEYS + ["MYCALL"]

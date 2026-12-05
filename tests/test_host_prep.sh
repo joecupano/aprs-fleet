@@ -212,7 +212,7 @@ test_pigen_wrapper_uses_bundle_and_pins_ref() {
   local G="$T/pi-gen-src"; mkdir -p "$G/stage2"; echo x > "$G/stage2/00-run.sh"
   git -C "$G" init -q; git -C "$G" -c user.email=t@example -c user.name=t add -A
   git -C "$G" -c user.email=t@example -c user.name=t commit -qm init; git -C "$G" tag v-test
-  # bundle as produced by `iotctl image bundle`
+  # bundle as produced by `workstation/image.sh bundle`
   local B="$T/b/bundle"; mkdir -p "$B"
   cp "$HP" "$B/host-prep.sh"; cp "$T/in/station.conf" "$T/in/station-ca.pem" "$B/"; cp "$T/in/station-key.pub" "$B/"
   cp -r "$T/in/greengrass" "$B/"; rm -f "$B/greengrass/"*.key
