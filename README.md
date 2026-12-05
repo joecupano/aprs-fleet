@@ -52,6 +52,7 @@ flowchart LR
 | Set everything up for the first time: my workstation, the AWS account and the management station | [docs/FIRST-TIME-SETUP.md](docs/FIRST-TIME-SETUP.md) |
 | Get just the setup steps for the workstation, the management station and the Pi image, without the explanations | [docs/QUICK-START.md](docs/QUICK-START.md) |
 | Understand the security model: keys, certificates, AWS roles and who trusts whom | [docs/FIRST-TIME-SETUP.md, Security model](docs/FIRST-TIME-SETUP.md#security-model) |
+| See exactly how the project uses PKI: CAs, certificate profiles, trust anchors, enrollment binding, renewal and revocation (for readers who know PKI) | [docs/CREDENTIAL.md](docs/CREDENTIAL.md) |
 | Build the Pi image and add a new Pi to the fleet | [docs/DEVICE-SETUP.md](docs/DEVICE-SETUP.md) |
 | Look after running Pis and the management station: shell access, OS patches, certificates, retirement, administrators, updates, backup | [docs/DEVICE-MANAGEMENT.md](docs/DEVICE-MANAGEMENT.md) |
 | Release new software to the Pis with Greengrass, change settings, roll back | [docs/APP-MANAGEMENT.md](docs/APP-MANAGEMENT.md) |
