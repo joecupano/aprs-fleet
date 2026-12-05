@@ -63,9 +63,9 @@ The patch workflow, one Pi at a time:
 ```bash
 iotctl patch detect aprs-pi-1a2b3c4d           # which OS and baseline it runs
 iotctl patch scan   aprs-pi-1a2b3c4d           # what would change (changes nothing)
-iotctl patch apply  aprs-pi-1a2b3c4d …         # ◀ APPROVAL POINT: type <thing>:<plan>
+iotctl patch apply  aprs-pi-1a2b3c4d <plan>    # ◀ APPROVAL POINT: type <thing>:<plan>
 iotctl patch reboot aprs-pi-1a2b3c4d           # only when you decide
-iotctl patch verify aprs-pi-1a2b3c4d
+iotctl patch verify aprs-pi-1a2b3c4d <plan>
 ```
 
 Patch a canary Pi first. Production Pis are refused until a canary has a `verified` entry for the same plan. Patching is supported on `raspios:12:aarch64` (`PATCH_TARGETS`).
@@ -78,7 +78,7 @@ Each plan is recorded in `/var/lib/iot-fleet/patches/<plan>/` with:
 - `host-prep.sh` (the baseline applied)
 - `drift-<thing>.txt`
 - `apply-<thing>.log`
-- `log.tsv` (who did what, and when)
+- `log.tsv` (each scan, apply and verify, with the time, the device and its ring; who ran it is in the audit log)
 
 Greengrass deployments never revert package or baseline changes.
 
@@ -207,9 +207,9 @@ systemctl list-timers iot-fleet-renew-certs.timer   # when the timer last ran an
 journalctl -u iot-fleet-renew-certs.service    # the timer's output
 ```
 
-**If renewal stops working,** every `iotctl` command prints a warning once a certificate has fewer than 21 days left: the timer has then failed for 9 days in a row. Run `iotctl station certs` to see which certificate, and `journalctl -u iot-fleet-renew-certs.service` to see why. A Roles Anywhere renewal that AWS keeps refusing usually means the trust anchor in AWS no longer matches `/etc/iot-fleet/rolesanywhere-ca.pem`.
+**If renewal stops working,** every `iotctl` command (except `iotctl station …` and `iotctl help`) prints a warning once a certificate has fewer than 21 days left: the timer has then failed for 9 days in a row. Run `iotctl station certs` to see which certificate, and `journalctl -u iot-fleet-renew-certs.service` to see why. A Roles Anywhere renewal that AWS keeps refusing usually means the trust anchor in AWS no longer matches `/etc/iot-fleet/rolesanywhere-ca.pem`.
 
-**If a certificate has already expired,** run `iotctl station renew-certs`. An expired Roles Anywhere certificate can be renewed without AWS access, because AWS is only asked after the new pair exists.
+**If a certificate has already expired,** run `iotctl station renew-certs`. An expired Roles Anywhere certificate can still be renewed: the new pair is signed locally by the station's own CA, so no working AWS credentials are needed. AWS must be reachable, though, because the new pair is tested against it before the station switches to it.
 
 **Replacing the Roles Anywhere CA** (not needed within its 10 years) changes what AWS trusts, so it needs step 8 again from the workstation ([FIRST-TIME-SETUP.md, S6](FIRST-TIME-SETUP.md#s6-roles-anywhere-handoff-workstation-then-management-station-rolesanywhere-only)). There is no automated procedure for it.
 

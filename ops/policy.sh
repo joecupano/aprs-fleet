@@ -3,8 +3,8 @@
 #
 #   ops/policy.sh render [--out DIR]     (default DIR: build/policies)
 #
-# Lints every scoped policy for wildcard actions and Resource "*". Steps 4, 5
-# and 7 apply the rendered files.
+# Lints every scoped policy for wildcard actions and Resource "*". Steps 4, 5,
+# 6 and 8 apply the rendered files.
 set -euo pipefail
 # shellcheck source=../lib/common.sh
 source "$(cd "$(dirname "$0")/.." && pwd)/lib/common.sh"

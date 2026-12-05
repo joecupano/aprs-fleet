@@ -63,7 +63,7 @@ flowchart LR
 
 In `CRED_MODE=ec2` there is no Roles Anywhere CA or client certificate. The station gets role credentials from the instance profile through IMDSv2.
 
-No private key is ever moved between machines. The image holds only certificates and public keys, and the build scripts reject any input that contains `PRIVATE KEY`.
+No private key is ever moved between machines. The image holds only certificates and public keys, and `workstation/image.sh bundle` rejects any station file that contains `PRIVATE KEY`.
 
 ## Enrollment: binding a Pi's key to an identity
 

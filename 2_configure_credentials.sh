@@ -24,7 +24,7 @@
 #
 # Running on a VM, VDI, or over SSH (no local browser)?
 #   The normal flow opens a browser and waits for a localhost callback that never arrives.
-#   Pass --device-code to use the RFC 8628 device authorization flow instead: the script
+#   Pass --use-device-code to use the RFC 8628 device authorization flow instead: the script
 #   prints a URL and a short code; open the URL in any browser on any machine, enter the
 #   code, approve, and the CLI completes — no localhost callback needed.
 #

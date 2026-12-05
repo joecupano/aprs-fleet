@@ -44,13 +44,13 @@ Do this once, after [first-time setup](FIRST-TIME-SETUP.md). It can come before 
 ```bash
 iotctl release prepare r1 --mycall N0CALL-10   # pins all four versions; AWS versions resolved once
 iotctl release publish-release r1              # recipe checks, upload, register, wait for DEPLOYABLE
-iotctl release render APRS-Ring0 r1            # inspect build/deploy-APRS-Ring0-r1.json (no AWS)
+iotctl release render APRS-Ring0 r1            # prints the deployment JSON (no AWS)
 iotctl release deploy APRS-Ring0 r1            # ◀ APPROVAL POINT
 ```
 
 - **`prepare`** writes the release manifest `releases/r1.env`. `--mycall` is your station callsign and SSID; replace `N0CALL-10` with yours.
 - **`publish-release`** checks the recipes, uploads the artifacts, registers the component versions with Greengrass and waits until AWS reports them `DEPLOYABLE`.
-- **`render`** shows exactly what will be deployed, without calling AWS.
+- **`render`** prints exactly what will be deployed, without calling AWS. A copy is kept in the station's private state (`/var/lib/iot-fleet/build/`), which only `iot-manager` can read.
 - **`deploy`** sends the release to every Pi in `APRS-Ring0`.
 
 Then check an enrolled canary Pi:

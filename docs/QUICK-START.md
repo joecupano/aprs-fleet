@@ -39,7 +39,7 @@ Run these from the checkout. Never run them on the management station; the scrip
 
 ```bash
 ./1_install_aws-cli.sh                         # AWS CLI v2
-./2_configure_credentials.sh                   # SSO profile "aprs"; add --device-code if there's no local browser
+./2_configure_credentials.sh                   # SSO profile "aprs"; add --use-device-code if there's no local browser
 export AWS_REGION=us-east-1                    # optional; this is the default
 ./3_create_folder-n-environment.sh             # writes env.sh
 ./4_create_s3-buckets-n-policy.sh              # data and artifact buckets
@@ -153,12 +153,12 @@ It refuses to run if this checkout's `device/host-prep.sh` differs from the stat
 ### I3. Build the image: build Pi (default)
 
 1. **Workstation:** use Raspberry Pi Imager to write Raspberry Pi OS Lite 64-bit (Bookworm) to the build Pi's card, with a user and SSH turned on. Boot the build Pi with internet access and copy the bundle to it: `scp aprs-image-bundle.tar <user>@<build-pi>:`.
-2. **Build Pi:**
+2. **Build Pi:** one `sudo` command. `apply` locks your Imager account, so a second `sudo` would fail:
    ```bash
    tar -xf aprs-image-bundle.tar && cd bundle && sha256sum -c SHA256SUMS
-   sudo bash host-prep.sh apply --station-conf station.conf --station-ca station-ca.pem \
-     --station-key station-key.pub --greengrass greengrass
-   sudo rm -f /etc/ssh/ssh_host_* && sudo truncate -s0 /etc/machine-id && sudo poweroff
+   sudo sh -c 'bash host-prep.sh apply --station-conf station.conf --station-ca station-ca.pem \
+       --station-key station-key.pub --greengrass greengrass \
+     && rm -f /etc/ssh/ssh_host_* && truncate -s0 /etc/machine-id && poweroff'
    ```
 3. **Workstation:** put the build Pi's card in the reader and copy it to an image file:
    ```bash
