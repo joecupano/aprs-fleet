@@ -6,8 +6,8 @@ SENV="$REPO/tests/fixtures/station.env"
 RC="$REPO/mgt-station/renew-certs.sh"
 
 station_env() {
-  export APRS_SKIP_SYSTEM=1 STATION_ROOT="$T/sroot" APRS_SYSRUN_LOG="$T/sysrun.log"
-  mkdir -p "$T/sroot/etc/nginx"; : > "$APRS_SYSRUN_LOG"
+  export FLEET_SKIP_SYSTEM=1 STATION_ROOT="$T/sroot" FLEET_SYSRUN_LOG="$T/sysrun.log"
+  mkdir -p "$T/sroot/etc/nginx"; : > "$FLEET_SYSRUN_LOG"
   printf 'root:x:0:\n' > "$T/sroot/etc/group"; printf 'root:x:0:0::/root:/bin/bash\n' > "$T/sroot/etc/passwd"
   printf 'events {}\nhttp {}\n' > "$T/sroot/etc/nginx/nginx.conf"
 }
@@ -22,22 +22,22 @@ ra_station() {
   cat >> "$T/ra.env" <<'EOF'
 RA_TRUST_ANCHOR_ARN=arn:aws:rolesanywhere:us-east-1:111122223333:trust-anchor/00000000-0000-4000-8000-000000000001
 RA_PROFILE_ARN=arn:aws:rolesanywhere:us-east-1:111122223333:profile/00000000-0000-4000-8000-000000000002
-RA_ROLE_ARN=arn:aws:iam::111122223333:role/APRSFleetStationRole
+RA_ROLE_ARN=arn:aws:iam::111122223333:role/IoTFleetStationRole
 EOF
   run_ok "$REPO/mgt-station/install.sh" --env "$T/ra.env"
 }
-sts_ok()     { rules <<<'[{"match": ["sts get-caller-identity"], "stdout": "arn:aws:sts::111122223333:assumed-role/APRSFleetStationRole/station"}]'; }
+sts_ok()     { rules <<<'[{"match": ["sts get-caller-identity"], "stdout": "arn:aws:sts::111122223333:assumed-role/IoTFleetStationRole/station"}]'; }
 sts_denied() { rules <<<'[{"match": ["sts get-caller-identity"], "stderr": "AccessDeniedException", "exit": 255}]'; }
 current() { readlink "$(sf $RAD/current)"; }
 fp() { openssl x509 -in "$1" -noout -fingerprint -sha256; }
 
 test_renew_does_nothing_when_not_due() {
   ra_station
-  local before; before="$(current)"; : > "$APRS_SYSRUN_LOG"
+  local before; before="$(current)"; : > "$FLEET_SYSRUN_LOG"
   run_ok "$RC" renew
   assert_eq "$(current)" "$before"
   assert_no_aws
-  assert_not_contains "$(cat "$APRS_SYSRUN_LOG")" "try-restart"
+  assert_not_contains "$(cat "$FLEET_SYSRUN_LOG")" "try-restart"
 }
 
 test_ra_renewal_tries_new_pair_then_switches_and_keeps_previous() {
@@ -74,12 +74,12 @@ test_broker_renewal_restarts_mosquitto_and_keeps_ca() {
   station_env
   run_ok "$REPO/mgt-station/install.sh" --env "$SENV"
   local key ca; key="$(sha256sum < "$(sf /etc/iot-fleet/mqtt/server.key)")"; ca="$(sha256sum < "$(sf /etc/iot-fleet/private/station-ca.key)")"
-  : > "$APRS_SYSRUN_LOG"
+  : > "$FLEET_SYSRUN_LOG"
   RENEW_DAYS=900 run_ok "$RC" renew
   [ "$(sha256sum < "$(sf /etc/iot-fleet/mqtt/server.key)")" != "$key" ] || fail "broker key not replaced"
   assert_eq "$(sha256sum < "$(sf /etc/iot-fleet/private/station-ca.key)")" "$ca"
   openssl verify -CAfile "$(sf /etc/iot-fleet/station-ca.pem)" "$(sf /etc/iot-fleet/mqtt/server.crt)" >/dev/null
-  grep -qx 'systemctl try-restart mosquitto.service' "$APRS_SYSRUN_LOG"
+  grep -qx 'systemctl try-restart mosquitto.service' "$FLEET_SYSRUN_LOG"
   assert_eq "$(stat -c %a "$(sf /etc/iot-fleet/mqtt/server.key)")" 640
   assert_no_aws
 }

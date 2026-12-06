@@ -3,7 +3,7 @@
 # first-boot request with fake AWS, collisions, rings, retries, host-key pinning.
 source "$(dirname "$0")/lib.sh"
 E="$REPO/mgt-station/ops/enroll.sh"
-THING=aprs-pi-0000abcd
+THING=edge-rpi-0000abcd
 ARN="arn:aws:iot:us-east-1:111122223333:cert/$(printf 'a%.0s' {1..64})"
 
 # Queue a first-boot request exactly as the Pi would send it (via enrollsvc).
@@ -50,7 +50,7 @@ approve_rules() {  # approve_rules [extra rules prepended]
  {"match": ["attach-thing-principal", "EXCLUSIVE_THING"], "set": ["attached"], "stdout": ""},
  {"match": ["list-principal-things"], "stdout": "$THING"},
  {"match": ["update-certificate", "ACTIVE"], "set": ["active"], "stdout": ""},
- {"match": ["list-attached-policies"], "stdout": "APRSCoreDevicePolicy"},
+ {"match": ["list-attached-policies"], "stdout": "IoTFleetCoreDevicePolicy"},
  {"match": ["get-core-device"], "stdout": "HEALTHY"},
  {"match": ["update-thing"], "stdout": ""}
 ]
@@ -78,10 +78,10 @@ test_approved_request_issues_certificate_and_releases_it() {
   grep -F 'create-thing' "$FAKE_AWS_LOG" | grep -qF '\"approvedBy\":\"tester\"' || grep -F 'create-thing' "$FAKE_AWS_LOG" | grep -qF '"approvedBy":"tester"' || fail "approvedBy not recorded"
   local last; last="$(grep -nE 'add-thing-to-thing-group|attach-policy|attach-thing-principal|update-certificate' "$FAKE_AWS_LOG" | tail -1)"
   assert_contains "$last" "update-certificate"                 # activation is last
-  grep -q "^$THING ssh-ed25519 " "$APRS_STATE_DIR/ssh/known_hosts" || fail "host key not pinned"
-  grep -qx 'APPROVED_BY=tester' "$APRS_STATE_DIR/enrollments/$THING/approval.env"
+  grep -q "^$THING ssh-ed25519 " "$FLEET_STATE_DIR/ssh/known_hosts" || fail "host key not pinned"
+  grep -qx 'APPROVED_BY=tester' "$FLEET_STATE_DIR/enrollments/$THING/approval.env"
   assert_eq "$(entry_status "$THING")" approved                 # the Pi can now fetch it
-  ! grep -rq "PRIVATE KEY" "$APRS_STATE_DIR" || fail "private key material on the station"
+  ! grep -rq "PRIVATE KEY" "$FLEET_STATE_DIR" || fail "private key material on the station"
   run_ok "$E" verify "$THING"
   assert_contains "$OUT" "SUCCESS: $THING enrolled into APRS-Ring0 (verified by tester)"
 }
@@ -91,7 +91,7 @@ test_verify_does_not_record_success_when_unhealthy() {
   run_ok "$E" approve "$THING" APRS-Ring0 --confirm "$THING:APRS-Ring0"
   sed -i 's/"stdout": "HEALTHY"/"stdout": "UNHEALTHY"/' "$FAKE_AWS_RULES"
   run_fail "$E" verify "$THING"
-  assert_no_file "$APRS_STATE_DIR/enrollments/$THING/enrolled.json"
+  assert_no_file "$FLEET_STATE_DIR/enrollments/$THING/enrolled.json"
   assert_aws_count update-thing 0
 }
 
@@ -125,12 +125,12 @@ test_invalid_or_unauthorized_ring_is_refused() {
   assert_contains "$OUT" "invalid ring"
   run_fail "$E" approve "$THING" APRS-Ring1 --confirm "$THING:APRS-Ring1"
   assert_contains "$OUT" "not authorized without --approve-production"
-  run_fail "$E" approve 'aprs-pi-XYZ;id' APRS-Ring0 --confirm x
+  run_fail "$E" approve 'edge-rpi-XYZ;id' APRS-Ring0 --confirm x
   assert_no_aws
 }
 
 test_unknown_rejected_or_conflicting_requests_cannot_be_approved() {
-  run_fail "$E" approve aprs-pi-ffff0000 APRS-Ring0 --confirm aprs-pi-ffff0000:APRS-Ring0
+  run_fail "$E" approve edge-rpi-ffff0000 APRS-Ring0 --confirm edge-rpi-ffff0000:APRS-Ring0
   assert_contains "$OUT" "no enrollment request"
   queue_request "$THING"
   run_ok "$E" reject "$THING" --reason "not on the inventory"
@@ -166,7 +166,7 @@ test_interrupted_enrollment_resumes_without_new_identity() {
 test_conflicting_pinned_host_key_is_refused() {
   queue_request "$THING"; approve_rules
   ssh-keygen -q -t ed25519 -N '' -C '' -f "$T/other"
-  mkdir -p "$APRS_STATE_DIR/ssh"; echo "$THING $(cut -d' ' -f1,2 "$T/other.pub")" > "$APRS_STATE_DIR/ssh/known_hosts"
+  mkdir -p "$FLEET_STATE_DIR/ssh"; echo "$THING $(cut -d' ' -f1,2 "$T/other.pub")" > "$FLEET_STATE_DIR/ssh/known_hosts"
   run_fail "$E" approve "$THING" APRS-Ring0 --confirm "$THING:APRS-Ring0"
   assert_contains "$OUT" "different SSH host key is already pinned"
   assert_no_aws

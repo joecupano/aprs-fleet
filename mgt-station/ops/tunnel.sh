@@ -14,7 +14,7 @@ set -euo pipefail
 # shellcheck source=../lib/common.sh
 source "$(cd "$(dirname "$0")/.." && pwd)/lib/common.sh"
 # shellcheck source=../lib/tunnel.sh
-source "$APRS_ROOT/lib/tunnel.sh"
+source "$FLEET_ROOT/lib/tunnel.sh"
 usage() { sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 2; }
 
 case "${1:-}" in

@@ -9,7 +9,7 @@ SENV="$REPO/tests/fixtures/station.env"
 DEB=aws-greengrass-lite_2.2.0_arm64.deb
 
 img_env() {
-  export APRS_STATION_ENV_MARKER="$T/not-a-station"
+  export FLEET_STATION_ENV_MARKER="$T/not-a-station"
   mkdir -p "$T/bin" "$T/web"
   # curl -fsSL <url> -o <out>: serve $T/web/<basename url>
   cat > "$T/bin/curl" <<'EOF'
@@ -29,7 +29,7 @@ EOF
 }
 # a pinned lock + cache, as `pin-greengrass` leaves them (the real CA fingerprint can't be faked)
 pinned() {
-  local L="$APRS_STATE_DIR/image/greengrass" C="$APRS_STATE_DIR/build/image/greengrass"
+  local L="$FLEET_STATE_DIR/image/greengrass" C="$FLEET_STATE_DIR/build/image/greengrass"
   mkdir -p "$L" "$C"; cp "$T/web/$DEB" "$C/"
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout /dev/null \
     -subj "/CN=stand-in root" -days 2 -out "$C/AmazonRootCA1.pem" 2>/dev/null
@@ -44,12 +44,12 @@ EOF
 }
 # a real station install into a fake root; its public directory is what the workstation fetches
 station_public() {
-  export APRS_SKIP_SYSTEM=1 STATION_ROOT="$T/sroot" APRS_SYSRUN_LOG="$T/sysrun.log"
-  mkdir -p "$T/sroot/etc/nginx"; : > "$APRS_SYSRUN_LOG"
+  export FLEET_SKIP_SYSTEM=1 STATION_ROOT="$T/sroot" FLEET_SYSRUN_LOG="$T/sysrun.log"
+  mkdir -p "$T/sroot/etc/nginx"; : > "$FLEET_SYSRUN_LOG"
   printf 'root:x:0:\n' > "$T/sroot/etc/group"; printf 'root:x:0:0::/root:/bin/bash\n' > "$T/sroot/etc/passwd"
   printf 'events {}\nhttp {}\n' > "$T/sroot/etc/nginx/nginx.conf"
   "$REPO/mgt-station/install.sh" --env "$SENV" > "$T/install.out" 2>&1 || fail "install failed: $(cat "$T/install.out")"
-  unset APRS_SKIP_SYSTEM STATION_ROOT
+  unset FLEET_SKIP_SYSTEM STATION_ROOT
   PUB="$T/sroot/etc/iot-fleet/public"
 }
 copy_public() { mkdir -p "$1"; cp "$PUB"/* "$1/"; }
@@ -63,7 +63,7 @@ test_station_publishes_only_public_identity() {
   cmp -s "$PUB/station-ca.pem" "$T/sroot/etc/iot-fleet/station-ca.pem" || fail "published CA differs"
   cmp -s "$PUB/station-key.pub" "$T/sroot/var/lib/iot-fleet/ssh/id_ed25519.pub" || fail "published key differs"
   grep -qx 'STATION_HOST=iot-mgmt.example.net' "$PUB/station.conf"
-  assert_eq "$(cat "$PUB/host-prep.sha256")" "$(cd "$REPO/pi" && sha256sum host-prep.sh)"
+  assert_eq "$(cat "$PUB/host-prep.sha256")" "$(cd "$REPO/edge" && sha256sum host-prep.sh)"
   ! grep -rq "PRIVATE KEY" "$PUB" || fail "private key published"
 }
 
@@ -73,11 +73,11 @@ test_bundle_from_station_feeds_pigen() {
   (cd "$T" && run_ok "$W" bundle --station admin@station.example) || exit 1
   assert_eq "$(grep -c . "$T/scp.log")" 4
   grep -qx 'scp admin@station.example:/etc/iot-fleet/public/station-key.pub' "$T/scp.log"
-  local B="$T/aprs-image-bundle.tar"; assert_file "$B"
+  local B="$T/edge-image-bundle.tar"; assert_file "$B"
   assert_eq "$(bundle_list "$B")" "bundle/ bundle/SHA256SUMS bundle/greengrass/ bundle/greengrass/AmazonRootCA1.pem bundle/greengrass/artifacts.lock bundle/greengrass/$DEB bundle/host-prep.sh bundle/station-ca.pem bundle/station-key.pub bundle/station.conf "
   mkdir "$T/x"; tar -C "$T/x" -xf "$B"; (cd "$T/x/bundle" && sha256sum --quiet -c SHA256SUMS) || fail "bundle checksums"
   cmp -s "$T/x/bundle/station-key.pub" "$PUB/station-key.pub" || fail "station key not from the station"
-  cmp -s "$T/x/bundle/host-prep.sh" "$REPO/pi/host-prep.sh" || fail "host-prep.sh not from this checkout"
+  cmp -s "$T/x/bundle/host-prep.sh" "$REPO/edge/host-prep.sh" || fail "host-prep.sh not from this checkout"
   ! tar -xOf "$B" | grep -q "PRIVATE KEY" || fail "private key in bundle"
   assert_no_file "$T/curl.log"   # cache was valid: nothing downloaded
   # the pi-gen wrapper accepts it
@@ -116,14 +116,14 @@ test_bundle_rejects_bad_station_files() {
 test_bundle_needs_a_pin_and_redownloads_checked_deb() {
   img_env; station_public; copy_public "$T/pub"
   run_fail "$W" bundle --from "$T/pub" --out "$T/b.tar"; assert_contains "$OUT" "pin Greengrass nucleus lite first"
-  pinned; rm "$APRS_STATE_DIR/build/image/greengrass/$DEB"
+  pinned; rm "$FLEET_STATE_DIR/build/image/greengrass/$DEB"
   run_ok "$W" bundle --from "$T/pub" --out "$T/b.tar"
   grep -qx "curl https://example.invalid/$DEB" "$T/curl.log"
   # a download that doesn't match the pin is refused and not kept
-  rm "$APRS_STATE_DIR/build/image/greengrass/$DEB"; echo tampered > "$T/web/$DEB"
+  rm "$FLEET_STATE_DIR/build/image/greengrass/$DEB"; echo tampered > "$T/web/$DEB"
   run_fail "$W" bundle --from "$T/pub" --out "$T/c.tar"
   assert_contains "$OUT" "does not match sha256"
-  assert_no_file "$APRS_STATE_DIR/build/image/greengrass/$DEB"; assert_no_file "$T/c.tar"
+  assert_no_file "$FLEET_STATE_DIR/build/image/greengrass/$DEB"; assert_no_file "$T/c.tar"
 }
 
 test_pin_validates_inputs_and_download() {
@@ -133,11 +133,11 @@ test_pin_validates_inputs_and_download() {
   run_fail "$W" pin-greengrass 2.2.0 "https://example.invalid/$DEB" ABC; assert_contains "$OUT" "64 lowercase hex"
   run_fail "$W" pin-greengrass 2.2.0 "https://example.invalid/$DEB" "$(printf 'a%.0s' {1..64})"
   assert_contains "$OUT" "does not match sha256"
-  assert_no_file "$APRS_STATE_DIR/image/greengrass/artifacts.lock"
+  assert_no_file "$FLEET_STATE_DIR/image/greengrass/artifacts.lock"
 }
 
 test_image_steps_refuse_to_run_on_the_management_station() {
-  img_env; touch "$T/station.env"; export APRS_STATION_ENV_MARKER="$T/station.env"
+  img_env; touch "$T/station.env"; export FLEET_STATION_ENV_MARKER="$T/station.env"
   run_fail "$W" bundle --from "$T"; assert_contains "$OUT" "not on the management station"
   run_fail "$W" pin-greengrass 2.2.0 "https://example.invalid/$DEB" "$(printf 'a%.0s' {1..64})"; assert_contains "$OUT" "not on the management station"
   PIGEN_REF=v run_fail "$REPO/workstation/image/build-pi-gen.sh" --bundle x; assert_contains "$OUT" "not on the management station"

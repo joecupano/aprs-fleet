@@ -5,8 +5,8 @@ source "$(dirname "$0")/lib.sh"
 SENV="$REPO/tests/fixtures/station.env"
 
 station_env() {
-  export APRS_SKIP_SYSTEM=1 STATION_ROOT="$T/sroot" APRS_SYSRUN_LOG="$T/sysrun.log"
-  mkdir -p "$T/sroot/etc/nginx"; : > "$APRS_SYSRUN_LOG"
+  export FLEET_SKIP_SYSTEM=1 STATION_ROOT="$T/sroot" FLEET_SYSRUN_LOG="$T/sysrun.log"
+  mkdir -p "$T/sroot/etc/nginx"; : > "$FLEET_SYSRUN_LOG"
   printf 'root:x:0:\n' > "$T/sroot/etc/group"; printf 'root:x:0:0::/root:/bin/bash\n' > "$T/sroot/etc/passwd"
   printf 'events {}\nhttp {}\n' > "$T/sroot/etc/nginx/nginx.conf"
 }
@@ -15,13 +15,13 @@ sf() { echo "$T/sroot$1"; }
 test_install_creates_accounts_state_and_configs() {
   station_env
   run_ok "$REPO/mgt-station/install.sh" --env "$SENV"
-  grep -qx 'groupadd iot-management' "$APRS_SYSRUN_LOG"
-  grep -qx 'useradd --system --home-dir /var/lib/iot-fleet --no-create-home --shell /usr/sbin/nologin --user-group iot-fleet' "$APRS_SYSRUN_LOG"
-  grep -qx 'systemctl enable --now mosquitto.service dnsmasq.service chrony.service iot-enrolld.service' "$APRS_SYSRUN_LOG"
-  grep -qx 'systemctl enable --now iot-fleet-renew-certs.timer' "$APRS_SYSRUN_LOG"
+  grep -qx 'groupadd iot-management' "$FLEET_SYSRUN_LOG"
+  grep -qx 'useradd --system --home-dir /var/lib/iot-fleet --no-create-home --shell /usr/sbin/nologin --user-group iot-fleet' "$FLEET_SYSRUN_LOG"
+  grep -qx 'systemctl enable --now mosquitto.service dnsmasq.service chrony.service iot-enrolld.service' "$FLEET_SYSRUN_LOG"
+  grep -qx 'systemctl enable --now iot-fleet-renew-certs.timer' "$FLEET_SYSRUN_LOG"
   # code installed read-only, workstation files and tests excluded; state private
   assert_file "$(sf /opt/iot-fleet/iotctl)"; [ -x "$(sf /opt/iot-fleet/iotctl)" ] || fail "iotctl not executable"
-  assert_file "$(sf /opt/iot-fleet/lib/common.sh)"; assert_file "$(sf /opt/iot-fleet/pi/host-prep.sh)"
+  assert_file "$(sf /opt/iot-fleet/lib/common.sh)"; assert_file "$(sf /opt/iot-fleet/edge/host-prep.sh)"
   assert_no_file "$(sf /opt/iot-fleet/tests)"
   assert_no_file "$(sf /opt/iot-fleet/workstation)"
   assert_eq "$(stat -c %a "$(sf /var/lib/iot-fleet)")" 700
@@ -89,7 +89,7 @@ test_rolesanywhere_uses_certificate_not_keys() {
   cat >> "$T/ra.env" <<'EOF'
 RA_TRUST_ANCHOR_ARN=arn:aws:rolesanywhere:us-east-1:111122223333:trust-anchor/00000000-0000-4000-8000-000000000001
 RA_PROFILE_ARN=arn:aws:rolesanywhere:us-east-1:111122223333:profile/00000000-0000-4000-8000-000000000002
-RA_ROLE_ARN=arn:aws:iam::111122223333:role/APRSFleetStationRole
+RA_ROLE_ARN=arn:aws:iam::111122223333:role/IoTFleetStationRole
 EOF
   run_ok "$REPO/mgt-station/install.sh" --env "$T/ra.env"
   grep -q '^credential_process = /usr/local/bin/aws_signing_helper credential-process --certificate /var/lib/iot-fleet/rolesanywhere/current/cert.pem --private-key /var/lib/iot-fleet/rolesanywhere/current/key.pem' "$(sf /var/lib/iot-fleet/.aws/config)"
@@ -108,7 +108,7 @@ test_install_refuses_unsafe_station_env() {
   { cat "$SENV"; echo "AWS_ACCESS_KEY_ID=AKIAEXAMPLEEXAMPLE00"; } > "$T/keys.env"
   run_fail "$REPO/mgt-station/install.sh" --env "$T/keys.env"
   assert_contains "$OUT" "static AWS credentials are not allowed"
-  assert_eq "$(cat "$APRS_SYSRUN_LOG")" ""
+  assert_eq "$(cat "$FLEET_SYSRUN_LOG")" ""
 }
 
 # ---------------------------------------------------------------- iotctl
@@ -162,7 +162,7 @@ test_iotctl_audits_each_command_with_the_person() {
 test_iotctl_passes_actor_into_aws_records() {
   iotctl_env
   mkdir -p "$T/istate/releases"
-  APRS_STATE_DIR="$T/istate" write_manifest r1 1.1.0 1.1.0 2.2.0 N0CALL-10
+  FLEET_STATE_DIR="$T/istate" write_manifest r1 1.1.0 1.1.0 2.2.0 N0CALL-10
   SUDO_USER=alice run_ok "$ICTL" release render APRS-Ring0 r1
   grep -q '"actor": "alice"' "$T/istate/build/deploy-APRS-Ring0-r1.json"
 }

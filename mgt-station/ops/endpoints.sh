@@ -10,5 +10,5 @@ data="$(aws iot describe-endpoint --endpoint-type iot:Data-ATS --query endpointA
 cred="$(aws iot describe-endpoint --endpoint-type iot:CredentialProvider --query endpointAddress --output text)"
 [[ "$data" =~ ^[a-z0-9]+-ats\.iot\.[a-z0-9-]+\.amazonaws\.com$ ]] || die "unexpected data endpoint '$data'"
 [[ "$cred" =~ ^[a-z0-9]+\.credentials\.iot\.[a-z0-9-]+\.amazonaws\.com$ ]] || die "unexpected credentials endpoint '$cred'"
-printf 'IOT_DATA_EP=%s\nIOT_CRED_EP=%s\n' "$data" "$cred" > "$APRS_STATE_DIR/endpoints.env"
-cat "$APRS_STATE_DIR/endpoints.env"
+printf 'IOT_DATA_EP=%s\nIOT_CRED_EP=%s\n' "$data" "$cred" > "$FLEET_STATE_DIR/endpoints.env"
+cat "$FLEET_STATE_DIR/endpoints.env"

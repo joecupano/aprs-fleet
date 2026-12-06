@@ -7,9 +7,9 @@ R="$REPO/mgt-station/ops/release.sh"
 test_two_releases_render_in_one_clean_shell() {
   write_manifest r1 1.0.0 1.0.0 2.12.0 N0CALL-10
   write_manifest r2 1.1.0 1.1.0 2.14.3 N0CALL-7
-  env -i PATH="$PATH" HOME="$T" APRS_STATE_DIR="$APRS_STATE_DIR" APRS_ENV_FILE="$APRS_ENV_FILE" \
+  env -i PATH="$PATH" HOME="$T" FLEET_STATE_DIR="$FLEET_STATE_DIR" FLEET_ENV_FILE="$FLEET_ENV_FILE" \
     FAKE_AWS_RULES="$FAKE_AWS_RULES" FAKE_AWS_LOG="$FAKE_AWS_LOG" FAKE_AWS_STATE="$FAKE_AWS_STATE" \
-    APRS_ACTOR=tester bash --noprofile --norc -c '
+    FLEET_ACTOR=tester bash --noprofile --norc -c '
       set -e
       source "'"$REPO"'/mgt-station/lib/common.sh"; source "'"$REPO"'/mgt-station/lib/release.sh"; load_env
       [ -z "${RX_VERSION:-}${SECTUNNEL_VERSION:-}" ] || { echo "versions pre-exported"; exit 1; }
@@ -38,8 +38,8 @@ for name, doc in (("r1", r1), ("r2", r2)):
     rx = json.loads(doc["components"]["com.ne2z.aprs.Receiver"]["configurationUpdate"]["merge"])
     assert rx["MyCall"] == call, rx
     up = json.loads(doc["components"]["com.ne2z.aprs.Uploader"]["configurationUpdate"]["merge"])
-    assert up["Bucket"] == "aprs-sigint-data-111122223333", up
-    assert doc["tags"] == {"fleet": "aprs", "release": name, "ring": ring, "actor": "tester"}, doc["tags"]
+    assert up["Bucket"] == "iot-fleet-data-111122223333", up
+    assert doc["tags"] == {"fleet": "iot-fleet", "release": name, "ring": ring, "actor": "tester"}, doc["tags"]
     assert len(doc["components"]) == 4
     abort = doc["iotJobConfiguration"]["abortConfig"]["criteriaList"][0]
     assert abort["thresholdPercentage"] == 20 and abort["minNumberOfExecutedThings"] == 2
@@ -66,7 +66,7 @@ test_malformed_values_fail_without_aws() {
   run_fail "$R" deploy APRS-Ring0 r6 --confirm APRS-Ring0:r6
   assert_contains "$OUT" "malformed MYCALL"
   write_manifest r7 1.0.0 1.0.0 2.12.0 N0CALL-10
-  echo 'EXTRA=$(touch /tmp/pwned)' >> "$APRS_STATE_DIR/releases/r7.env"
+  echo 'EXTRA=$(touch /tmp/pwned)' >> "$FLEET_STATE_DIR/releases/r7.env"
   run_fail "$R" deploy APRS-Ring0 r7 --confirm APRS-Ring0:r7
   assert_contains "$OUT" "unknown key EXTRA"
   run_fail "$R" deploy APRS-Ring2 r7 --confirm x
@@ -90,7 +90,7 @@ deploy_rules() {
  {"match": ["describe-component", "com.ne2z.aprs.Receiver:versions:1.0.0"], "stdout": "DEPLOYABLE"},
  {"match": ["describe-component", "com.ne2z.aprs.Uploader:versions:1.1.0"], "stdout": "DEPLOYABLE"},
  {"match": ["create-deployment", "--cli-input-json"], "stdout": "dep-0001"},
- {"match": ["list-thing-groups-for-thing", "aprs-pi-0000abcd"], "stdout": "APRS-Ring0"},
+ {"match": ["list-thing-groups-for-thing", "edge-rpi-0000abcd"], "stdout": "APRS-Ring0"},
  {"match": ["list-effective-deployments", "dep-0001"], "stdout": "SUCCEEDED\t2020-01-01T00:00:00+00:00"},
  {"match": ["list-installed-components"], "stdout": "com.ne2z.aprs.Receiver\t1.0.0\tRUNNING\ncom.ne2z.aprs.Uploader\t1.1.0\tRUNNING\naws.greengrass.SecureTunneling\t2.12.0\tRUNNING\naws.greengrass.SystemLogForwarder\t1.0.3\tRUNNING"},
  {"match": ["get-core-device"], "stdout": "HEALTHY"},
@@ -110,10 +110,10 @@ test_deploy_canary_then_gate_production() {
   # The exact rendered document was sent
   local cap; cap="$(awk -F'\t' '/create-deployment/{print $1}' "$FAKE_AWS_STATE/captures.idx")"
   python3 -I -c 'import json,sys; a=json.load(open(sys.argv[1])); b=json.load(open(sys.argv[2])); assert a==b' \
-    "$FAKE_AWS_STATE/$cap" "$APRS_STATE_DIR/build/deploy-APRS-Ring0-r1.json"
-  grep -q $'\tr1\tdep-0001\t' "$APRS_STATE_DIR/releases/APRS-Ring0.history"
-  run_ok "$R" verify-canary r1 aprs-pi-0000abcd
-  assert_file "$APRS_STATE_DIR/releases/r1.canary-ok"
+    "$FAKE_AWS_STATE/$cap" "$FLEET_STATE_DIR/build/deploy-APRS-Ring0-r1.json"
+  grep -q $'\tr1\tdep-0001\t' "$FLEET_STATE_DIR/releases/APRS-Ring0.history"
+  run_ok "$R" verify-canary r1 edge-rpi-0000abcd
+  assert_file "$FLEET_STATE_DIR/releases/r1.canary-ok"
   run_ok "$R" deploy APRS-Ring1 r1 --confirm APRS-Ring1:r1
   assert_aws_count create-deployment 2
 }
@@ -123,16 +123,16 @@ test_canary_verification_rejects_wrong_version() {
   deploy_rules
   sed -i 's/Uploader:versions:1.1.0/Uploader:versions:1.2.0/' "$FAKE_AWS_RULES"
   run_ok "$R" deploy APRS-Ring0 r1 --confirm APRS-Ring0:r1
-  run_fail "$R" verify-canary r1 aprs-pi-0000abcd
+  run_fail "$R" verify-canary r1 edge-rpi-0000abcd
   assert_contains "$OUT" "com.ne2z.aprs.Uploader is 1.1.0, release pins 1.2.0"
-  assert_no_file "$APRS_STATE_DIR/releases/r1.canary-ok"
+  assert_no_file "$FLEET_STATE_DIR/releases/r1.canary-ok"
 }
 
 test_edited_manifest_is_refused() {
   write_manifest r1 1.0.0 1.1.0 2.12.0 N0CALL-10
   deploy_rules
   run_ok "$R" deploy APRS-Ring0 r1 --confirm APRS-Ring0:r1
-  sed -i 's/SECTUNNEL_VERSION=2.12.0/SECTUNNEL_VERSION=2.13.0/' "$APRS_STATE_DIR/releases/r1.env"
+  sed -i 's/SECTUNNEL_VERSION=2.12.0/SECTUNNEL_VERSION=2.13.0/' "$FLEET_STATE_DIR/releases/r1.env"
   : > "$FAKE_AWS_LOG"
   run_fail "$R" deploy APRS-Ring0 r1 --confirm APRS-Ring0:r1
   assert_contains "$OUT" "changed after it was pinned"
@@ -143,8 +143,8 @@ test_rollback_redeploys_previous_manifest() {
   write_manifest r1 1.0.0 1.1.0 2.12.0 N0CALL-10
   deploy_rules
   # r1 was previously promoted to production
-  printf '2026-01-01T00:00:00Z\tr1\tdep-0000\t%s\n' "$(sha256sum "$APRS_STATE_DIR/releases/r1.env" | cut -d' ' -f1)" \
-    > "$APRS_STATE_DIR/releases/APRS-Ring1.history"
+  printf '2026-01-01T00:00:00Z\tr1\tdep-0000\t%s\n' "$(sha256sum "$FLEET_STATE_DIR/releases/r1.env" | cut -d' ' -f1)" \
+    > "$FLEET_STATE_DIR/releases/APRS-Ring1.history"
   run_ok "$R" deploy APRS-Ring1 r1 --rollback --confirm APRS-Ring1:r1
   assert_aws_count create-deployment 1
   write_manifest r9 1.0.0 1.1.0 2.12.0 N0CALL-10
@@ -160,7 +160,7 @@ test_prepare_pins_all_four_versions_once() {
 ]
 EOF
   run_ok "$R" prepare r2 --mycall N0CALL-10
-  local m="$APRS_STATE_DIR/releases/r2.env"
+  local m="$FLEET_STATE_DIR/releases/r2.env"
   grep -qx 'RX_VERSION=1.1.0' "$m"; grep -qx 'UP_VERSION=1.1.0' "$m"   # from the recipes
   grep -qx 'SECTUNNEL_VERSION=1.0.19' "$m"; grep -qx 'LOGFWD_VERSION=1.0.3' "$m"
   assert_aws_count list-component-versions 2
@@ -177,7 +177,7 @@ test_prepare_rejects_malformed_resolved_version() {
 [{"match": ["list-component-versions"], "stdout": "None"}]
 EOF
   run_fail "$R" prepare r2 --mycall N0CALL-10
-  assert_no_file "$APRS_STATE_DIR/releases/r2.env"
+  assert_no_file "$FLEET_STATE_DIR/releases/r2.env"
 }
 
 test_publish_stops_on_artifact_upload_failure() {
@@ -238,7 +238,7 @@ test_publish_checks_recipe_version_before_aws() {
 
 test_documented_entry_points_are_executable() {
   local refs f mode missing=""
-  refs="$(grep -ohE '(workstation/([0-9]+_[A-Za-z0-9_-]+|[a-z-]+|image/[a-z-]+|lib/policy)\.sh|mgt-station/(install\.sh|iotctl|renew-certs\.sh|ops/[a-z-]+\.sh)|pi/(host-prep|aprs_check)\.sh|tests/[a-z_]+\.(sh|py))' "$REPO/README.md" "$REPO"/docs/*.md | grep -vx workstation/env.sh | sort -u)"
+  refs="$(grep -ohE '(workstation/([0-9]+_[A-Za-z0-9_-]+|[a-z-]+|image/[a-z-]+|lib/policy)\.sh|mgt-station/(install\.sh|iotctl|renew-certs\.sh|ops/[a-z-]+\.sh)|edge/(host-prep|aprs_check)\.sh|tests/[a-z_]+\.(sh|py))' "$REPO/README.md" "$REPO"/docs/*.md | grep -vx workstation/env.sh | sort -u)"
   [ -n "$refs" ] || fail "no entry points found in README.md or docs/"
   # a script named without its folder, or by its old path (layout-tree lines aside)
   ! grep -nE '(^|[^/A-Za-z0-9_-])((\./)?([0-9]+_[A-Za-z0-9_-]+\.sh|setup-org\.sh|write-tokens?\.sh|build-pi-gen\.sh)|(station|ops|lib|bin|components|deployments|device|pi-setup)/)' "$REPO/README.md" "$REPO"/docs/*.md \

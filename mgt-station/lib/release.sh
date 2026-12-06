@@ -19,8 +19,8 @@ component_for_var() {
 }
 VERSION_VARS=(RX_VERSION UP_VERSION SECTUNNEL_VERSION LOGFWD_VERSION)
 
-releases_dir() { local d="$APRS_STATE_DIR/releases"; mkdir -p "$d"; printf '%s' "$d"; }
-build_dir()    { local d="$APRS_STATE_DIR/build"; mkdir -p "$d"; printf '%s' "$d"; }
+releases_dir() { local d="$FLEET_STATE_DIR/releases"; mkdir -p "$d"; printf '%s' "$d"; }
+build_dir()    { local d="$FLEET_STATE_DIR/build"; mkdir -p "$d"; printf '%s' "$d"; }
 
 manifest_path() {
   valid_release "${1:-}" || die "invalid release name '${1:-}'"
@@ -45,8 +45,8 @@ release_export() {
     export "${kv%%=*}=${kv#*=}"
   done <<<"$vals"
   # Older manifests may not carry MYCALL; fall back to the caller's value.
-  if [ -z "${MYCALL:-}" ] && [ -n "${APRS_MYCALL_FALLBACK:-}" ]; then export MYCALL="$APRS_MYCALL_FALLBACK"; fi
-  export AWS_REGION ACCOUNT_ID DATA_BUCKET APRS_ACTOR
+  if [ -z "${MYCALL:-}" ] && [ -n "${FLEET_MYCALL_FALLBACK:-}" ]; then export MYCALL="$FLEET_MYCALL_FALLBACK"; fi
+  export AWS_REGION ACCOUNT_ID DATA_BUCKET FLEET_ACTOR
 }
 
 # release_render <ring> <release> <out-file>    (no AWS calls)
@@ -55,9 +55,9 @@ release_render() {
   need_ring "$ring"
   local fallback="${MYCALL:-}"
   (
-    APRS_MYCALL_FALLBACK="$fallback"
+    FLEET_MYCALL_FALLBACK="$fallback"
     release_export "$rel"
-    fleetpy render-deployment --template "$APRS_ROOT/deployments/ring.template.json" \
+    fleetpy render-deployment --template "$FLEET_ROOT/deployments/ring.template.json" \
       --ring "$ring" --out "$out"
   )
 }

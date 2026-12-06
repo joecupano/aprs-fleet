@@ -27,7 +27,7 @@ This runs, without AWS, network or Pi:
 | `tests/test_host_prep.sh` | Pi baseline, image stage |
 | `tests/test_image.sh` | image inputs on the workstation: the station's published public identity, Greengrass pin, bundle checks (baseline match, bad station files), pi-gen hand-off, refusal on the management station |
 | `tests/test_access.sh` | step 9: fleet-account trail (organization trail reused), alert topics and rules; refuses the management account or an account outside an Organization |
-| `tests/test_org.sh` | `workstation/setup-org.sh`: every call through the `aprs-org` profile (and none through `aprs` with `--fleet-account`); account checks (management account, active fleet member); permission sets assigned to groups on the fleet account (never users, never the administrator set, never the management account); the SCP created from the rendered file and attached to the fleet account only; organization trail; management-account alerts; stops before any change if a console group is missing |
+| `tests/test_org.sh` | `workstation/setup-org.sh`: every call through the `fleet-org` profile (and none through `fleet` with `--fleet-account`); account checks (management account, active fleet member); permission sets assigned to groups on the fleet account (never users, never the administrator set, never the management account); the SCP created from the rendered file and attached to the fleet account only; organization trail; management-account alerts; stops before any change if a console group is missing |
 | `tests/test_layout.sh` | repository layout: the copied shared files are identical (`common.sh`, `fleetlib.py`, `policy.sh`, `host-prep.sh`); `mgt-station/` installs and runs with nothing else from the checkout, and a re-install removes stale files; `workstation/` runs with only `pi/` beside it; step 8 reads a relative CA path from where you ran it |
 | `tests/test_station.sh` | management station install, `iotctl` identity and audit |
 | `tests/test_certs.sh` | management station certificates: renewal, the try-before-switch step, root-only CA keys, migration from the older layout |
@@ -65,11 +65,11 @@ Run this only when an AWS sandbox account, a sandbox management station and two 
 | 14 | **Rotate A:** `rotate start`, `verify`, `rollback`; again `start`, `verify`, `finalize`, `verify` | Pi reconnects after rollback on the previous certificate. After finalize the old certificate is refused |
 | 15 | **Retire B:** preview, then `--apply` | B's certificate is REVOKED, B is gone from the core devices, its host key is unpinned, and its S3 data is still readable |
 | 16 | `gpasswd -d alice iot-management`; `alice` runs `iotctl token list` | Refused immediately. No device change needed |
-| 17 | **SCP:** with the standing `AdministratorAccess` (before Part 4), try `aws greengrassv2 create-deployment` and `aws iot create-certificate-from-csr` on the workstation; try `aws cloudtrail stop-logging --name aprs-account-trail` (if it exists) with `APRSFleetBreakGlass` | Both fleet calls are denied by a service control policy. The trail call is denied. `iotctl` deployments still work |
-| 18 | **Part 4:** deploy TEAM; request `AdministratorAccess` on the fleet account as an `APRSFleetAdmins` member, approve it as an `APRSFleetApprovers` member, sign in, then end the request | The session works while the request is active, and an `aprs-access-elevated-session` alert arrives from the fleet account. After the request ends, the assignment is gone |
-| 19 | **Part 4:** remove the standing `AdministratorAccess` assignment from `APRSFleetAdmins` | A `DeleteAccountAssignment` alert arrives. `iotctl endpoints` still works. A bootstrap script now fails with access denied |
-| 20 | Sign in with `APRSFleetReadOnly`; try to cancel a deployment and revoke a certificate | Views work; both changes are denied |
-| 21 | Sign in with `APRSFleetBreakGlass`; deactivate Pi A's certificate, then try to create a deployment | Session alert arrives. Deactivation works, and the deployment is denied. Reactivate it through a TEAM request afterwards |
+| 17 | **SCP:** with the standing `AdministratorAccess` (before Part 4), try `aws greengrassv2 create-deployment` and `aws iot create-certificate-from-csr` on the workstation; try `aws cloudtrail stop-logging --name iot-fleet-account-trail` (if it exists) with `IoTFleetBreakGlass` | Both fleet calls are denied by a service control policy. The trail call is denied. `iotctl` deployments still work |
+| 18 | **Part 4:** deploy TEAM; request `AdministratorAccess` on the fleet account as an `IoTFleetAdmins` member, approve it as an `IoTFleetApprovers` member, sign in, then end the request | The session works while the request is active, and an `iot-fleet-access-elevated-session` alert arrives from the fleet account. After the request ends, the assignment is gone |
+| 19 | **Part 4:** remove the standing `AdministratorAccess` assignment from `IoTFleetAdmins` | A `DeleteAccountAssignment` alert arrives. `iotctl endpoints` still works. A bootstrap script now fails with access denied |
+| 20 | Sign in with `IoTFleetReadOnly`; try to cancel a deployment and revoke a certificate | Views work; both changes are denied |
+| 21 | Sign in with `IoTFleetBreakGlass`; deactivate Pi A's certificate, then try to create a deployment | Session alert arrives. Deactivation works, and the deployment is denied. Reactivate it through a TEAM request afterwards |
 
 Capture per step:
 
@@ -85,7 +85,7 @@ These are implemented to the documentation available, but only a sandbox can pro
    - package name and version format of the pinned `.deb` (`GREENGRASS_LITE_PACKAGE`)
    - systemd target name (`greengrass-lite.target`) and the `ggcore` user owning `/etc/greengrass`
    - config keys in the generated `/etc/greengrass/config.yaml`: `runWithDefault.posixUser`, `greengrassDataPlanePort`
-   - the reconnect log line `iot-rotate-device` waits for (`APRS_CONNECT_PATTERN`)
+   - the reconnect log line `iot-rotate-device` waits for (`FLEET_CONNECT_PATTERN`)
 2. **Components on nucleus lite:**
    - `aws.greengrass.SecureTunneling` and `aws.greengrass.SystemLogForwarder` deploy and run
    - the Uploader's dependency on `aws.greengrass.TokenExchangeService` resolves to nucleus lite's built-in token service
@@ -104,11 +104,11 @@ These are implemented to the documentation available, but only a sandbox can pro
    - the organization trail covers the fleet account for EventBridge: a member account's EventBridge receives `AWS API Call via CloudTrail` events with only the organization trail logging, and `describe-trails` in the member lists it with `IsOrganizationTrail` true (step 9 relies on both)
    - `create-trail --is-organization-trail` works after `enable-aws-service-access` for CloudTrail, with the bucket policy's `AWSLogs/<org id>/` prefix
    - each alert fires in the region it's created for: Identity Center changes (Identity Center region), Organizations changes (`us-east-1`), `AssumeRoleWithSAML` for administrator or break-glass sessions, and root activity and console sign-ins (`us-east-1`)
-   - Identity Center changes TEAM makes as delegated administrator are recorded in the TEAM account, not the management account, so `aprs-access-identity-center` doesn't see them. The fleet account's `aprs-access-elevated-session` alert is what catches a TEAM-granted session. Confirm, and decide whether TEAM's own notifications are enough for requests and approvals
-   - the SCP: `aws:PrincipalArn` with `ArnNotLike` matches `APRSFleetStationRole` for both credential modes (instance profile and Roles Anywhere sessions), and the `AWSReservedSSO_AdministratorAccess_*` pattern matches Identity Center's role path
-   - registering TEAM's account as delegated administrator (Identity Center, CloudTrail Lake, account management) shows up as `RegisterDelegatedAdministrator` events that `aprs-access-organization` matches
+   - Identity Center changes TEAM makes as delegated administrator are recorded in the TEAM account, not the management account, so `iot-fleet-access-identity-center` doesn't see them. The fleet account's `iot-fleet-access-elevated-session` alert is what catches a TEAM-granted session. Confirm, and decide whether TEAM's own notifications are enough for requests and approvals
+   - the SCP: `aws:PrincipalArn` with `ArnNotLike` matches `IoTFleetStationRole` for both credential modes (instance profile and Roles Anywhere sessions), and the `AWSReservedSSO_AdministratorAccess_*` pattern matches Identity Center's role path
+   - registering TEAM's account as delegated administrator (Identity Center, CloudTrail Lake, account management) shows up as `RegisterDelegatedAdministrator` events that `iot-fleet-access-organization` matches
    - TEAM, as delegated administrator, can assign and remove `AdministratorAccess` on the fleet account (it must not be provisioned to the management account)
    - the `wildcard` role-ARN pattern matches the actual `AWSReservedSSO_…` role ARN, including its region path segment
    - the alert email template renders as intended
-   - the console pages operators use work with `APRSFleetReadOnly`, and the break-glass actions work with `APRSFleetBreakGlass` (the console may call actions the policies don't list)
+   - the console pages operators use work with `IoTFleetReadOnly`, and the break-glass actions work with `IoTFleetBreakGlass` (the console may call actions the policies don't list)
 9. **Firewall:** the nftables ruleset loads early (`iot-firewall.service`), the first-boot DNS exception closes, and NetworkManager leaves `resolv.conf` alone (`dns=none`).

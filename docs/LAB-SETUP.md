@@ -2,7 +2,7 @@
 
 Use this document to wipe a lab or test installation and start again from [FIRST-TIME-SETUP.md](FIRST-TIME-SETUP.md): a new administrator workstation, a new management station, clean AWS accounts and reflashed Pis.
 
-**Use this only for a lab.** Everything here is destructive: it deletes device identities, the APRS data and the audit trail. Nothing can be recovered afterwards, and every Pi has to be reflashed and enrolled again. If you want to keep the APRS data, download it from `aprs-sigint-data-<account>` before you start.
+**Use this only for a lab.** Everything here is destructive: it deletes device identities, the APRS data and the audit trail. Nothing can be recovered afterwards, and every Pi has to be reflashed and enrolled again. If you want to keep the APRS data, download it from `iot-fleet-data-<account>` before you start.
 
 ## What a fresh start means
 
@@ -32,11 +32,11 @@ The project's first versions (the numbered scripts up to `22_…sh`) also create
 
 ## Sign in to the old account
 
-From a workstation with the AWS CLI (step 1), make a profile for the account that holds the fleet's resources, and use it for everything in the next section. A separate name keeps it apart from the new `aprs` and `aprs-org` profiles:
+From a workstation with the AWS CLI (step 1), make a profile for the account that holds the fleet's resources, and use it for everything in the next section. A separate name keeps it apart from the new `fleet` and `fleet-org` profiles:
 
 ```bash
-aws configure sso --profile aprs-old       # choose the account and AdministratorAccess
-export AWS_PROFILE=aprs-old
+aws configure sso --profile fleet-old       # choose the account and AdministratorAccess
+export AWS_PROFILE=fleet-old
 export AWS_REGION=us-east-1                # the fleet region (AWS_REGION in the old env.sh)
 ACCT="$(aws sts get-caller-identity --query Account --output text)"; echo "$ACCT"
 ```
@@ -70,8 +70,8 @@ aws logs describe-log-groups --log-group-name-prefix /aws/greengrass --query 'lo
 aws cloudtrail describe-trails --query 'trailList[].[Name,HomeRegion,IsOrganizationTrail]' --output text
 for r in $(printf '%s\n' us-east-1 "$AWS_REGION" <identity-center-region> | sort -u); do
   echo "== $r"
-  aws --region "$r" events list-rules --name-prefix aprs-access- --query 'Rules[].Name' --output text
-  aws --region "$r" sns list-topics --query "Topics[?ends_with(TopicArn,':aprs-access-alerts')].TopicArn" --output text
+  aws --region "$r" events list-rules --name-prefix iot-fleet-access- --query 'Rules[].Name' --output text
+  aws --region "$r" sns list-topics --query "Topics[?ends_with(TopicArn,':iot-fleet-access-alerts')].TopicArn" --output text
 done
 ```
 
@@ -142,7 +142,7 @@ Detaching takes effect asynchronously. If `delete-thing` or `delete-certificate`
 A policy's non-default versions must be deleted before the policy itself:
 
 ```bash
-for pol in APRSCoreDevicePolicy GreengrassV2IoTThingPolicy GreengrassProvisioningClaimPolicy; do
+for pol in IoTFleetCoreDevicePolicy GreengrassV2IoTThingPolicy GreengrassProvisioningClaimPolicy; do
   aws iot get-policy --policy-name "$pol" >/dev/null 2>&1 || continue
   for v in $(aws iot list-policy-versions --policy-name "$pol" --query 'policyVersions[?!isDefaultVersion].versionId' --output text); do
     aws iot delete-policy-version --policy-name "$pol" --policy-version-id "$v"
@@ -152,26 +152,26 @@ done
 aws iot delete-role-alias --role-alias GreengrassV2TokenExchangeRoleAlias
 aws iot delete-thing-group --thing-group-name APRS-Ring0
 aws iot delete-thing-group --thing-group-name APRS-Ring1
-aws iot delete-provisioning-template --template-name APRSFleetTemplate     # old layout only
+aws iot delete-provisioning-template --template-name IoTFleetTemplate     # old layout only
 ```
 
 ### 5. IAM Roles Anywhere
 
 ```bash
-for p in $(aws rolesanywhere list-profiles --query "profiles[?name=='aprs-fleet-station'].profileId" --output text); do
+for p in $(aws rolesanywhere list-profiles --query "profiles[?name=='iot-fleet-station'].profileId" --output text); do
   aws rolesanywhere delete-profile --profile-id "$p"
 done
-for a in $(aws rolesanywhere list-trust-anchors --query "trustAnchors[?name=='aprs-fleet-station'].trustAnchorId" --output text); do
+for a in $(aws rolesanywhere list-trust-anchors --query "trustAnchors[?name=='iot-fleet-station'].trustAnchorId" --output text); do
   aws rolesanywhere delete-trust-anchor --trust-anchor-id "$a"
 done
 ```
 
 ### 6. IAM roles and the instance profile
 
-`APRSFleetStationRole` (step 8) and `GreengrassV2TokenExchangeRole` (step 5) exist today. `GreengrassFleetProvisioningRole` and `APRSFleetSSMServiceRole` come from the old layout. A role must lose its policies and instance profiles before it can be deleted. `GreengrassV2TokenExchangeRole` is AWS's suggested default name, so check that nothing else in the account uses it.
+`IoTFleetStationRole` (step 8) and `GreengrassV2TokenExchangeRole` (step 5) exist today. `GreengrassFleetProvisioningRole` and `IoTFleetSSMServiceRole` come from the old layout. A role must lose its policies and instance profiles before it can be deleted. `GreengrassV2TokenExchangeRole` is AWS's suggested default name, so check that nothing else in the account uses it.
 
 ```bash
-for r in APRSFleetStationRole GreengrassV2TokenExchangeRole GreengrassFleetProvisioningRole APRSFleetSSMServiceRole; do
+for r in IoTFleetStationRole GreengrassV2TokenExchangeRole GreengrassFleetProvisioningRole IoTFleetSSMServiceRole; do
   aws iam get-role --role-name "$r" >/dev/null 2>&1 || continue
   for p in $(aws iam list-role-policies --role-name "$r" --query PolicyNames --output text); do
     aws iam delete-role-policy --role-name "$r" --policy-name "$p"
@@ -184,7 +184,7 @@ for r in APRSFleetStationRole GreengrassV2TokenExchangeRole GreengrassFleetProvi
   done
   aws iam delete-role --role-name "$r"
 done
-aws iam delete-instance-profile --instance-profile-name APRSFleetStationProfile 2>/dev/null || true
+aws iam delete-instance-profile --instance-profile-name IoTFleetStationProfile 2>/dev/null || true
 ```
 
 If the old management station ran on EC2, terminate that instance (or detach the profile from it) first.
@@ -217,7 +217,7 @@ print(json.dumps({"Objects": objs, "Quiet": True}) if objs else "")')" && [ -n "
     aws s3api delete-objects --bucket "$b" --delete "$batch" >/dev/null
   done
 }
-for b in "aprs-sigint-data-$ACCT" "aprs-gg-artifacts-$ACCT"; do
+for b in "iot-fleet-data-$ACCT" "iot-fleet-artifacts-$ACCT"; do
   aws s3api head-bucket --bucket "$b" 2>/dev/null || continue
   empty_bucket "$b" && aws s3api delete-bucket --bucket "$b"
 done
@@ -235,21 +235,21 @@ done
 
 ### 10. Fleet-account trail and alerts (step 9)
 
-Delete these only if step 9 created them: the inventory lists rules named `aprs-access-*`, a topic `aprs-access-alerts` and a trail `aprs-account-trail`. Leave any other trail alone. In situation A, an earlier version of step 9 may also have created the `aprs-access-identity-center` rule here.
+Delete these only if step 9 created them: the inventory lists rules named `iot-fleet-access-*`, a topic `iot-fleet-access-alerts` and a trail `iot-fleet-account-trail`. Leave any other trail alone. In situation A, an earlier version of step 9 may also have created the `iot-fleet-access-identity-center` rule here.
 
 ```bash
 for r in $(printf '%s\n' us-east-1 "$AWS_REGION" <identity-center-region> | sort -u); do
-  for rule in $(aws --region "$r" events list-rules --name-prefix aprs-access- --query 'Rules[].Name' --output text); do
+  for rule in $(aws --region "$r" events list-rules --name-prefix iot-fleet-access- --query 'Rules[].Name' --output text); do
     aws --region "$r" events remove-targets --rule "$rule" --ids email
     aws --region "$r" events delete-rule --name "$rule"
   done
-  for t in $(aws --region "$r" sns list-topics --query "Topics[?ends_with(TopicArn,':aprs-access-alerts')].TopicArn" --output text); do
+  for t in $(aws --region "$r" sns list-topics --query "Topics[?ends_with(TopicArn,':iot-fleet-access-alerts')].TopicArn" --output text); do
     aws --region "$r" sns delete-topic --topic-arn "$t"
   done
 done
-aws cloudtrail delete-trail --name aprs-account-trail 2>/dev/null || true
-if aws s3api head-bucket --bucket "aprs-cloudtrail-$ACCT" 2>/dev/null; then
-  empty_bucket "aprs-cloudtrail-$ACCT" && aws s3api delete-bucket --bucket "aprs-cloudtrail-$ACCT"
+aws cloudtrail delete-trail --name iot-fleet-account-trail 2>/dev/null || true
+if aws s3api head-bucket --bucket "iot-fleet-cloudtrail-$ACCT" 2>/dev/null; then
+  empty_bucket "iot-fleet-cloudtrail-$ACCT" && aws s3api delete-bucket --bucket "iot-fleet-cloudtrail-$ACCT"
 fi
 ```
 
@@ -263,23 +263,23 @@ Run the [inventory](#take-an-inventory-first) again. Every command should print 
 
 Situation A only. Once the fleet's resources are gone, the old account holds Identity Center and, usually, an Organization. In the IAM Identity Center console:
 
-1. **Old permission sets.** If an earlier step 9 created `APRSFleetReadOnly` and `APRSFleetBreakGlass`, go to **AWS accounts**, select this account, and remove their assignments. Then delete both sets under **Permission sets**. `workstation/setup-org.sh` creates them again, on the fleet account.
+1. **Old permission sets.** If an earlier step 9 created `IoTFleetReadOnly` and `IoTFleetBreakGlass`, go to **AWS accounts**, select this account, and remove their assignments. Then delete both sets under **Permission sets**. `workstation/setup-org.sh` creates them again, on the fleet account.
 2. **Keep or reset Identity Center.** Keeping it is simplest: users, MFA devices, groups and the access portal URL all stay. To reset it completely, delete the IAM Identity Center configuration (in its **Settings**). That deletes every user, group, permission set and assignment, and a new instance gets a new access portal URL. You then do the [step 2 prerequisites](FIRST-TIME-SETUP.md#step-2-workstation2_configure_credentialssh-then-workstation2_configure_credentialssh---org) from the start, signed in as root.
-3. **`AdministratorAccess` on this account.** The old setup assigned it here, which TEAM can't work with (it can't manage a permission set provisioned to the management account). Don't remove it yet: create `APRSOrgAdministrator`, assign it to `APRSOrgAdmins` on this account (step 2 prerequisites, items 7 and 8), and sign in with it. Only then remove the `AdministratorAccess` assignment here. If you remove it first, only the root user can get back in.
+3. **`AdministratorAccess` on this account.** The old setup assigned it here, which TEAM can't work with (it can't manage a permission set provisioned to the management account). Don't remove it yet: create `IoTFleetOrgAdministrator`, assign it to `IoTFleetOrgAdmins` on this account (step 2 prerequisites, items 7 and 8), and sign in with it. Only then remove the `AdministratorAccess` assignment here. If you remove it first, only the root user can get back in.
 4. **IAM users and access keys.** Check **IAM → Users** for users or access keys made along the way, and delete what isn't needed. The project uses none.
 
 Then continue with the step 2 prerequisites: create the Organization if there isn't one, then the fleet and TEAM member accounts.
 
 ## Organization-level resources
 
-Situation B, and only to remove these for good. Use the `aprs-org` profile (the management account, with `APRSOrgAdministrator`). Re-running `workstation/setup-org.sh` repairs them, so you don't need to delete them before a normal reset.
+Situation B, and only to remove these for good. Use the `fleet-org` profile (the management account, with `IoTFleetOrgAdministrator`). Re-running `workstation/setup-org.sh` repairs them, so you don't need to delete them before a normal reset.
 
 | Resource | How to remove it |
 |---|---|
-| SCP `APRSFleetGuardrails` | **Organizations → Policies → Service control policies →** `APRSFleetGuardrails` → **Targets**: detach it from the fleet account, then delete it. The fleet account keeps AWS's `FullAWSAccess`: an account must always have at least one SCP. Leave SCPs enabled unless you use them nowhere else |
-| Organization trail `aprs-org-trail` | **CloudTrail → Trails** (in its home region) → delete. Then empty and delete the bucket `aprs-org-cloudtrail-<management account>` (`empty_bucket` above works). Delete trails before closing any account: CloudTrail trails keep delivering after an account is closed |
-| Alerts | in `us-east-1`, the Identity Center region and the fleet region: the `aprs-access-*` EventBridge rules (remove the `email` target first) and the `aprs-access-alerts` topic, as in [part 10](#10-fleet-account-trail-and-alerts-step-9) |
-| Permission sets `APRSFleetReadOnly`, `APRSFleetBreakGlass` | **IAM Identity Center → AWS accounts →** the fleet account: remove their assignments. Then delete the sets |
+| SCP `IoTFleetGuardrails` | **Organizations → Policies → Service control policies →** `IoTFleetGuardrails` → **Targets**: detach it from the fleet account, then delete it. The fleet account keeps AWS's `FullAWSAccess`: an account must always have at least one SCP. Leave SCPs enabled unless you use them nowhere else |
+| Organization trail `iot-fleet-org-trail` | **CloudTrail → Trails** (in its home region) → delete. Then empty and delete the bucket `iot-fleet-org-cloudtrail-<management account>` (`empty_bucket` above works). Delete trails before closing any account: CloudTrail trails keep delivering after an account is closed |
+| Alerts | in `us-east-1`, the Identity Center region and the fleet region: the `iot-fleet-access-*` EventBridge rules (remove the `email` target first) and the `iot-fleet-access-alerts` topic, as in [part 10](#10-fleet-account-trail-and-alerts-step-9) |
+| Permission sets `IoTFleetReadOnly`, `IoTFleetBreakGlass` | **IAM Identity Center → AWS accounts →** the fleet account: remove their assignments. Then delete the sets |
 | CloudTrail trusted access | only if nothing else uses it: **Organizations → Services → CloudTrail → Disable trusted access** |
 
 **TEAM account.** Follow TEAM's [uninstall guide](https://aws-samples.github.io/iam-identity-center-team/docs/deployment/uninstall.html): it runs `deployment/destroy.sh`, removes the TEAM application from Identity Center, and leaves the versioned Amplify bucket for you to empty and delete. The guide says it leaves the delegated administrator configuration in place. Deregister the TEAM account yourself (Identity Center, CloudTrail Lake, account management) from the management account, and delete the CloudTrail Lake organization event data store in the TEAM account. An event data store bills for the data it keeps, and it has termination protection that must be turned off before you can delete it.
@@ -303,7 +303,7 @@ Details: [Closing a member account](https://docs.aws.amazon.com/organizations/la
 
 ```bash
 # AWS profiles and cached sign-ins
-aws configure list-profiles                     # remove the aprs, aprs-org and aprs-old sections from ~/.aws/config
+aws configure list-profiles                     # remove the fleet, fleet-org and fleet-old sections from ~/.aws/config
 rm -rf ~/.aws/sso/cache ~/.aws/cli/cache
 # local state in the checkout: env.sh, ca.pem, build/, ssh/, releases history, enrollments ...
 git -C ~/source/aprs-fleet clean -ndX           # preview: lists only files .gitignore covers
@@ -313,7 +313,7 @@ ssh-keygen -R <management-station>
 ssh-keygen -R <build-pi>
 ```
 
-`git clean -X` removes only ignored files. Committed files, including the Greengrass pin `workstation/image/greengrass/artifacts.lock`, stay. Delete old image files (`aprs-base.img`, `aprs-image-bundle.tar`) too: they contain the old management station's CA certificate and SSH key.
+`git clean -X` removes only ignored files. Committed files, including the Greengrass pin `workstation/image/greengrass/artifacts.lock`, stay. Delete old image files (`aprs-base.img`, `edge-image-bundle.tar`) too: they contain the old management station's CA certificate and SSH key.
 
 ## Management station
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""APRS fleet helper: strict validation and JSON-aware rendering.
+"""IoT fleet helper: strict validation and JSON-aware rendering.
 
 Stdlib only, so it runs anywhere with python3. Nothing here calls AWS; every
 output can be inspected before a request is sent.
@@ -36,7 +36,7 @@ import sys
 SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 RELEASE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
 RING = re.compile(r"^APRS-Ring[01]$")
-THING = re.compile(r"^aprs-pi-[0-9a-f]{8}$")
+THING = re.compile(r"^edge-(rpi|nuc)-[0-9a-f]{8}$")
 # Callsign with optional SSID 0-15 (receive-only; just a label in Direwolf).
 CALLSIGN = re.compile(r"^[A-Z0-9]{3,7}(-([0-9]|1[0-5]))?$")
 REGION = re.compile(r"^[a-z]{2}(-gov)?-[a-z]+-[0-9]$")
@@ -52,7 +52,7 @@ MANIFEST_KEYS = ["RELEASE"] + VERSION_KEYS + ["MYCALL"]
 
 # Values the deployment renderer consumes, with their validators.
 RENDER_INPUTS = {
-    "RING": RING, "RELEASE": RELEASE, "MYCALL": CALLSIGN, "APRS_ACTOR": ACTOR,
+    "RING": RING, "RELEASE": RELEASE, "MYCALL": CALLSIGN, "FLEET_ACTOR": ACTOR,
     "AWS_REGION": REGION, "ACCOUNT_ID": ACCOUNT, "DATA_BUCKET": BUCKET,
     **{k: SEMVER for k in VERSION_KEYS},
 }
@@ -315,7 +315,7 @@ def tes_policy():
          "Action": ["s3:PutObject", "s3:AbortMultipartUpload"],
          "Resource": f"arn:aws:s3:::{data}/aprs/thing={thing}/*",
          "Condition": {"Null": {"credentials-iot:ThingName": "false"},
-                       "StringLike": {"credentials-iot:ThingName": "aprs-pi-*"}}},
+                       "StringLike": {"credentials-iot:ThingName": "edge-*"}}},
         {"Sid": "GreengrassLogGroups", "Effect": "Allow",
          "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:DescribeLogStreams"],
          "Resource": lg},
@@ -337,7 +337,7 @@ def station_policy():
     pol = env_req("DEVICE_POLICY", IAM_NAME)
     iot = f"arn:aws:iot:{r}:{acct}"
     gg = f"arn:aws:greengrass:{r}:{acct}"
-    things = f"{iot}:thing/aprs-pi-*"
+    things = f"{iot}:thing/edge-*"
     rings = [f"{iot}:thinggroup/APRS-Ring0", f"{iot}:thinggroup/APRS-Ring1"]
     return {"Version": "2012-10-17", "Statement": [
         {"Sid": "FleetThings", "Effect": "Allow",
@@ -363,10 +363,10 @@ def station_policy():
          "Condition": {"ForAllValues:StringEquals": {"iot:TunnelDestinationService": ["SSH"]}}},
         {"Sid": "TagFleetTunnels", "Effect": "Allow", "Action": "iot:TagResource",
          "Resource": f"{iot}:tunnel/*",
-         "Condition": {"StringEquals": {"aws:RequestTag/fleet": "aprs"}}},
+         "Condition": {"StringEquals": {"aws:RequestTag/fleet": "iot-fleet"}}},
         {"Sid": "ManageFleetTunnels", "Effect": "Allow",
          "Action": ["iot:CloseTunnel", "iot:DescribeTunnel"], "Resource": f"{iot}:tunnel/*",
-         "Condition": {"StringEquals": {"aws:ResourceTag/fleet": "aprs"}}},
+         "Condition": {"StringEquals": {"aws:ResourceTag/fleet": "iot-fleet"}}},
         {"Sid": "ListWithoutResourceScope", "Effect": "Allow",
          "Action": ["iot:ListTunnels", "greengrass:ListCoreDevices", "greengrass:ListComponents",
                     "greengrass:ListDeployments"], "Resource": "*"},
@@ -381,7 +381,7 @@ def station_policy():
         {"Sid": "FleetCoreDevices", "Effect": "Allow",
          "Action": ["greengrass:GetCoreDevice", "greengrass:DeleteCoreDevice",
                     "greengrass:ListEffectiveDeployments", "greengrass:ListInstalledComponents"],
-         "Resource": f"{gg}:coreDevices:aprs-pi-*"},
+         "Resource": f"{gg}:coreDevices:edge-*"},
         {"Sid": "PublishFleetComponents", "Effect": "Allow",
          "Action": ["greengrass:CreateComponentVersion", "greengrass:DescribeComponent",
                     "greengrass:ListComponentVersions"],
@@ -447,7 +447,7 @@ def art_bucket_policy():
 # setup, nobody keeps AdministratorAccess: operators look (read-only) and a
 # small break-glass group can only STOP things while the station is down.
 # Neither can deploy, issue certificates, open tunnels or touch IAM.
-STATION_PROFILE = "APRSFleetStationProfile"
+STATION_PROFILE = "IoTFleetStationProfile"
 
 
 def access_readonly_policy():
@@ -457,7 +457,7 @@ def access_readonly_policy():
     pol = env_req("DEVICE_POLICY", IAM_NAME)
     iot = f"arn:aws:iot:{r}:{acct}"
     gg = f"arn:aws:greengrass:{r}:{acct}"
-    things = f"{iot}:thing/aprs-pi-*"
+    things = f"{iot}:thing/edge-*"
     rings = [f"{iot}:thinggroup/APRS-Ring0", f"{iot}:thinggroup/APRS-Ring1"]
     fleet_logs = f"arn:aws:logs:{r}:{acct}:log-group:/aws/greengrass/*"
     return {"Version": "2012-10-17", "Statement": [
@@ -475,7 +475,7 @@ def access_readonly_policy():
         {"Sid": "ViewCoreDevices", "Effect": "Allow",
          "Action": ["greengrass:GetCoreDevice", "greengrass:ListEffectiveDeployments",
                     "greengrass:ListInstalledComponents"],
-         "Resource": f"{gg}:coreDevices:aprs-pi-*"},
+         "Resource": f"{gg}:coreDevices:edge-*"},
         {"Sid": "ViewDeployments", "Effect": "Allow", "Action": "greengrass:GetDeployment",
          "Resource": f"{gg}:deployments:*"},
         {"Sid": "ViewComponents", "Effect": "Allow",
@@ -502,7 +502,7 @@ def access_breakglass_policy():
     acct = env_req("ACCOUNT_ID", ACCOUNT)
     iot = f"arn:aws:iot:{r}:{acct}"
     gg = f"arn:aws:greengrass:{r}:{acct}"
-    things = f"{iot}:thing/aprs-pi-*"
+    things = f"{iot}:thing/edge-*"
     rings = [f"{iot}:thinggroup/APRS-Ring0", f"{iot}:thinggroup/APRS-Ring1"]
     return {"Version": "2012-10-17", "Statement": [
         # UpdateCertificate can't be limited to INACTIVE/REVOKED by IAM; it can also
@@ -556,16 +556,16 @@ def trail_bucket_policy(bucket, trail, org_id=None):
 
 def alert_topic_policy(topic):
     acct = env_req("ACCOUNT_ID", ACCOUNT)
-    m = re.match(r"^arn:aws[a-z-]*:sns:([a-z0-9-]+):([0-9]{12}):aprs-access-alerts$", topic or "")
+    m = re.match(r"^arn:aws[a-z-]*:sns:([a-z0-9-]+):([0-9]{12}):iot-fleet-access-alerts$", topic or "")
     if not m or m.group(2) != acct:
-        fail("alert-topic needs --topic <arn of aprs-access-alerts in this account>")
+        fail("alert-topic needs --topic <arn of iot-fleet-access-alerts in this account>")
     return {"Version": "2012-10-17", "Statement": [
         {"Sid": "AccountOwner", "Effect": "Allow", "Principal": {"AWS": f"arn:aws:iam::{acct}:root"},
          "Action": ["sns:GetTopicAttributes", "sns:SetTopicAttributes", "sns:Subscribe",
                     "sns:ListSubscriptionsByTopic", "sns:Publish", "sns:DeleteTopic"], "Resource": topic},
         {"Sid": "FleetAccessAlertRules", "Effect": "Allow", "Principal": {"Service": "events.amazonaws.com"},
          "Action": "sns:Publish", "Resource": topic,
-         "Condition": {"ArnLike": {"aws:SourceArn": f"arn:aws:events:{m.group(1)}:{acct}:rule/aprs-access-*"}}},
+         "Condition": {"ArnLike": {"aws:SourceArn": f"arn:aws:events:{m.group(1)}:{acct}:rule/iot-fleet-access-*"}}},
     ]}
 
 
@@ -591,7 +591,7 @@ SCP_STATION_ONLY = ["greengrass:CreateDeployment", "greengrass:CreateComponentVe
 
 def fleet_scp():
     acct = env_req("ACCOUNT_ID", ACCOUNT)
-    station = f"arn:aws:iam::{acct}:role/APRSFleetStationRole"
+    station = f"arn:aws:iam::{acct}:role/IoTFleetStationRole"
     admin = f"arn:aws:iam::{acct}:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_AdministratorAccess_*"
     return {"Version": "2012-10-17", "Statement": [
         {"Sid": "OnlyTheStationStartsThingsOnPis", "Effect": "Deny", "Action": SCP_STATION_ONLY,
@@ -601,9 +601,9 @@ def fleet_scp():
                     "cloudtrail:PutEventSelectors", "events:DeleteRule", "events:DisableRule",
                     "events:PutRule", "events:PutTargets", "events:RemoveTargets",
                     "sns:DeleteTopic", "sns:SetTopicAttributes", "sns:Unsubscribe"],
-         "Resource": [f"arn:aws:cloudtrail:*:{acct}:trail/aprs-account-trail",
-                      f"arn:aws:events:*:{acct}:rule/aprs-access-*",
-                      f"arn:aws:sns:*:{acct}:aprs-access-alerts"],
+         "Resource": [f"arn:aws:cloudtrail:*:{acct}:trail/iot-fleet-account-trail",
+                      f"arn:aws:events:*:{acct}:rule/iot-fleet-access-*",
+                      f"arn:aws:sns:*:{acct}:iot-fleet-access-alerts"],
          "Condition": {"ArnNotLike": {"aws:PrincipalArn": admin}}},
         {"Sid": "StayInTheOrganization", "Effect": "Deny", "Action": "organizations:LeaveOrganization",
          "Resource": "*"},
@@ -613,7 +613,7 @@ def fleet_scp():
 # EventBridge patterns for the access alerts (CloudTrail management events).
 # Sessions that alert (elevated-session): the fleet's administrator set (granted
 # through TEAM), break-glass, and the management account's own administrator set.
-ADMIN_SETS = ["AdministratorAccess", "APRSFleetBreakGlass", "APRSOrgAdministrator"]
+ADMIN_SETS = ["AdministratorAccess", "IoTFleetBreakGlass", "IoTFleetOrgAdministrator"]
 
 
 def alert_pattern(kind):

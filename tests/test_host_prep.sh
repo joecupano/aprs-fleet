@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Pi host baseline (pi/host-prep.sh): single iot-admin account, station-only
+# Pi host baseline (edge/host-prep.sh): single iot-admin account, station-only
 # firewall, localhost-only sshd, pinned Greengrass nucleus lite, first-boot agent
 # units, the patch helper, and the pi-gen image stage. Fake filesystem root.
 source "$(dirname "$0")/lib.sh"
-HP="$REPO/pi/host-prep.sh"
+HP="$REPO/edge/host-prep.sh"
 
 host_env() {
-  export APRS_SKIP_SYSTEM=1 APRS_HOST_ROOT="$T/root" APT_LOG="$T/apt.log" APRS_SYSRUN_LOG="$T/sysrun.log"
-  mkdir -p "$T/root/etc" "$T/bin" "$T/in/greengrass"; : > "$APT_LOG"; : > "$APRS_SYSRUN_LOG"
+  export FLEET_SKIP_SYSTEM=1 FLEET_HOST_ROOT="$T/root" APT_LOG="$T/apt.log" FLEET_SYSRUN_LOG="$T/sysrun.log"
+  mkdir -p "$T/root/etc" "$T/bin" "$T/in/greengrass"; : > "$APT_LOG"; : > "$FLEET_SYSRUN_LOG"
   printf 'root:x:0:0::/root:/bin/bash\nggc_user:x:998:998::/nonexistent:/usr/sbin/nologin\n' > "$T/root/etc/passwd"
   printf 'ID=debian\nVERSION_ID="12"\nVERSION_CODENAME=bookworm\n' > "$T/root/etc/os-release"
   touch "$T/root/etc/rpi-issue"
@@ -47,7 +47,7 @@ test_check_is_non_mutating_and_reports_drift() {
   assert_contains "$OUT" "iot-admin authorized_keys missing"
   assert_contains "$OUT" "file /etc/iot-fleet/firewall.nft differs or is missing"
   assert_eq "$(find "$T/root" | sort)" "$before" "(check changed the filesystem)"
-  assert_eq "$(cat "$APRS_SYSRUN_LOG")" ""
+  assert_eq "$(cat "$FLEET_SYSRUN_LOG")" ""
 }
 
 test_first_apply_requires_station_inputs() {
@@ -77,8 +77,8 @@ test_apply_builds_single_account_station_only_baseline() {
   assert_eq "$(stat -c %a "$ak")" 600
   assert_eq "$(grep -c . "$ak")" 1
   grep -q '^from="127.0.0.1,::1",no-agent-forwarding,no-port-forwarding,no-X11-forwarding ssh-ed25519 ' "$ak"
-  grep -qx 'useradd --create-home --home-dir /home/iot-admin --shell /bin/bash --comment APRS fleet management iot-admin' "$APRS_SYSRUN_LOG"
-  grep -qx 'passwd -l iot-admin' "$APRS_SYSRUN_LOG"
+  grep -qx 'useradd --create-home --home-dir /home/iot-admin --shell /bin/bash --comment IoT fleet management iot-admin' "$FLEET_SYSRUN_LOG"
+  grep -qx 'passwd -l iot-admin' "$FLEET_SYSRUN_LOG"
   grep -qx 'iot-admin ALL=(ALL) NOPASSWD: ALL' "$(f /etc/sudoers.d/iot-admin)"
   ! ls "$(f /etc/sudoers.d)" | grep -qv '^iot-admin$' || fail "unexpected sudoers files"
   # sshd: localhost (tunnel) only, key-only, iot-admin only
@@ -98,13 +98,13 @@ test_apply_builds_single_account_station_only_baseline() {
   cmp -s "$(f /etc/iot-fleet/station-ca.pem)" "$T/in/station-ca.pem"
   grep -qx 'STATION_HOST=iot-mgmt.example.net' "$(f /etc/iot-fleet/station.conf)"
   cmp -s "$(f /etc/greengrass/AmazonRootCA1.pem)" "$T/in/greengrass/AmazonRootCA1.pem"
-  grep -qx "apt-get install -y -q $T/in/greengrass/aws-greengrass-lite_2.2.0_arm64.deb" "$APRS_SYSRUN_LOG"
-  grep -qx 'systemctl enable iot-firstboot.service' "$APRS_SYSRUN_LOG"
-  grep -qx 'systemctl disable greengrass-lite.target' "$APRS_SYSRUN_LOG"
-  grep -qx 'systemctl enable iot-firewall.service iot-firewall-refresh.timer ssh.service' "$APRS_SYSRUN_LOG"
+  grep -qx "apt-get install -y -q $T/in/greengrass/aws-greengrass-lite_2.2.0_arm64.deb" "$FLEET_SYSRUN_LOG"
+  grep -qx 'systemctl enable iot-firstboot.service' "$FLEET_SYSRUN_LOG"
+  grep -qx 'systemctl disable greengrass-lite.target' "$FLEET_SYSRUN_LOG"
+  grep -qx 'systemctl enable iot-firewall.service iot-firewall-refresh.timer ssh.service' "$FLEET_SYSRUN_LOG"
   grep -qx 'ConditionPathExists=!/var/lib/iot-fleet-device/enrolled' "$(f /etc/systemd/system/iot-firstboot.service)"
   grep -qx 'RestartPreventExitStatus=3' "$(f /etc/systemd/system/iot-firstboot.service)"
-  cmp -s "$(f /usr/local/sbin/aprs-host-prep)" "$HP" || fail "installed host-prep differs"
+  cmp -s "$(f /usr/local/sbin/edge-host-prep)" "$HP" || fail "installed host-prep differs"
   run_ok bash "$HP" check
   # later applies (patch workflow) keep everything without the inputs
   run_ok bash "$HP" apply
@@ -117,8 +117,8 @@ test_other_login_accounts_are_locked() {
   assert_contains "$OUT" "login-capable account pi (only iot-admin is allowed)"
   first_apply
   assert_contains "$OUT" "Locked account 'pi'"
-  grep -qx 'usermod --lock --expiredate 1 --shell /usr/sbin/nologin pi' "$APRS_SYSRUN_LOG"
-  grep -qx 'gpasswd -d pi sudo' "$APRS_SYSRUN_LOG"
+  grep -qx 'usermod --lock --expiredate 1 --shell /usr/sbin/nologin pi' "$FLEET_SYSRUN_LOG"
+  grep -qx 'gpasswd -d pi sudo' "$FLEET_SYSRUN_LOG"
   echo 'mallory:x:1001:1001::/home/mallory:/bin/sh' >> "$T/root/etc/passwd"
   run_fail bash "$HP" check
   assert_contains "$OUT" "login-capable account mallory"
@@ -135,27 +135,27 @@ test_check_flags_extra_or_unrestricted_keys() {
 test_enrolled_device_keeps_greengrass_enabled() {
   host_env
   first_apply
-  touch "$(f /var/lib/iot-fleet-device/enrolled)"; : > "$APRS_SYSRUN_LOG"
+  touch "$(f /var/lib/iot-fleet-device/enrolled)"; : > "$FLEET_SYSRUN_LOG"
   run_ok bash "$HP" apply
-  grep -qx 'systemctl disable iot-firstboot.service' "$APRS_SYSRUN_LOG"
-  ! grep -q 'disable greengrass' "$APRS_SYSRUN_LOG" || fail "would stop Greengrass on an enrolled device"
+  grep -qx 'systemctl disable iot-firstboot.service' "$FLEET_SYSRUN_LOG"
+  ! grep -q 'disable greengrass' "$FLEET_SYSRUN_LOG" || fail "would stop Greengrass on an enrolled device"
 }
 
 test_image_mode_skips_live_system_actions() {
   host_env
   first_apply --image
-  ! grep -qE '^(udevadm|modprobe|/usr/local/sbin/iot-firewall-refresh|sshd -t)|reload' "$APRS_SYSRUN_LOG" || fail "live actions in image mode: $(cat "$APRS_SYSRUN_LOG")"
-  grep -qx 'systemctl enable iot-firstboot.service' "$APRS_SYSRUN_LOG"
-  : > "$APRS_SYSRUN_LOG"
+  ! grep -qE '^(udevadm|modprobe|/usr/local/sbin/iot-firewall-refresh|sshd -t)|reload' "$FLEET_SYSRUN_LOG" || fail "live actions in image mode: $(cat "$FLEET_SYSRUN_LOG")"
+  grep -qx 'systemctl enable iot-firstboot.service' "$FLEET_SYSRUN_LOG"
+  : > "$FLEET_SYSRUN_LOG"
   run_ok bash "$HP" apply
-  grep -qx '/usr/local/sbin/iot-firewall-refresh' "$APRS_SYSRUN_LOG"
-  grep -qx 'sshd -t' "$APRS_SYSRUN_LOG"
+  grep -qx '/usr/local/sbin/iot-firewall-refresh' "$FLEET_SYSRUN_LOG"
+  grep -qx 'sshd -t' "$FLEET_SYSRUN_LOG"
 }
 
 test_patch_helper_scan_only_simulates_and_apply_checks_sha() {
   host_env
   first_apply
-  local p sha; p="$(f /usr/local/sbin/aprs-patch)"; sha="$(sha256sum "$HP" | cut -c1-64)"
+  local p sha; p="$(f /usr/local/sbin/edge-patch)"; sha="$(sha256sum "$HP" | cut -c1-64)"
   : > "$APT_LOG"
   run_ok "$p" scan
   assert_contains "$OUT" "pkg=libssl3=3.0.15-1~deb12u1"
@@ -192,7 +192,7 @@ test_pigen_stage_applies_baseline_and_strips_identity() {
   cp "$HP" "$F/host-prep.sh"; cp "$T/in/station.conf" "$T/in/station-ca.pem" "$F/"
   cp "$T/in/station-key.pub" "$F/station-key.pub"; cp -r "$T/in/greengrass" "$F/"; echo "HOST_PREP_VERSION=3" > "$F/image-release"
   ( cd "$S/00-host-prep"
-    on_chroot() { sed "s|/root/aprs-build|$ROOTFS_DIR/root/aprs-build|g" | APRS_HOST_ROOT="$ROOTFS_DIR" bash; }
+    on_chroot() { sed "s|/root/aprs-build|$ROOTFS_DIR/root/aprs-build|g" | FLEET_HOST_ROOT="$ROOTFS_DIR" bash; }
     export -f on_chroot; export ROOTFS_DIR="$R"
     bash ./00-run.sh ) > "$T/stage.out" 2>&1 || fail "stage failed: $(cat "$T/stage.out")"
   assert_file "$R/home/iot-admin/.ssh/authorized_keys"
@@ -221,7 +221,7 @@ test_pigen_wrapper_uses_bundle_and_pins_ref() {
   PIGEN_REF=v-test PIGEN_URL="$G" run_fail "$W" --prepare-only
   assert_contains "$OUT" "--bundle"
   PIGEN_REF=v-test PIGEN_URL="$G" run_ok "$W" --bundle "$T/bundle.tar" --prepare-only
-  local D="$APRS_STATE_DIR/build/image/pi-gen" m; m="$(tail -1 <<<"$OUT")"
+  local D="$FLEET_STATE_DIR/build/image/pi-gen" m; m="$(tail -1 <<<"$OUT")"
   grep -qx "PIGEN_COMMIT=$(git -C "$G" rev-parse HEAD)" "$m"
   grep -qx "HOST_PREP_SHA256=$(sha256sum "$HP" | cut -c1-64)" "$m"
   grep -qx 'FIRST_USER_NAME="iot-admin"' "$D/config"

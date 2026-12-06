@@ -2,7 +2,7 @@
 # CloudTrail and access-alert helpers shared by workstation/9_create_access-controls.sh
 # (fleet account) and workstation/setup-org.sh (management account). Source after
 # lib/common.sh. Every AWS call goes through "${AWSC[@]}", which the caller sets
-# (for example AWSC=(aws) or AWSC=(aws --profile aprs-org)).
+# (for example AWSC=(aws) or AWSC=(aws --profile fleet-org)).
 
 # Read the IAM Identity Center region of a CLI profile: its sso_region, or the
 # sso_region of its sso-session. IDC_REGION overrides. Prints nothing if unknown.
@@ -61,13 +61,13 @@ ensure_trail() {
 }
 
 # ensure_alerts <email> <alerts dir> <policy dir> "<regions>" <kind>...
-# In each region: SNS topic aprs-access-alerts (email subscription) and one
-# EventBridge rule aprs-access-<kind> per kind, from <alerts dir>/<kind>.json.
+# In each region: SNS topic iot-fleet-access-alerts (email subscription) and one
+# EventBridge rule iot-fleet-access-<kind> per kind, from <alerts dir>/<kind>.json.
 # The topic policy is rendered for ACCOUNT_ID, so set it to this account.
 ensure_alerts() {
   local email="$1" A="$2" P="$3" regions="$4" region topic k; shift 4
   for region in $(printf '%s\n' $regions | sort -u); do
-    topic="$("${AWSC[@]}" --region "$region" sns create-topic --name aprs-access-alerts --query TopicArn --output text)"
+    topic="$("${AWSC[@]}" --region "$region" sns create-topic --name iot-fleet-access-alerts --query TopicArn --output text)"
     fleetpy render-policy alert-topic --topic "$topic" --out "$P/alert-topic-$region.json"
     "${AWSC[@]}" --region "$region" sns set-topic-attributes --topic-arn "$topic" --attribute-name Policy \
       --attribute-value "file://$P/alert-topic-$region.json"
@@ -77,18 +77,18 @@ ensure_alerts() {
       log "$region: confirm the subscription email AWS sent to $email (one per region and account)"
     fi
     for k in "$@"; do
-      "${AWSC[@]}" --region "$region" events put-rule --name "aprs-access-$k" --state ENABLED \
-        --description "APRS fleet access alert: $k" --event-pattern "file://$A/$k.json" >/dev/null
+      "${AWSC[@]}" --region "$region" events put-rule --name "iot-fleet-access-$k" --state ENABLED \
+        --description "IoT fleet access alert: $k" --event-pattern "file://$A/$k.json" >/dev/null
       cat > "$A/targets-$region-$k.json" <<EOF
 [{"Id": "email", "Arn": "$topic",
   "InputTransformer": {
     "InputPathsMap": {"event": "\$.detail.eventName", "who": "\$.detail.userIdentity.arn",
                       "role": "\$.detail.requestParameters.roleArn", "src": "\$.detail.sourceIPAddress",
                       "time": "\$.time", "region": "\$.region", "account": "\$.account"},
-    "InputTemplate": "\"APRS fleet access alert ($k): <event> by <who> <role> from <src> at <time> in account <account>, <region>. Check CloudTrail.\""}}]
+    "InputTemplate": "\"IoT fleet access alert ($k): <event> by <who> <role> from <src> at <time> in account <account>, <region>. Check CloudTrail.\""}}]
 EOF
-      "${AWSC[@]}" --region "$region" events put-targets --rule "aprs-access-$k" --targets "file://$A/targets-$region-$k.json" >/dev/null
+      "${AWSC[@]}" --region "$region" events put-targets --rule "iot-fleet-access-$k" --targets "file://$A/targets-$region-$k.json" >/dev/null
     done
-    log "$region: alerts enabled ($(printf 'aprs-access-%s ' "$@"| sed 's/ $//'))"
+    log "$region: alerts enabled ($(printf 'iot-fleet-access-%s ' "$@"| sed 's/ $//'))"
   done
 }

@@ -18,14 +18,14 @@ if [ -f env.sh ] && [ "${1:-}" != "--force" ]; then
 else
 cat > env.sh <<'ENV'
 # Fleet account resource names, read by every workstation/ script (not committed).
-export AWS_PROFILE=${AWS_PROFILE:-aprs}
+export AWS_PROFILE=${AWS_PROFILE:-fleet}
 export AWS_REGION=${AWS_REGION:-us-east-1}        # change if you chose another region
 export ACCOUNT_ID=${ACCOUNT_ID:-$(aws sts get-caller-identity --query Account --output text)}
-export DATA_BUCKET=aprs-sigint-data-${ACCOUNT_ID}
-export ART_BUCKET=aprs-gg-artifacts-${ACCOUNT_ID}
+export DATA_BUCKET=iot-fleet-data-${ACCOUNT_ID}
+export ART_BUCKET=iot-fleet-artifacts-${ACCOUNT_ID}
 export TES_ROLE=GreengrassV2TokenExchangeRole
 export TES_ALIAS=GreengrassV2TokenExchangeRoleAlias
-export DEVICE_POLICY=APRSCoreDevicePolicy         # scoped per-device IoT policy (step 6)
+export DEVICE_POLICY=IoTFleetCoreDevicePolicy         # scoped per-device IoT policy (step 6)
 ENV
 fi
 

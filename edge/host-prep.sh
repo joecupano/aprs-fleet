@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Host baseline for APRS receivers: everything the Pi needs from the OS, in one
 # file (one sha256), so component recipes never run as root.
-# Identical copies: pi/host-prep.sh (built into Pi images by workstation/)
-# and mgt-station/pi/host-prep.sh (the station's copy, for patching and the
+# Identical copies: edge/host-prep.sh (built into Pi images by workstation/)
+# and mgt-station/edge/host-prep.sh (the station's copy, for patching and the
 # image bundle check). tests/test_layout.sh checks they match.
 #
 #   sudo bash host-prep.sh check
@@ -31,13 +31,13 @@
 #
 # Applied at image build (default: on a build Pi; optional: workstation/image/pi-gen) and
 # afterwards ONLY through the patch workflow (iotctl patch), canary first.
-# Installed copy: /usr/local/sbin/aprs-host-prep
+# Installed copy: /usr/local/sbin/edge-host-prep
 set -euo pipefail
 umask 022
 
 HOST_PREP_VERSION=3
-ROOT="${APRS_HOST_ROOT:-}"            # tests: fake filesystem root
-SKIP_SYSTEM="${APRS_SKIP_SYSTEM:-0}"  # tests: log system commands instead of running them
+ROOT="${FLEET_HOST_ROOT:-}"            # tests: fake filesystem root
+SKIP_SYSTEM="${FLEET_SKIP_SYSTEM:-0}"  # tests: log system commands instead of running them
 PACKAGES=(rtl-sdr direwolf python3-boto3 python3-paho-mqtt openssh-server nftables openssl)
 MGR=iot-admin
 MGR_HOME=/home/iot-admin
@@ -48,7 +48,7 @@ UNITS=/etc/systemd/system
 IMAGE_MODE=0
 
 die() { echo "ERROR: $*" >&2; exit 1; }
-sysrun()  { if [ "$SKIP_SYSTEM" = 1 ]; then echo "$*" >> "${APRS_SYSRUN_LOG:-/dev/null}"; else "$@"; fi; }
+sysrun()  { if [ "$SKIP_SYSTEM" = 1 ]; then echo "$*" >> "${FLEET_SYSRUN_LOG:-/dev/null}"; else "$@"; fi; }
 runtime() { [ "$IMAGE_MODE" = 1 ] || sysrun "$@"; }
 kv() { sed -n "s/^$2=\\(.*\\)\$/\\1/p" "$1" 2>/dev/null | tail -1 | tr -d '"'"'"; }
 passwd_file() { echo "$ROOT/etc/passwd"; }
@@ -56,18 +56,18 @@ user_exists() { grep -q "^$1:" "$(passwd_file)" 2>/dev/null; }
 
 # =================================================================== embedded files
 content_modprobe() {
-  printf '%s\n' "# Managed by aprs-host-prep: keep the DVB-T TV driver off the RTL-SDR dongle" \
+  printf '%s\n' "# Managed by edge-host-prep: keep the DVB-T TV driver off the RTL-SDR dongle" \
     "blacklist dvb_usb_rtl28xxu" "blacklist rtl2832" "blacklist rtl2830"
 }
 
 content_sudoers() {
-  printf '%s\n' "# Managed by aprs-host-prep: the only account; key-only, so no password prompt" \
+  printf '%s\n' "# Managed by edge-host-prep: the only account; key-only, so no password prompt" \
     "$MGR ALL=(ALL) NOPASSWD: ALL"
 }
 
 content_sshd() {
   cat <<EOF
-# Managed by aprs-host-prep. Reachable only through an AWS IoT secure tunnel.
+# Managed by edge-host-prep. Reachable only through an AWS IoT secure tunnel.
 ListenAddress 127.0.0.1
 ListenAddress ::1
 AllowUsers $MGR
@@ -83,7 +83,7 @@ EOF
 }
 
 content_nm_dns() {
-  printf '%s\n' "# Managed by aprs-host-prep: resolv.conf points at the station only" "[main]" "dns=none"
+  printf '%s\n' "# Managed by edge-host-prep: resolv.conf points at the station only" "[main]" "dns=none"
 }
 
 # All inbound dropped; outbound only to the station. Sets are filled by
@@ -91,7 +91,7 @@ content_nm_dns() {
 content_firewall() {
   cat <<'EOF'
 #!/usr/sbin/nft -f
-# Managed by aprs-host-prep
+# Managed by edge-host-prep
 table inet iotfw
 delete table inet iotfw
 table inet iotfw {
@@ -131,7 +131,7 @@ EOF
 content_firewall_refresh() {
   cat <<'EOF'
 #!/bin/bash
-# Managed by aprs-host-prep. Loads the firewall and points the station set,
+# Managed by edge-host-prep. Loads the firewall and points the station set,
 # resolv.conf and timesyncd at the management station.
 #   iot-firewall-refresh --base   load rules only (early boot, sets empty)
 #   iot-firewall-refresh          also resolve the station and fill the sets
@@ -173,7 +173,7 @@ EOF
 content_unit_firewall() {
   cat <<'EOF'
 [Unit]
-Description=APRS fleet firewall (inbound dropped, outbound to station only)
+Description=IoT fleet firewall (inbound dropped, outbound to station only)
 DefaultDependencies=no
 Before=network-pre.target
 Wants=network-pre.target
@@ -241,7 +241,7 @@ EOF
 content_firstboot() {
   cat <<'EOF'
 #!/usr/bin/python3
-"""iot-firstboot (managed by aprs-host-prep): enroll this Pi with the management station.
+"""iot-firstboot (managed by edge-host-prep): enroll this Pi with the management station.
 
 Generates the device key + CSR and the SSH host key locally (keys never leave
 the Pi), authenticates to the station's MQTT/TLS endpoint with the one-time
@@ -285,8 +285,8 @@ def run(*cmd, data=None):
 
 def thing_name():
     serial = open(SERIAL, "rb").read().replace(b"\0", b"").decode().strip().lower()
-    t = "aprs-pi-" + serial[-8:]
-    if not re.match(r"^aprs-pi-[0-9a-f]{8}$", t):
+    t = "edge-rpi-" + serial[-8:]
+    if not re.match(r"^edge-(rpi|nuc)-[0-9a-f]{8}$", t):
         raise SystemExit(f"unexpected serial {serial!r}")
     return t
 
@@ -358,7 +358,7 @@ def build_request(thing, csr, hk):
 def gg_config(resp, c):
     for k, rx in (("aws_region", r"^[a-z]{2}(-gov)?-[a-z]+-[0-9]$"), ("iot_data_endpoint", r"^[a-z0-9.-]+\.amazonaws\.com$"),
                   ("iot_cred_endpoint", r"^[a-z0-9.-]+\.amazonaws\.com$"), ("iot_role_alias", r"^[A-Za-z0-9=,@-]+$"),
-                  ("thing", r"^aprs-pi-[0-9a-f]{8}$")):
+                  ("thing", r"^edge-(rpi|nuc)-[0-9a-f]{8}$")):
         if not re.match(rx, str(resp.get(k, ""))):
             raise ValueError(f"approved response has invalid {k}")
     return f"""system:
@@ -498,11 +498,11 @@ EOF
 content_patch() {
   sed "s|@ROOT@|$ROOT|g" <<'EOF'
 #!/bin/bash
-# Managed by aprs-host-prep. Patch helper run over the secure tunnel.
+# Managed by edge-host-prep. Patch helper run over the secure tunnel.
 #   detect | scan [--refresh] | apply <host-prep-sha256> [pkg=ver ...] (host-prep on stdin)
 #   verify <host-prep-sha256> [pkg=ver ...] | reboot
 set -euo pipefail
-HP=@ROOT@/usr/local/sbin/aprs-host-prep
+HP=@ROOT@/usr/local/sbin/edge-host-prep
 die() { echo "ERROR: $*" >&2; exit 2; }
 need_sha()  { [[ "${1:-}" =~ ^[0-9a-f]{64}$ ]] || die "invalid host-prep sha256"; }
 need_pkgs() { local p; for p; do [[ "$p" =~ ^[a-z0-9][a-z0-9+.-]*=[A-Za-z0-9.+~:-]+$ ]] || die "invalid package spec '$p'"; done; }
@@ -539,7 +539,7 @@ case "$cmd" in
     "$HP" check 2>/dev/null | sed 's/^/drift=/' || true
     echo done ;;
   reboot) shutdown -r +1 "APRS patch reboot" ;;
-  *) die "usage: aprs-patch detect|scan|apply|verify|reboot" ;;
+  *) die "usage: edge-patch detect|scan|apply|verify|reboot" ;;
 esac
 EOF
 }
@@ -548,18 +548,18 @@ EOF
 content_rotate() {
   cat <<'EOF'
 #!/usr/bin/env bash
-# Managed by aprs-host-prep. Device half of certificate rotation (iotctl rotate).
+# Managed by edge-host-prep. Device half of certificate rotation (iotctl rotate).
 #   sudo iot-rotate-device csr                 new key (stays here) + CSR on stdout
 #   sudo iot-rotate-device activate < new.crt  switch, restart, auto-restore on failure
 #   sudo iot-rotate-device rollback | finalize
 set -euo pipefail
 umask 077
-CFG="${APRS_GG_CONFIG:-/etc/greengrass/config.yaml}"
-ROT="${APRS_ROT_DIR:-/var/lib/iot-fleet-device/rotation}"
-SVC="${APRS_GG_SERVICE:-greengrass-lite.target}"
-SKIP_SYSTEM="${APRS_SKIP_SYSTEM:-0}"
-TIMEOUT="${APRS_CONNECT_TIMEOUT:-180}"
-PATTERN="${APRS_CONNECT_PATTERN:-Connected to IoT core|Successfully connected|MQTT connection established}"
+CFG="${FLEET_GG_CONFIG:-/etc/greengrass/config.yaml}"
+ROT="${FLEET_ROT_DIR:-/var/lib/iot-fleet-device/rotation}"
+SVC="${FLEET_GG_SERVICE:-greengrass-lite.target}"
+SKIP_SYSTEM="${FLEET_SKIP_SYSTEM:-0}"
+TIMEOUT="${FLEET_CONNECT_TIMEOUT:-180}"
+PATTERN="${FLEET_CONNECT_PATTERN:-Connected to IoT core|Successfully connected|MQTT connection established}"
 die() { echo "ERROR: $*" >&2; exit 1; }
 log() { echo "==> $*" >&2; }
 cfg() { sed -n "s/^ *$1: *\"\\{0,1\\}\\([^\"]*\\)\"\\{0,1\\} *\$/\\1/p" "$CFG" | head -1; }
@@ -567,10 +567,10 @@ pub_key()  { openssl pkey -in "$1" -pubout -outform DER | sha256sum | cut -c1-64
 pub_cert() { openssl x509 -in "$1" -noout -pubkey | openssl pkey -pubin -outform DER | sha256sum | cut -c1-64; }
 [ -f "$CFG" ] || die "Greengrass is not configured ($CFG)"
 THING="$(cfg thingName)"; CERT="$(cfg certificateFilePath)"; KEY="$(cfg privateKeyPath)"
-[[ "$THING" =~ ^aprs-pi-[0-9a-f]{8}$ ]] || die "unexpected thingName"
+[[ "$THING" =~ ^edge-(rpi|nuc)-[0-9a-f]{8}$ ]] || die "unexpected thingName"
 restart() { [ "$SKIP_SYSTEM" = 1 ] || systemctl restart "$SVC"; }
 connected() {
-  if [ -n "${APRS_CONNECT_CHECK:-}" ]; then eval "$APRS_CONNECT_CHECK"; return; fi
+  if [ -n "${FLEET_CONNECT_CHECK:-}" ]; then eval "$FLEET_CONNECT_CHECK"; return; fi
   local since="$1" i
   for i in $(seq 1 "$TIMEOUT"); do
     journalctl --since "@$since" -u 'ggl.*' -q 2>/dev/null | grep -qE "$PATTERN" && return 0
@@ -628,9 +628,9 @@ $UNITS/iot-firewall-refresh.service|644|root:root|content_unit_refresh
 $UNITS/iot-firewall-refresh.timer|644|root:root|content_timer_refresh
 $UNITS/iot-firstboot.service|644|root:root|content_unit_firstboot
 $SBIN/iot-firstboot|755|root:root|content_firstboot
-$SBIN/aprs-patch|755|root:root|content_patch
+$SBIN/edge-patch|755|root:root|content_patch
 $SBIN/iot-rotate-device|755|root:root|content_rotate
-$SBIN/aprs-host-prep|755|root:root|content_self
+$SBIN/edge-host-prep|755|root:root|content_self
 EOF
 }
 
@@ -685,7 +685,7 @@ cmd_check() {
 install_content() {  # install_content <path> <mode> <owner> <generator>
   local dst="$ROOT$1" tmp
   mkdir -p "$(dirname "$dst")"
-  tmp="$(mktemp "$(dirname "$dst")/.aprs.XXXXXX")"
+  tmp="$(mktemp "$(dirname "$dst")/.edge.XXXXXX")"
   "$4" > "$tmp"; chmod "$2" "$tmp"
   [ "$SKIP_SYSTEM" = 1 ] || chown "$3" "$tmp"
   case "$1" in /etc/sudoers.d/*) [ "$SKIP_SYSTEM" = 1 ] || visudo -cqf "$tmp" || { rm -f "$tmp"; die "$1 failed validation"; } ;; esac
@@ -751,9 +751,9 @@ cmd_apply() {
   fi
   [ -z "$ggdir" ] || install_greengrass "$ggdir"
   if ! user_exists "$MGR"; then
-    sysrun useradd --create-home --home-dir "$MGR_HOME" --shell /bin/bash --comment "APRS fleet management" "$MGR"
+    sysrun useradd --create-home --home-dir "$MGR_HOME" --shell /bin/bash --comment "IoT fleet management" "$MGR"
     # test mode: mirror the new account in the fake root
-    [ "$SKIP_SYSTEM" != 1 ] || echo "$MGR:x:1000:1000:APRS fleet management:$MGR_HOME:/bin/bash" >> "$(passwd_file)"
+    [ "$SKIP_SYSTEM" != 1 ] || echo "$MGR:x:1000:1000:IoT fleet management:$MGR_HOME:/bin/bash" >> "$(passwd_file)"
   fi
   sysrun passwd -l "$MGR"
   local u
@@ -810,9 +810,9 @@ case "${1:-}" in
   apply) [ "$SKIP_SYSTEM" = 1 ] || [ "$(id -u)" = 0 ] || die "run with sudo"; shift; cmd_apply "$@" ;;
   show-file)
     case "${2:-}" in
-      iot-firstboot) content_firstboot ;; iot-rotate-device) content_rotate ;; aprs-patch) content_patch ;;
+      iot-firstboot) content_firstboot ;; iot-rotate-device) content_rotate ;; edge-patch) content_patch ;;
       firewall.nft) content_firewall ;; iot-firewall-refresh) content_firewall_refresh ;; sshd) content_sshd ;;
-      *) die "show-file: iot-firstboot|iot-rotate-device|aprs-patch|firewall.nft|iot-firewall-refresh|sshd" ;;
+      *) die "show-file: iot-firstboot|iot-rotate-device|edge-patch|firewall.nft|iot-firewall-refresh|sshd" ;;
     esac ;;
   *) n=$(grep -n '^# Installed copy' "$0" | cut -d: -f1); sed -n "2,${n}s/^# \{0,1\}//p" "$0"; exit 2 ;;
 esac

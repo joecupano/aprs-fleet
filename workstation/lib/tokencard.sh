@@ -10,7 +10,7 @@
 # into a Pi with no screen.
 
 # Must match TOKEN_RE in mgt-station/lib/enrollsvc.py and in the first-boot agent in
-# pi/host-prep.sh (tests/test_tokencard.sh checks this).
+# edge/host-prep.sh (tests/test_tokencard.sh checks this).
 TOKEN_RE='^[0-9a-f]{16}\.[A-Za-z0-9_-]{43}$'
 TOKEN_FILE=iot-enroll.token
 

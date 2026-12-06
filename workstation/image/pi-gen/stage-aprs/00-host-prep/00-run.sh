@@ -1,7 +1,7 @@
 #!/bin/bash -e
 set -euo pipefail
 # pi-gen substage: apply the APRS host baseline inside the image chroot (the
-# same pi/host-prep.sh the patch workflow maintains). files/ holds the
+# same edge/host-prep.sh the patch workflow maintains). files/ holds the
 # image bundle (workstation/image.sh bundle), unpacked by workstation/image/build-pi-gen.sh.
 install -d -m 0700 "${ROOTFS_DIR}/root/aprs-build"
 cp -r files/. "${ROOTFS_DIR}/root/aprs-build/"

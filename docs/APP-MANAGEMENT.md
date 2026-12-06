@@ -31,7 +31,7 @@ Greengrass nucleus lite itself is not a component here. It is installed from the
 |---|---|
 | Component (Receiver, Uploader) or AWS component versions | release manifest → canary → production (`iotctl release`), this document |
 | Component settings (frequency, gain, upload interval…) | `mgt-station/deployments/ring.template.json`, then a release, this document |
-| OS packages, rtl-sdr/direwolf/boto3, udev/modprobe, firewall, sshd, first-boot agent, rotation helper | `pi/host-prep.sh` → `iotctl patch` ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#patch-the-os-and-baseline)) |
+| OS packages, rtl-sdr/direwolf/boto3, udev/modprobe, firewall, sshd, first-boot agent, rotation helper | `edge/host-prep.sh` → `iotctl patch` ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#patch-the-os-and-baseline)) |
 | Greengrass nucleus lite | a new image ([DEVICE-SETUP.md](DEVICE-SETUP.md#when-to-build-a-new-image)). **Upgrading nucleus lite on enrolled devices is not automated yet**: reflash with a new image and re-enroll |
 | Management station key, CA and address | a new image; running devices: [DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#management-station-key-or-ca-change) |
 
@@ -56,17 +56,17 @@ iotctl release deploy APRS-Ring0 r1            # ◀ APPROVAL POINT
 Then check an enrolled canary Pi:
 
 ```bash
-iotctl status aprs-pi-1a2b3c4d                 # deployments and installed components
-iotctl data   aprs-pi-1a2b3c4d                 # S3 objects and today's CSV (after 10-15 minutes)
-iotctl health aprs-pi-1a2b3c4d                 # core device status and recent logs
-iotctl release verify-canary r1 aprs-pi-1a2b3c4d
+iotctl status edge-rpi-1a2b3c4d                 # deployments and installed components
+iotctl data   edge-rpi-1a2b3c4d                 # S3 objects and today's CSV (after 10-15 minutes)
+iotctl health edge-rpi-1a2b3c4d                 # core device status and recent logs
+iotctl release verify-canary r1 edge-rpi-1a2b3c4d
 ```
 
 When you have production Pis in `APRS-Ring1`, promote with `iotctl release deploy APRS-Ring1 r1`, as in step 5 below.
 
 ## Releasing a new version
 
-1. **Change the component.** Bump `ComponentVersion` and the artifact `URI` together. Published versions are immutable; `publish` never overwrites a registered version's artifacts. If the change needs a new OS package or host setting, change `pi/host-prep.sh` and roll it out with `iotctl patch` first. Recipes only check their prerequisites.
+1. **Change the component.** Bump `ComponentVersion` and the artifact `URI` together. Published versions are immutable; `publish` never overwrites a registered version's artifacts. If the change needs a new OS package or host setting, change `edge/host-prep.sh` and roll it out with `iotctl patch` first. Recipes only check their prerequisites.
 2. **Prepare and publish:** run `iotctl release prepare r2 --mycall N0CALL-10`, then `iotctl release publish-release r2`.
 3. **Canary:** `iotctl release deploy APRS-Ring0 r2` ◀ APPROVAL POINT.
 4. **Promotion checks:** `iotctl release verify-canary r2 <canary-thing>`. All of these must hold:
@@ -104,7 +104,7 @@ Recipe defaults can be overridden per deployment in `mgt-station/deployments/rin
 | Receiver | `MyCall` | `N0CALL` | From the manifest's `MYCALL` (validated callsign-SSID) |
 | Receiver | `LogDir` | `/var/lib/aprs/logs` | Created by the host baseline |
 | Uploader | `Bucket` | — | Set to `DATA_BUCKET` |
-| Uploader | `Prefix` | `aprs` | Must stay `aprs`: devices may write only `aprs/thing=<own thing>/` |
+| Uploader | `Prefix` | `fleet` | Must stay `fleet`: devices may write only `aprs/thing=<own thing>/` |
 | Uploader | `IntervalSec` | `300` | Upload check interval |
 | Uploader | `RetentionDays` | `7` | Local days kept (only once uploaded) |
 

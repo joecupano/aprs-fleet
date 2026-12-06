@@ -48,14 +48,14 @@ In the workstation's checkout:
 ```bash
 workstation/image.sh pin-greengrass 2.2.0 <deb-url> <sha256-from-the-release-page>   # once per Greengrass version
 git add workstation/image/greengrass/artifacts.lock && git commit -m "Pin Greengrass nucleus lite 2.2.0"
-workstation/image.sh bundle --station <you>@<management-station>                       # writes aprs-image-bundle.tar
+workstation/image.sh bundle --station <you>@<management-station>                       # writes edge-image-bundle.tar
 ```
 
 - **`pin-greengrass`** downloads the Greengrass nucleus lite `.deb`, checks it against the SHA-256 from the release page, checks Amazon Root CA 1, and writes `workstation/image/greengrass/artifacts.lock`. Commit the lock file: it is the pin, so every image built from that commit gets exactly that version. The `.deb` itself is cached under `build/` and not committed. On another checkout, `bundle` downloads it again and checks it against the lock.
-- **`bundle`** copies the management station's public files from `/etc/iot-fleet/public/` with `scp`, checks them, and packs `aprs-image-bundle.tar`. It holds this checkout's `host-prep.sh` (the Pi baseline), the station's `station.conf`, CA certificate and SSH public key, and the pinned Greengrass files. It contains **no secrets**.
+- **`bundle`** copies the management station's public files from `/etc/iot-fleet/public/` with `scp`, checks them, and packs `edge-image-bundle.tar`. It holds this checkout's `host-prep.sh` (the Pi baseline), the station's `station.conf`, CA certificate and SSH public key, and the pinned Greengrass files. It contains **no secrets**.
 - **Same baseline as the station.** The management station also publishes the SHA-256 of its `host-prep.sh`. `bundle` refuses to continue if this checkout's copy differs, because new Pis would then start on a different baseline from the one `iotctl patch` maintains. Check out the commit the station runs, or update the station first. `--allow-baseline-mismatch` overrides the check; such Pis show as baseline `outdated` until patched.
 - **No SSH access to the station from here?** Copy the four files in `/etc/iot-fleet/public/` some other way and use `workstation/image.sh bundle --from <dir>`.
-- `--out FILE` writes the bundle somewhere other than `./aprs-image-bundle.tar`.
+- `--out FILE` writes the bundle somewhere other than `./edge-image-bundle.tar`.
 
 ### 2. Build the image (workstation)
 
@@ -63,10 +63,10 @@ Build the image from the bundle one of two ways. Both apply the same bundle, so 
 
 #### Default: apply the bundle on a build Pi
 
-1. **Workstation:** flash Raspberry Pi OS Lite 64-bit (Bookworm) onto the build Pi's card with Raspberry Pi Imager. In Imager's settings, create a user and turn on SSH so you can reach the build Pi; `host-prep.sh` locks that user later. Boot the build Pi with internet access and copy the bundle to it: `scp aprs-image-bundle.tar <user>@<build-pi>:`.
+1. **Workstation:** flash Raspberry Pi OS Lite 64-bit (Bookworm) onto the build Pi's card with Raspberry Pi Imager. In Imager's settings, create a user and turn on SSH so you can reach the build Pi; `host-prep.sh` locks that user later. Boot the build Pi with internet access and copy the bundle to it: `scp edge-image-bundle.tar <user>@<build-pi>:`.
 2. **Build Pi:** apply the baseline, remove per-device identity and shut down, all in **one** `sudo` command:
    ```bash
-   tar -xf aprs-image-bundle.tar && cd bundle && sha256sum -c SHA256SUMS
+   tar -xf edge-image-bundle.tar && cd bundle && sha256sum -c SHA256SUMS
    sudo sh -c 'bash host-prep.sh apply --station-conf station.conf --station-ca station-ca.pem \
        --station-key station-key.pub --greengrass greengrass \
      && rm -f /etc/ssh/ssh_host_* && truncate -s0 /etc/machine-id && poweroff'
@@ -83,12 +83,12 @@ Build the image from the bundle one of two ways. Both apply the same bundle, so 
    ```
    Replace `sdX` with the card's device name. The image is as large as the card, so a small build card (8–16 GB) keeps it small. It works on any receiver card of the same size or larger.
    - **WSL2:** WSL2 can't see the card reader. Read the card on Windows with a tool that can read cards, such as Win32 Disk Imager (**Read**).
-4. Record the bundle's SHA-256 (`sha256sum aprs-image-bundle.tar`) with the image. `iotctl patch detect <thing>` later reports which baseline each device runs.
+4. Record the bundle's SHA-256 (`sha256sum edge-image-bundle.tar`) with the image. `iotctl patch detect <thing>` later reports which baseline each device runs.
 
 #### Optional: reproducible build with pi-gen
 
 ```bash
-PIGEN_REF=<pi-gen tag or commit> workstation/image/build-pi-gen.sh --bundle aprs-image-bundle.tar   # needs git + Docker
+PIGEN_REF=<pi-gen tag or commit> workstation/image/build-pi-gen.sh --bundle edge-image-bundle.tar   # needs git + Docker
 ```
 
 - **Version:** the pi-gen ref is required and has no default. For 64-bit images, use a release from pi-gen's arm64 line.
@@ -108,7 +108,7 @@ An rpi-image-gen build works the same way: run `host-prep.sh apply --image …` 
 
 #### When to build a new image
 
-- The Pi baseline (`pi/host-prep.sh`) or the pinned Greengrass version changes. Enrolled Pis get baseline changes through `iotctl patch` instead; see [DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#patch-the-os-and-baseline).
+- The Pi baseline (`edge/host-prep.sh`) or the pinned Greengrass version changes. Enrolled Pis get baseline changes through `iotctl patch` instead; see [DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#patch-the-os-and-baseline).
 - The management station's SSH key, CA or address changes. Re-run `mgt-station/install.sh` on the station so it republishes `/etc/iot-fleet/public/`, then create a new bundle. See [DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#management-station-key-or-ca-change).
 
 ---
@@ -156,11 +156,11 @@ Put each card in its Pi, connect the RTL-SDR dongle and antenna, and power it on
 
 ```bash
 iotctl enroll queue                            # thing, token, SSH host key fingerprint, OS, last seen
-iotctl enroll show aprs-pi-1a2b3c4d
-iotctl enroll approve aprs-pi-1a2b3c4d APRS-Ring0     # ◀ APPROVAL POINT: type aprs-pi-1a2b3c4d:APRS-Ring0
+iotctl enroll show edge-rpi-1a2b3c4d
+iotctl enroll approve edge-rpi-1a2b3c4d APRS-Ring0     # ◀ APPROVAL POINT: type edge-rpi-1a2b3c4d:APRS-Ring0
 ```
 
-- **The thing name** (`aprs-pi-…`) comes from the Pi's serial number.
+- **The thing name** (`edge-rpi-…`) comes from the Pi's serial number.
 - **Before approving,** check that the token id and note match the card you prepared. `enroll show` displays who created the token and its note.
 - **Approving:**
   - issues the certificate from the Pi's CSR, binds it exclusively to the thing, adds the thing to the ring, and pins the Pi's SSH host key
@@ -172,8 +172,8 @@ iotctl enroll approve aprs-pi-1a2b3c4d APRS-Ring0     # ◀ APPROVAL POINT: type
 ### 7. Verify the enrollment (management station)
 
 ```bash
-iotctl enroll verify aprs-pi-1a2b3c4d          # after the Pi picked up its certificate (≤ ~10 min)
-iotctl status aprs-pi-1a2b3c4d                 # deployments and installed components
+iotctl enroll verify edge-rpi-1a2b3c4d          # after the Pi picked up its certificate (≤ ~10 min)
+iotctl status edge-rpi-1a2b3c4d                 # deployments and installed components
 ```
 
 The Pi destroys its token once enrolled. It then runs whatever release is deployed to its ring. If its ring has no deployment yet, the Pi waits; publish and deploy one with [APP-MANAGEMENT.md](APP-MANAGEMENT.md#your-first-release).

@@ -9,8 +9,8 @@
 #       file: it is the image's Greengrass pin. NAME defaults to aws-greengrass-lite.
 #   workstation/image.sh bundle --station <user@host> [--out FILE] [--allow-baseline-mismatch]
 #   workstation/image.sh bundle --from <dir> [--out FILE] [--allow-baseline-mismatch]
-#       Assemble aprs-image-bundle.tar (default FILE) for workstation/image/build-pi-gen.sh or
-#       a build Pi: this checkout's pi/host-prep.sh, the pinned Greengrass
+#       Assemble edge-image-bundle.tar (default FILE) for workstation/image/build-pi-gen.sh or
+#       a build Pi: this checkout's edge/host-prep.sh, the pinned Greengrass
 #       files, and the management station's PUBLIC identity (station-ca.pem,
 #       station-key.pub, station.conf), copied with scp from the station's
 #       /etc/iot-fleet/public (or read from <dir>). Nothing in it is secret.
@@ -22,13 +22,13 @@ set -euo pipefail
 source "$(cd "$(dirname "$0")" && pwd)/lib/common.sh"
 usage() { sed -n '2,19s/^# \{0,1\}//p' "$0"; exit 2; }
 
-[ ! -e "${APRS_STATION_ENV_MARKER:-/etc/iot-fleet/station.env}" ] \
+[ ! -e "${FLEET_STATION_ENV_MARKER:-/etc/iot-fleet/station.env}" ] \
   || die "this is a workstation step: Pi images are built on the administrator workstation, not on the management station (docs/DEVICE-SETUP.md)"
 
 AMAZON_ROOT_CA1_FP="8ECDE6884F3D87B1125BA31AC3FCB13D7016DE7F57CC904FE1CB97C6AE98196E"
-LOCK="$APRS_STATE_DIR/image/greengrass/artifacts.lock"     # committed
-HOST_PREP="$(cd "$APRS_ROOT/.." && pwd)/pi/host-prep.sh"   # the Pi baseline, from pi/
-CACHE="$APRS_STATE_DIR/build/image/greengrass"              # downloads (not committed)
+LOCK="$FLEET_STATE_DIR/image/greengrass/artifacts.lock"     # committed
+HOST_PREP="$(cd "$FLEET_ROOT/.." && pwd)/edge/host-prep.sh"   # the device baseline, from edge/
+CACHE="$FLEET_STATE_DIR/build/image/greengrass"              # downloads (not committed)
 PUBLIC_DIR=/etc/iot-fleet/public
 PUBLIC_FILES=(station-ca.pem station-key.pub station.conf host-prep.sha256)
 
@@ -58,7 +58,7 @@ cmd_pin() {
   fetch_deb "$url" "$sha"
   fetch_ca
   cat > "$LOCK.tmp" <<LOCK
-# Greengrass nucleus lite for Pi images. Pinned by $APRS_ACTOR on $(date -u +%F) with:
+# Greengrass nucleus lite for Pi images. Pinned by $FLEET_ACTOR on $(date -u +%F) with:
 #   workstation/image.sh pin-greengrass
 # Commit this file. workstation/image.sh bundle downloads and checks the .deb from it.
 GREENGRASS_LITE_VERSION=$ver
@@ -70,7 +70,7 @@ AMAZON_ROOT_CA1_SHA256=$(sha256_file "$CACHE/AmazonRootCA1.pem")
 LOCK
   mv "$LOCK.tmp" "$LOCK"
   cat "$LOCK"
-  log "Pinned. Commit ${LOCK#"$APRS_ROOT"/} so every image build uses this version."
+  log "Pinned. Commit ${LOCK#"$FLEET_ROOT"/} so every image build uses this version."
 }
 
 # The pinned files, downloaded again if they are missing; always re-checked.
@@ -104,7 +104,7 @@ check_public() {   # check_public <dir>: the station's public files, as publishe
 }
 
 cmd_bundle() {
-  local station="" from="" out="aprs-image-bundle.tar" allow_mismatch=0
+  local station="" from="" out="edge-image-bundle.tar" allow_mismatch=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --station) station="${2:-}"; shift 2 ;; --from) from="${2:-}"; shift 2 ;;
@@ -132,9 +132,9 @@ cmd_bundle() {
   hp_station="$(cut -c1-64 "$t/station/host-prep.sha256")"; hp_local="$(sha256_file "$HOST_PREP")"
   if [ "$hp_station" != "$hp_local" ]; then
     if [ "$allow_mismatch" = 1 ]; then
-      warn "pi/host-prep.sh differs from the management station's (${hp_local:0:12} here, ${hp_station:0:12} there): new Pis will show as baseline 'outdated' until patched"
+      warn "edge/host-prep.sh differs from the management station's (${hp_local:0:12} here, ${hp_station:0:12} there): new Pis will show as baseline 'outdated' until patched"
     else
-      die "pi/host-prep.sh in this checkout (${hp_local:0:12}) differs from the management station's (${hp_station:0:12}). Check out the commit the station runs, or update the station first (docs/DEVICE-MANAGEMENT.md). Override: --allow-baseline-mismatch"
+      die "edge/host-prep.sh in this checkout (${hp_local:0:12}) differs from the management station's (${hp_station:0:12}). Check out the commit the station runs, or update the station first (docs/DEVICE-MANAGEMENT.md). Override: --allow-baseline-mismatch"
     fi
   fi
 

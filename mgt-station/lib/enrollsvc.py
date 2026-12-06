@@ -25,7 +25,7 @@ CLI
   queue-list [--all] | queue-show KEY | queue-export KEY --dir D
   queue-approve KEY --cert FILE --ring RING | queue-reject KEY --reason TEXT | queue-forget KEY
   daemon                                          MQTT listener (systemd: iot-enrolld)
-KEY is a thing name or token id. State lives in $APRS_STATE_DIR/enroll/.
+KEY is a thing name or token id. State lives in $FLEET_STATE_DIR/enroll/.
 """
 import argparse
 import base64
@@ -42,7 +42,7 @@ import time
 
 TOKEN_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 TOKEN_RE = re.compile(r"^([0-9a-f]{16})\.([A-Za-z0-9_-]{43})$")
-THING_RE = re.compile(r"^aprs-pi-[0-9a-f]{8}$")
+THING_RE = re.compile(r"^edge-(rpi|nuc)-[0-9a-f]{8}$")
 RING_RE = re.compile(r"^APRS-Ring[01]$")
 HOSTKEY_RE = re.compile(r"^ssh-ed25519 [A-Za-z0-9+/]{68}$")
 OSFIELD_RE = re.compile(r"^[A-Za-z0-9._ -]{0,64}$")
@@ -61,7 +61,7 @@ class Rejected(Exception):
 
 # --------------------------------------------------------------------------- paths / io
 def state_dir():
-    return os.environ.get("APRS_STATE_DIR", "/var/lib/iot-fleet")
+    return os.environ.get("FLEET_STATE_DIR", "/var/lib/iot-fleet")
 
 
 def path(*parts):
@@ -105,9 +105,9 @@ def read_json(p):
 
 
 def actor():
-    a = os.environ.get("APRS_ACTOR", "")
+    a = os.environ.get("FLEET_ACTOR", "")
     if not ACTOR_RE.match(a):
-        raise SystemExit("ERROR: APRS_ACTOR (the person running iotctl) is missing or invalid")
+        raise SystemExit("ERROR: FLEET_ACTOR (the person running iotctl) is missing or invalid")
     return a
 
 
