@@ -14,14 +14,16 @@ sf() { echo "$T/sroot$1"; }
 
 test_install_creates_accounts_state_and_configs() {
   station_env
-  run_ok "$REPO/station/install.sh" --env "$SENV"
+  run_ok "$REPO/mgt-station/install.sh" --env "$SENV"
   grep -qx 'groupadd iot-management' "$APRS_SYSRUN_LOG"
   grep -qx 'useradd --system --home-dir /var/lib/iot-fleet --no-create-home --shell /usr/sbin/nologin --user-group iot-fleet' "$APRS_SYSRUN_LOG"
   grep -qx 'systemctl enable --now mosquitto.service dnsmasq.service chrony.service iot-enrolld.service' "$APRS_SYSRUN_LOG"
   grep -qx 'systemctl enable --now iot-fleet-renew-certs.timer' "$APRS_SYSRUN_LOG"
-  # code installed read-only, tests excluded; state private
-  assert_file "$(sf /opt/iot-fleet/station/iotctl)"; [ -x "$(sf /opt/iot-fleet/station/iotctl)" ] || fail "iotctl not executable"
+  # code installed read-only, workstation files and tests excluded; state private
+  assert_file "$(sf /opt/iot-fleet/iotctl)"; [ -x "$(sf /opt/iot-fleet/iotctl)" ] || fail "iotctl not executable"
+  assert_file "$(sf /opt/iot-fleet/lib/common.sh)"; assert_file "$(sf /opt/iot-fleet/device/host-prep.sh)"
   assert_no_file "$(sf /opt/iot-fleet/tests)"
+  assert_no_file "$(sf /opt/iot-fleet/workstation)"
   assert_eq "$(stat -c %a "$(sf /var/lib/iot-fleet)")" 700
   assert_eq "$(stat -c %a "$(sf /var/log/iot-fleet/audit.log)")" 640
   # CA key root-only, outside iot-fleet's state; public CA published
@@ -34,12 +36,12 @@ test_install_creates_accounts_state_and_configs() {
   grep -q '^iot-enrolld:\$7\$101\$' "$(sf /etc/iot-fleet/mqtt/passwd)"
   ! grep -q "$(cat "$(sf /var/lib/iot-fleet/mqtt/enrolld.secret)")" "$(sf /etc/iot-fleet/mqtt/passwd)" || fail "secret in password file"
   # sudo: the group may run only iotctl, as iot-fleet
-  grep -qx '%iot-management ALL=(iot-fleet) /opt/iot-fleet/station/iotctl' "$(sf /etc/sudoers.d/iot-fleet)"
+  grep -qx '%iot-management ALL=(iot-fleet) /opt/iot-fleet/iotctl' "$(sf /etc/sudoers.d/iot-fleet)"
   grep -qx 'iot-fleet ALL=(root) NOPASSWD: /usr/bin/systemctl reload mosquitto.service' "$(sf /etc/sudoers.d/iot-fleet)"
-  grep -qx 'iot-fleet ALL=(root) NOPASSWD: /opt/iot-fleet/station/renew-certs.sh renew, /opt/iot-fleet/station/renew-certs.sh renew --force' "$(sf /etc/sudoers.d/iot-fleet)"
-  grep -qx 'ExecStart=/opt/iot-fleet/station/renew-certs.sh renew' "$(sf /etc/systemd/system/iot-fleet-renew-certs.service)"
+  grep -qx 'iot-fleet ALL=(root) NOPASSWD: /opt/iot-fleet/renew-certs.sh renew, /opt/iot-fleet/renew-certs.sh renew --force' "$(sf /etc/sudoers.d/iot-fleet)"
+  grep -qx 'ExecStart=/opt/iot-fleet/renew-certs.sh renew' "$(sf /etc/systemd/system/iot-fleet-renew-certs.service)"
   grep -qx 'OnCalendar=daily' "$(sf /etc/systemd/system/iot-fleet-renew-certs.timer)"
-  grep -q 'exec sudo -u iot-fleet /opt/iot-fleet/station/iotctl' "$(sf /usr/local/bin/iotctl)"
+  grep -q 'exec sudo -u iot-fleet /opt/iot-fleet/iotctl' "$(sf /usr/local/bin/iotctl)"
   # AWS: instance profile, no keys
   ! grep -qi 'aws_access_key_id\|aws_secret' "$(sf /var/lib/iot-fleet/.aws/config)" || fail "keys in aws config"
   grep -q 'include /etc/nginx/streams-enabled/\*.conf;' "$(sf /etc/nginx/nginx.conf)"
@@ -47,7 +49,7 @@ test_install_creates_accounts_state_and_configs() {
 
 test_rendered_gateway_only_serves_the_pis() {
   station_env
-  run_ok "$REPO/station/install.sh" --env "$SENV"
+  run_ok "$REPO/mgt-station/install.sh" --env "$SENV"
   local n; n="$(sf /etc/nginx/streams-enabled/iot-fleet.conf)"
   grep -q 'allow 192.0.2.0/24;' "$n"; grep -q 'allow 198.51.100.0/24;' "$n"; grep -q 'deny all;' "$n"
   grep -q 'listen 192.0.2.10:8883;' "$n"; grep -q 'ssl_preread on;' "$n"
@@ -65,10 +67,10 @@ test_rendered_gateway_only_serves_the_pis() {
 
 test_reinstall_keeps_ca_keys_and_tokens() {
   station_env
-  run_ok "$REPO/station/install.sh" --env "$SENV"
+  run_ok "$REPO/mgt-station/install.sh" --env "$SENV"
   local ca key crt; ca="$(sha256sum "$(sf /etc/iot-fleet/private/station-ca.key)")"; key="$(sha256sum "$(sf /var/lib/iot-fleet/ssh/id_ed25519)")"
   crt="$(sha256sum "$(sf /etc/iot-fleet/mqtt/server.crt)")"
-  run_ok "$REPO/station/install.sh" --env "$SENV"
+  run_ok "$REPO/mgt-station/install.sh" --env "$SENV"
   assert_eq "$(sha256sum "$(sf /etc/iot-fleet/private/station-ca.key)")" "$ca"
   assert_eq "$(sha256sum "$(sf /etc/iot-fleet/mqtt/server.crt)")" "$crt" "(broker certificate not due, so not reissued)"
   assert_eq "$(sha256sum "$(sf /var/lib/iot-fleet/ssh/id_ed25519)")" "$key"
@@ -80,7 +82,7 @@ test_rolesanywhere_uses_certificate_not_keys() {
   sed 's/^CRED_MODE=ec2/CRED_MODE=rolesanywhere/' "$SENV" > "$T/ra.env"
   # First run: the RA_* ARNs come from bootstrap step 8, which needs the CA created here,
   # so the install must succeed without them, create the CA, and leave AWS unconfigured.
-  run_ok "$REPO/station/install.sh" --env "$T/ra.env"
+  run_ok "$REPO/mgt-station/install.sh" --env "$T/ra.env"
   assert_contains "$OUT" "Roles Anywhere ARNs (RA_*) not set yet"
   assert_file "$(sf /etc/iot-fleet/rolesanywhere-ca.pem)"
   [ ! -e "$(sf /var/lib/iot-fleet/.aws/config)" ] || fail "AWS config written before RA_* ARNs exist"
@@ -89,7 +91,7 @@ RA_TRUST_ANCHOR_ARN=arn:aws:rolesanywhere:us-east-1:111122223333:trust-anchor/00
 RA_PROFILE_ARN=arn:aws:rolesanywhere:us-east-1:111122223333:profile/00000000-0000-4000-8000-000000000002
 RA_ROLE_ARN=arn:aws:iam::111122223333:role/APRSFleetStationRole
 EOF
-  run_ok "$REPO/station/install.sh" --env "$T/ra.env"
+  run_ok "$REPO/mgt-station/install.sh" --env "$T/ra.env"
   grep -q '^credential_process = /usr/local/bin/aws_signing_helper credential-process --certificate /var/lib/iot-fleet/rolesanywhere/current/cert.pem --private-key /var/lib/iot-fleet/rolesanywhere/current/key.pem' "$(sf /var/lib/iot-fleet/.aws/config)"
   openssl verify -CAfile "$(sf /etc/iot-fleet/rolesanywhere-ca.pem)" "$(sf /var/lib/iot-fleet/rolesanywhere/current/cert.pem)" >/dev/null
   openssl x509 -in "$(sf /var/lib/iot-fleet/rolesanywhere/current/cert.pem)" -noout -ext basicConstraints | grep -q 'CA:FALSE'
@@ -101,10 +103,10 @@ EOF
 test_install_refuses_unsafe_station_env() {
   station_env
   sed 's#^PI_NETWORKS=.*#PI_NETWORKS=0.0.0.0/0#' "$SENV" > "$T/open.env"
-  run_fail "$REPO/station/install.sh" --env "$T/open.env"
+  run_fail "$REPO/mgt-station/install.sh" --env "$T/open.env"
   assert_contains "$OUT" "PI_NETWORKS"
   { cat "$SENV"; echo "AWS_ACCESS_KEY_ID=AKIAEXAMPLEEXAMPLE00"; } > "$T/keys.env"
-  run_fail "$REPO/station/install.sh" --env "$T/keys.env"
+  run_fail "$REPO/mgt-station/install.sh" --env "$T/keys.env"
   assert_contains "$OUT" "static AWS credentials are not allowed"
   assert_eq "$(cat "$APRS_SYSRUN_LOG")" ""
 }
@@ -122,11 +124,11 @@ case "$*" in
 esac
 EOF
   printf '#!/bin/sh\nexit 0\n' > "$T/bin/logger"; chmod +x "$T/bin/"*
-  export FAKE_SVC_USER=iot-fleet IOTCTL_SERVICE_USER=iot-fleet IOTCTL_FLEET="$REPO" IOTCTL_STATE="$T/istate" \
+  export FAKE_SVC_USER=iot-fleet IOTCTL_SERVICE_USER=iot-fleet IOTCTL_FLEET="$REPO/mgt-station" IOTCTL_STATE="$T/istate" \
     IOTCTL_ENV="$SENV" IOTCTL_AUDIT_LOG="$T/audit.log" IOTCTL_TEST_PATH="$T/bin:$REPO/tests/fakes"
   export PATH="$T/bin:$PATH"; : > "$T/audit.log"
 }
-ICTL="$REPO/station/iotctl"
+ICTL="$REPO/mgt-station/iotctl"
 
 test_iotctl_requires_a_named_member_via_sudo() {
   iotctl_env

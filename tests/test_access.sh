@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Step 9 (9_create_access-controls.sh): CloudTrail and access alerts in the
+# Step 9 (workstation/9_create_access-controls.sh): CloudTrail and access alerts in the
 # fleet member account, against the fake AWS CLI.
 source "$(dirname "$0")/lib.sh"
-S9="$REPO/9_create_access-controls.sh"
+S9="$REPO/workstation/9_create_access-controls.sh"
 EMAIL=alerts@example.com
 TOPIC=arn:aws:sns:us-east-1:111122223333:aprs-access-alerts
 
@@ -40,7 +40,7 @@ test_first_run_creates_trail_and_alerts() {
   assert_aws_count "sns subscribe --topic-arn $TOPIC --protocol email --notification-endpoint $EMAIL" 1
   assert_aws_count "events put-rule" 2
   local r; for r in elevated-session root; do assert_aws_count "put-rule --name aprs-access-$r " 1; done
-  # people's access is set in the management account (org/setup-org.sh), not here
+  # people's access is set in the management account (workstation/setup-org.sh), not here
   ! aws_calls | grep -qE '^(iam|sso-admin|identitystore|organizations (create|attach|update))' || fail "changed access here"
   local cap; cap="$(grep -m1 'put-rule --name aprs-access-elevated-session' "$FAKE_AWS_STATE/captures.idx" | cut -f1)"
   grep -q 'arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/\*AWSReservedSSO_AdministratorAccess_\*' \

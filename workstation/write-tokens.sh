@@ -19,7 +19,7 @@
 # At the end it lists which card got which token id, and any token ids not
 # written, so you can revoke them (iotctl token revoke <id>) or use them later.
 set -euo pipefail
-. "$(cd "$(dirname "$0")/.." && pwd)/lib/tokencard.sh"
+. "$(cd "$(dirname "$0")" && pwd)/lib/tokencard.sh"
 
 usage() { sed -n '2,21s/^# \{0,1\}//p' "$0"; exit 2; }
 dir=""

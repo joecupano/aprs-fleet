@@ -2,7 +2,7 @@
 # Policy rendering and scope (no AWS).
 source "$(dirname "$0")/lib.sh"
 
-render() { run_ok "$REPO/ops/policy.sh" render --out "$T/p"; }
+render() { run_ok "$REPO/mgt-station/ops/policy.sh" render --out "$T/p"; }
 
 pycheck() { python3 -I - "$T/p" <<EOF
 import json, sys, os
@@ -21,7 +21,7 @@ test_all_policies_render_and_lint() {
     assert_file "$T/p/$f.json"
     python3 -I -m json.tool "$T/p/$f.json" >/dev/null
   done
-  for f in thing tes data-bucket art-bucket; do run_ok python3 -I "$REPO/lib/fleetlib.py" check-policy "$T/p/$f.json"; done
+  for f in thing tes data-bucket art-bucket; do run_ok python3 -I "$REPO/mgt-station/lib/fleetlib.py" check-policy "$T/p/$f.json"; done
   assert_no_aws
 }
 
@@ -57,7 +57,7 @@ test_iot_policy_fits_aws_size_limit_in_longest_region_names() {
   # CreatePolicy rejects IoT policies over 2048 characters (whitespace excluded).
   local r
   for r in us-east-1 ap-southeast-4 ap-northeast-3; do
-    AWS_REGION="$r" run_ok bash -c "source '$REPO/tests/fixtures/env.sh'; AWS_REGION=$r python3 -I '$REPO/lib/fleetlib.py' render-policy thing --out '$T/size.json'"
+    AWS_REGION="$r" run_ok bash -c "source '$REPO/tests/fixtures/env.sh'; AWS_REGION=$r python3 -I '$REPO/mgt-station/lib/fleetlib.py' render-policy thing --out '$T/size.json'"
     python3 -I - "$T/size.json" <<EOF
 import re, sys
 n = len(re.sub(r"\\s", "", open(sys.argv[1]).read()))
@@ -111,28 +111,28 @@ assert d["Condition"] == {"ArnLike": {"aws:PrincipalArn": "arn:aws:iam::11112222
 test_linter_rejects_blanket_policies() {
   # Old step-7 IoT policy
   echo '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["iot:Connect","iot:Publish","greengrass:*"],"Resource":"*"}]}' > "$T/old-thing.json"
-  run_fail python3 -I "$REPO/lib/fleetlib.py" check-policy "$T/old-thing.json"
+  run_fail python3 -I "$REPO/mgt-station/lib/fleetlib.py" check-policy "$T/old-thing.json"
   assert_contains "$OUT" "wildcard action greengrass:*"
   # Old fleet-wide TES policy
   echo '{"Version":"2012-10-17","Statement":[{"Sid":"Logs","Effect":"Allow","Action":["logs:PutLogEvents"],"Resource":"arn:aws:logs:*:*:*"}]}' > "$T/old-tes.json"
-  run_fail python3 -I "$REPO/lib/fleetlib.py" check-policy "$T/old-tes.json"
+  run_fail python3 -I "$REPO/mgt-station/lib/fleetlib.py" check-policy "$T/old-tes.json"
   assert_contains "$OUT" "account-wide resource arn:aws:logs:*:*:*"
 }
 
 test_malformed_inputs_refuse_to_render() {
   sed 's/^export ACCOUNT_ID=.*/export ACCOUNT_ID=12345/' "$APRS_ENV_FILE" > "$T/env1.sh"
-  APRS_ENV_FILE="$T/env1.sh" run_fail "$REPO/ops/policy.sh" render --out "$T/p"
+  APRS_ENV_FILE="$T/env1.sh" run_fail "$REPO/mgt-station/ops/policy.sh" render --out "$T/p"
   assert_contains "$OUT" "ACCOUNT_ID is missing or malformed"
   sed 's/^export DATA_BUCKET=.*/export DATA_BUCKET=bad\\"bucket/' "$APRS_ENV_FILE" > "$T/env2.sh"
-  APRS_ENV_FILE="$T/env2.sh" run_fail "$REPO/ops/policy.sh" render --out "$T/p"
+  APRS_ENV_FILE="$T/env2.sh" run_fail "$REPO/mgt-station/ops/policy.sh" render --out "$T/p"
   assert_contains "$OUT" "DATA_BUCKET is missing or malformed"
   assert_no_aws
 }
 
 test_station_role_is_least_privilege() {
   set -a; source "$APRS_ENV_FILE"; set +a
-  run_ok python3 -I "$REPO/lib/fleetlib.py" render-policy station --out "$T/station.json"
-  run_ok python3 -I "$REPO/lib/fleetlib.py" check-policy --station "$T/station.json"
+  run_ok python3 -I "$REPO/mgt-station/lib/fleetlib.py" render-policy station --out "$T/station.json"
+  run_ok python3 -I "$REPO/mgt-station/lib/fleetlib.py" check-policy --station "$T/station.json"
   python3 -I - "$T/station.json" <<'EOF'
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -153,11 +153,11 @@ assert set(wild) <= {"iot:CreateCertificateFromCsr", "iot:DescribeEndpoint", "io
                      "greengrass:ListCoreDevices", "greengrass:ListComponents", "greengrass:ListDeployments"}, wild
 EOF
   # without the station allowances the generic linter rejects it (proves the allow-list is explicit)
-  run_fail python3 -I "$REPO/lib/fleetlib.py" check-policy "$T/station.json"
-  run_ok python3 -I "$REPO/lib/fleetlib.py" render-policy station-trust-ec2 --out "$T/t.json"
+  run_fail python3 -I "$REPO/mgt-station/lib/fleetlib.py" check-policy "$T/station.json"
+  run_ok python3 -I "$REPO/mgt-station/lib/fleetlib.py" render-policy station-trust-ec2 --out "$T/t.json"
   grep -q '"ec2.amazonaws.com"' "$T/t.json"
-  run_fail python3 -I "$REPO/lib/fleetlib.py" render-policy station-trust-rolesanywhere --out "$T/t.json"
-  run_ok python3 -I "$REPO/lib/fleetlib.py" render-policy station-trust-rolesanywhere --out "$T/t.json" \
+  run_fail python3 -I "$REPO/mgt-station/lib/fleetlib.py" render-policy station-trust-rolesanywhere --out "$T/t.json"
+  run_ok python3 -I "$REPO/mgt-station/lib/fleetlib.py" render-policy station-trust-rolesanywhere --out "$T/t.json" \
     --trust-anchor-arn arn:aws:rolesanywhere:us-east-1:111122223333:trust-anchor/00000000-0000-4000-8000-000000000001
   grep -q '"aws:SourceArn"' "$T/t.json"
 }
@@ -193,11 +193,11 @@ d = stmts(bg)["DetachStationInstanceProfile"]["Condition"]["ArnEquals"]["ec2:Ins
 assert d == "arn:aws:iam::111122223333:instance-profile/APRSFleetStationProfile", d
 '
   # the generic linter (no allowances) rejects both: the Resource "*" allow-lists are explicit
-  run_fail python3 -I "$REPO/lib/fleetlib.py" check-policy "$T/p/access-readonly.json"
-  run_fail python3 -I "$REPO/lib/fleetlib.py" check-policy "$T/p/access-breakglass.json"
+  run_fail python3 -I "$REPO/mgt-station/lib/fleetlib.py" check-policy "$T/p/access-readonly.json"
+  run_fail python3 -I "$REPO/mgt-station/lib/fleetlib.py" check-policy "$T/p/access-breakglass.json"
 }
 
-fleetpy_env() { (set -a; . "$REPO/tests/fixtures/env.sh"; python3 -I "$REPO/lib/fleetlib.py" "$@"); }
+fleetpy_env() { (set -a; . "$REPO/tests/fixtures/env.sh"; python3 -I "$REPO/mgt-station/lib/fleetlib.py" "$@"); }
 
 test_access_alert_patterns() {
   local k

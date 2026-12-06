@@ -45,7 +45,7 @@ EOF
 test_rotation_success_then_old_cert_deactivated() {
   mk_ca; mk_cert old "$THING"; mk_cert new "$THING"
   rotate_rules 2099-01-01T00:00:00+00:00
-  local R="$REPO/ops/rotate.sh"
+  local R="$REPO/mgt-station/ops/rotate.sh"
   run_ok "$R" issue "$THING" "$T/new.csr" --confirm "$THING:rotate"
   assert_aws_count create-certificate-from-csr 1
   run_fail "$R" finalize "$THING" --confirm "$THING:finalize"      # not verified yet
@@ -60,7 +60,7 @@ test_rotation_success_then_old_cert_deactivated() {
 test_rotation_interrupted_issue_does_not_create_second_cert() {
   mk_ca; mk_cert old "$THING"; mk_cert new "$THING"
   rotate_rules 2099-01-01T00:00:00+00:00 '{"match": ["attach-thing-principal"], "times": 1, "exit": 255},'
-  local R="$REPO/ops/rotate.sh"
+  local R="$REPO/mgt-station/ops/rotate.sh"
   run_fail "$R" issue "$THING" "$T/new.csr" --confirm "$THING:rotate"
   run_ok "$R" issue "$THING" "$T/new.csr" --confirm "$THING:rotate"
   assert_aws_count create-certificate-from-csr 1
@@ -70,7 +70,7 @@ test_rotation_interrupted_issue_does_not_create_second_cert() {
 test_rotation_failed_switch_blocks_finalize_and_rolls_back() {
   mk_ca; mk_cert old "$THING"; mk_cert new "$THING"
   rotate_rules 2000-01-01T00:00:00+00:00          # device never reported after rotation
-  local R="$REPO/ops/rotate.sh"
+  local R="$REPO/mgt-station/ops/rotate.sh"
   run_ok "$R" issue "$THING" "$T/new.csr" --confirm "$THING:rotate"
   run_fail "$R" verify "$THING"
   assert_contains "$OUT" "rotation not verified"
@@ -83,13 +83,13 @@ test_rotation_failed_switch_blocks_finalize_and_rolls_back() {
 test_rotation_refuses_reused_key_and_extra_active_certs() {
   mk_ca; mk_cert old "$THING"
   rotate_rules 2099-01-01T00:00:00+00:00
-  run_fail "$REPO/ops/rotate.sh" issue "$THING" "$T/old.csr" --confirm "$THING:rotate"
+  run_fail "$REPO/mgt-station/ops/rotate.sh" issue "$THING" "$T/old.csr" --confirm "$THING:rotate"
   assert_contains "$OUT" "reuses the current key"
   assert_aws_count create-certificate-from-csr 0
   rm -rf "$APRS_STATE_DIR/rotations"
   mk_cert new "$THING"
   touch "$FAKE_AWS_STATE/flag-attached" "$FAKE_AWS_STATE/flag-new-active"   # two ACTIVE certs already
-  run_fail "$REPO/ops/rotate.sh" issue "$THING" "$T/new.csr" --confirm "$THING:rotate"
+  run_fail "$REPO/mgt-station/ops/rotate.sh" issue "$THING" "$T/new.csr" --confirm "$THING:rotate"
   assert_contains "$OUT" "expected exactly 1 before rotation"
   assert_aws_count create-certificate-from-csr 0
 }
@@ -152,7 +152,7 @@ PY
   echo "$THING $(cut -d' ' -f1,2 "$T/hostkey.pub")" > "$APRS_STATE_DIR/ssh/known_hosts"
   echo dummy > "$APRS_STATE_DIR/ssh/id_ed25519"
   cp "$T/new.csr" "$FAKE_SSH_DIR/csr.out"
-  run_ok "$REPO/ops/rotate.sh" start "$THING" --confirm "$THING:rotate"
+  run_ok "$REPO/mgt-station/ops/rotate.sh" start "$THING" --confirm "$THING:rotate"
   grep -q "iot-admin@127.0.0.1 sudo -n /usr/local/sbin/iot-rotate-device csr$" "$FAKE_SSH_LOG"
   grep -q "iot-admin@127.0.0.1 sudo -n /usr/local/sbin/iot-rotate-device activate$" "$FAKE_SSH_LOG"
   cmp -s "$FAKE_SSH_DIR/stdin-activate" "$APRS_STATE_DIR/rotations/$THING/device.pem.crt" || fail "certificate not sent to the Pi"
@@ -189,7 +189,7 @@ ssh_verbs() { sed -E 's/.*iot-admin@127\.0\.0\.1 sudo -n \/usr\/local\/sbin\/apr
 
 test_patch_scan_is_non_mutating_over_verified_tunnel() {
   patch_env "$RPI_OK"
-  run_ok "$REPO/ops/patch.sh" scan "$THING"
+  run_ok "$REPO/mgt-station/ops/patch.sh" scan "$THING"
   local plan; plan="$(grep -xE "[0-9a-f]{12}" <<<"$OUT" | tail -1)"
   [[ "$plan" =~ ^[0-9a-f]{12}$ ]] || fail "no plan id in output: $OUT"
   assert_eq "$(ssh_verbs)" "detect scan "                 # nothing that changes the device
@@ -212,13 +212,13 @@ test_patch_scan_is_non_mutating_over_verified_tunnel() {
 
 test_patch_scan_refresh_flag_is_forwarded() {
   patch_env "$RPI_OK"
-  run_ok "$REPO/ops/patch.sh" scan "$THING" --refresh
+  run_ok "$REPO/mgt-station/ops/patch.sh" scan "$THING" --refresh
   grep -q 'iot-admin@127.0.0.1 sudo -n /usr/local/sbin/aprs-patch scan --refresh$' "$FAKE_SSH_LOG" || fail "refresh not forwarded: $(cat "$FAKE_SSH_LOG")"
 }
 
 test_patch_rejects_unsupported_os_and_closes_tunnel() {
   patch_env 'os=debian\nversion_id=12\narch=armv7l\nhost_prep_sha256=0000'
-  run_fail "$REPO/ops/patch.sh" scan "$THING"
+  run_fail "$REPO/mgt-station/ops/patch.sh" scan "$THING"
   assert_contains "$OUT" "unsupported OS target 'debian:12:armv7l'"
   assert_eq "$(ssh_verbs)" "detect "
   assert_aws_count "close-tunnel" 1
@@ -226,48 +226,48 @@ test_patch_rejects_unsupported_os_and_closes_tunnel() {
 
 test_patch_rejects_wrong_fleet_target_before_tunnel() {
   patch_env "$RPI_OK" "SomeOtherGroup"
-  run_fail "$REPO/ops/patch.sh" scan "$THING"
+  run_fail "$REPO/mgt-station/ops/patch.sh" scan "$THING"
   assert_contains "$OUT" "not in exactly one APRS ring"
   patch_env "$RPI_OK" APRS-Ring0 "None"
-  run_fail "$REPO/ops/patch.sh" detect "$THING"
+  run_fail "$REPO/mgt-station/ops/patch.sh" detect "$THING"
   assert_contains "$OUT" "not an APRS receiver"
   assert_aws_count open-tunnel 0
   : > "$APRS_STATE_DIR/ssh/known_hosts"; : > "$FAKE_AWS_LOG"   # not enrolled with a pinned host key
-  run_fail "$REPO/ops/patch.sh" detect "$THING"
+  run_fail "$REPO/mgt-station/ops/patch.sh" detect "$THING"
   assert_contains "$OUT" "no pinned SSH host key"
   assert_no_aws
-  run_fail "$REPO/ops/patch.sh" detect not-a-thing
+  run_fail "$REPO/mgt-station/ops/patch.sh" detect not-a-thing
   assert_contains "$OUT" "invalid thing name"
   [ ! -s "$FAKE_SSH_LOG" ] || fail "ssh was used"
 }
 
 test_patch_production_requires_verified_canary() {
   patch_env "$RPI_OK"
-  run_ok "$REPO/ops/patch.sh" scan "$THING"
+  run_ok "$REPO/mgt-station/ops/patch.sh" scan "$THING"
   local plan; plan="$(grep -xE "[0-9a-f]{12}" <<<"$OUT" | tail -1)"
   patch_env "$RPI_OK" APRS-Ring1; : > "$FAKE_AWS_LOG"
-  run_fail "$REPO/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
+  run_fail "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
   assert_contains "$OUT" "no verified canary"
   assert_aws_count open-tunnel 0
   # canary: pushes the planned host baseline on stdin and installs exact versions
   patch_env "$RPI_OK" APRS-Ring0
-  run_ok "$REPO/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
+  run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
   local sha; sha="$(sha256sum "$REPO/device/host-prep.sh" | cut -c1-64)"
   grep -q "iot-admin@127.0.0.1 sudo -n /usr/local/sbin/aprs-patch apply $sha libssl3=3.0.15-1~deb12u1 rtl-sdr=2.0.1-1$" "$FAKE_SSH_LOG" || fail "apply args: $(cat "$FAKE_SSH_LOG")"
   cmp -s "$FAKE_SSH_DIR/stdin-apply" "$REPO/device/host-prep.sh" || fail "host-prep not sent on stdin"
   # verify, then production is allowed for the same plan
-  run_ok "$REPO/ops/patch.sh" verify "$THING" "$plan"
+  run_ok "$REPO/mgt-station/ops/patch.sh" verify "$THING" "$plan"
   grep -q $'\tverified\tAPRS-Ring0' "$APRS_STATE_DIR/patches/$plan/log.tsv"
   patch_env "$RPI_OK" APRS-Ring1
-  run_ok "$REPO/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
+  run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
 }
 
 test_patch_verify_fails_on_missing_versions_or_drift() {
   patch_env "$RPI_OK"
-  run_ok "$REPO/ops/patch.sh" scan "$THING"; local plan; plan="$(grep -xE "[0-9a-f]{12}" <<<"$OUT" | tail -1)"
-  run_ok "$REPO/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
+  run_ok "$REPO/mgt-station/ops/patch.sh" scan "$THING"; local plan; plan="$(grep -xE "[0-9a-f]{12}" <<<"$OUT" | tail -1)"
+  run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
   printf 'host_prep=ok\nmissing=rtl-sdr\ndrift=package direwolf not installed\ndone' > "$FAKE_SSH_DIR/verify.out"
-  run_fail "$REPO/ops/patch.sh" verify "$THING" "$plan"
+  run_fail "$REPO/mgt-station/ops/patch.sh" verify "$THING" "$plan"
   assert_contains "$OUT" "planned versions not installed: rtl-sdr"
   assert_contains "$OUT" "baseline drift"
   ! grep -q verified "$APRS_STATE_DIR/patches/$plan/log.tsv" || fail "recorded as verified"
@@ -275,14 +275,14 @@ test_patch_verify_fails_on_missing_versions_or_drift() {
 
 test_patch_plan_tampering_is_detected() {
   patch_env "$RPI_OK"
-  run_ok "$REPO/ops/patch.sh" scan "$THING"
+  run_ok "$REPO/mgt-station/ops/patch.sh" scan "$THING"
   local plan; plan="$(grep -xE "[0-9a-f]{12}" <<<"$OUT" | tail -1)"
   echo 'evil; rm -rf /' >> "$APRS_STATE_DIR/patches/$plan/packages.txt"
-  run_fail "$REPO/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
+  run_fail "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
   assert_contains "$OUT" "invalid package line"
   sed -i '$d' "$APRS_STATE_DIR/patches/$plan/packages.txt"
   echo 'touch /tmp/x' >> "$APRS_STATE_DIR/patches/$plan/host-prep.sh"
-  run_fail "$REPO/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
+  run_fail "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
   assert_contains "$OUT" "does not match its recorded sha256"
   assert_eq "$(ssh_verbs)" "detect scan "
 }
@@ -322,7 +322,7 @@ EOF
 
 test_retire_preview_is_read_only() {
   retire_rules
-  run_ok "$REPO/ops/retire.sh" "$THING"
+  run_ok "$REPO/mgt-station/ops/retire.sh" "$THING"
   assert_contains "$OUT" "Preview only"
   assert_contains "$OUT" "${OLD##*/} ACTIVE"
   assert_contains "$OUT" "tunnels:      0b1c2d3e-0000-4000-8000-000000000009"
@@ -333,9 +333,9 @@ test_retire_preview_is_read_only() {
 
 test_retire_apply_then_safe_rerun() {
   retire_rules
-  run_fail "$REPO/ops/retire.sh" "$THING" --apply --confirm wrong </dev/null
+  run_fail "$REPO/mgt-station/ops/retire.sh" "$THING" --apply --confirm wrong </dev/null
   assert_no_mutation
-  run_ok "$REPO/ops/retire.sh" "$THING" --apply --confirm "$THING"
+  run_ok "$REPO/mgt-station/ops/retire.sh" "$THING" --apply --confirm "$THING"
   local i
   for i in "update-certificate --certificate-id ${OLD##*/} --new-status REVOKED" detach-policy detach-thing-principal \
            remove-thing-from-thing-group delete-core-device "close-tunnel --tunnel-id 0b1c2d3e-0000-4000-8000-000000000009" delete-thing; do
@@ -347,7 +347,7 @@ test_retire_apply_then_safe_rerun() {
   ! grep -q "^$THING " "$APRS_STATE_DIR/ssh/known_hosts" || fail "host key still pinned"
   assert_aws_count "s3api delete" 0
   : > "$FAKE_AWS_LOG"
-  run_ok "$REPO/ops/retire.sh" "$THING" --apply --confirm "$THING"
+  run_ok "$REPO/mgt-station/ops/retire.sh" "$THING" --apply --confirm "$THING"
   assert_contains "$OUT" "already retired"
   assert_no_mutation
 }
@@ -356,7 +356,7 @@ test_retire_finishes_partial_state() {
   retire_rules
   # Earlier run revoked + detached the certificate and left the group, then failed
   touch "$FAKE_AWS_STATE"/flag-{revoked,pol-detached,detached,ungrouped}
-  run_ok "$REPO/ops/retire.sh" "$THING" --apply --confirm "$THING" --skip-drain
+  run_ok "$REPO/mgt-station/ops/retire.sh" "$THING" --apply --confirm "$THING" --skip-drain
   assert_aws_count update-certificate 0
   assert_aws_count detach- 0
   assert_aws_count remove-thing-from-thing-group 0
@@ -367,7 +367,7 @@ test_retire_finishes_partial_state() {
 
 test_retire_refuses_shared_certificate() {
   retire_rules "{\"match\": [\"list-principal-things\"], \"stdout\": \"$THING\taprs-pi-ffff0000\"},"
-  run_fail "$REPO/ops/retire.sh" "$THING" --apply --confirm "$THING"
+  run_fail "$REPO/mgt-station/ops/retire.sh" "$THING" --apply --confirm "$THING"
   assert_contains "$OUT" "shared with another thing"
   assert_no_mutation
 }

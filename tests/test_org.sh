@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# org/setup-org.sh: permission sets, the fleet SCP, the organization trail and
+# workstation/setup-org.sh: permission sets, the fleet SCP, the organization trail and
 # management-account alerts, against the fake AWS CLI. Fleet account
 # 111122223333 (fixture env.sh), management account 444455556666.
 source "$(dirname "$0")/lib.sh"
-ORG="$REPO/org/setup-org.sh"
+ORG="$REPO/workstation/setup-org.sh"
 EMAIL=alerts@example.com
 MGMT=444455556666
 TOPIC=arn:aws:sns:us-east-1:$MGMT:aprs-access-alerts
@@ -83,14 +83,14 @@ test_first_run_sets_access_scp_trail_and_alerts() {
   ! aws_calls | grep -q -- "create-account-assignment .*arn:ps-admin" || fail "touched AdministratorAccess"
   ! aws_calls | grep -q -- "create-account-assignment .*$MGMT" || fail "assigned on the management account"
   local cap; cap="$(grep -m1 'put-inline-policy-to-permission-set.*arn:ps-ro' "$FAKE_AWS_STATE/captures.idx" | cut -f1)"
-  run_ok python3 -I "$REPO/lib/fleetlib.py" json-equal "$FAKE_AWS_STATE/$cap" "$APRS_STATE_DIR/build/policies/access-readonly.json"
+  run_ok python3 -I "$REPO/mgt-station/lib/fleetlib.py" json-equal "$FAKE_AWS_STATE/$cap" "$APRS_STATE_DIR/build/policies/access-readonly.json"
   # SCP: policy type enabled, created from the rendered file, attached to the fleet account only
   assert_aws_count "organizations enable-policy-type --root-id r-root --policy-type SERVICE_CONTROL_POLICY" 1
   assert_aws_count "organizations create-policy --type SERVICE_CONTROL_POLICY --name APRSFleetGuardrails" 1
   assert_aws_count "organizations attach-policy --policy-id p-scp1 --target-id 111122223333" 1
   assert_aws_count "organizations attach-policy" 1
   cap="$(grep -m1 'organizations create-policy' "$FAKE_AWS_STATE/captures.idx" | cut -f1)"
-  run_ok python3 -I "$REPO/lib/fleetlib.py" json-equal "$FAKE_AWS_STATE/$cap" "$APRS_STATE_DIR/build/policies/fleet-scp.json"
+  run_ok python3 -I "$REPO/mgt-station/lib/fleetlib.py" json-equal "$FAKE_AWS_STATE/$cap" "$APRS_STATE_DIR/build/policies/fleet-scp.json"
   # organization trail in the management account
   assert_aws_count "cloudtrail create-trail --name aprs-org-trail --s3-bucket-name aprs-org-cloudtrail-$MGMT --is-multi-region-trail --include-global-service-events --enable-log-file-validation --is-organization-trail" 1
   grep -q "AWSLogs/o-abcdefghij/\*" "$APRS_STATE_DIR/build/policies/org-trail-bucket.json" || fail "org trail bucket policy"

@@ -5,11 +5,11 @@
 #   workstation/image.sh pin-greengrass <version> <deb-url> <sha256> [--package NAME]
 #       Download ONE explicit Greengrass nucleus lite .deb, check it against the
 #       sha256 published with that release, check the Amazon Root CA 1
-#       fingerprint, and write image/greengrass/artifacts.lock. Commit the lock
+#       fingerprint, and write workstation/image/greengrass/artifacts.lock. Commit the lock
 #       file: it is the image's Greengrass pin. NAME defaults to aws-greengrass-lite.
 #   workstation/image.sh bundle --station <user@host> [--out FILE] [--allow-baseline-mismatch]
 #   workstation/image.sh bundle --from <dir> [--out FILE] [--allow-baseline-mismatch]
-#       Assemble aprs-image-bundle.tar (default FILE) for image/build-pi-gen.sh or
+#       Assemble aprs-image-bundle.tar (default FILE) for workstation/image/build-pi-gen.sh or
 #       a build Pi: this checkout's device/host-prep.sh, the pinned Greengrass
 #       files, and the management station's PUBLIC identity (station-ca.pem,
 #       station-key.pub, station.conf), copied with scp from the station's
@@ -19,7 +19,7 @@
 #       start on a different baseline from the one `iotctl patch` maintains.
 set -euo pipefail
 # shellcheck source=../lib/common.sh
-source "$(cd "$(dirname "$0")/.." && pwd)/lib/common.sh"
+source "$(cd "$(dirname "$0")" && pwd)/lib/common.sh"
 usage() { sed -n '2,19s/^# \{0,1\}//p' "$0"; exit 2; }
 
 [ ! -e "${APRS_STATION_ENV_MARKER:-/etc/iot-fleet/station.env}" ] \
@@ -27,6 +27,7 @@ usage() { sed -n '2,19s/^# \{0,1\}//p' "$0"; exit 2; }
 
 AMAZON_ROOT_CA1_FP="8ECDE6884F3D87B1125BA31AC3FCB13D7016DE7F57CC904FE1CB97C6AE98196E"
 LOCK="$APRS_STATE_DIR/image/greengrass/artifacts.lock"     # committed
+HOST_PREP="$(cd "$APRS_ROOT/.." && pwd)/device/host-prep.sh"   # the Pi baseline, from device/
 CACHE="$APRS_STATE_DIR/build/image/greengrass"              # downloads (not committed)
 PUBLIC_DIR=/etc/iot-fleet/public
 PUBLIC_FILES=(station-ca.pem station-key.pub station.conf host-prep.sha256)
@@ -91,7 +92,7 @@ greengrass_files() {
 
 check_public() {   # check_public <dir>: the station's public files, as published by install.sh
   local d="$1" f
-  for f in "${PUBLIC_FILES[@]}"; do [ -s "$d/$f" ] || die "station file $f missing (re-run station/install.sh on the management station)"; done
+  for f in "${PUBLIC_FILES[@]}"; do [ -s "$d/$f" ] || die "station file $f missing (re-run mgt-station/install.sh on the management station)"; done
   ! grep -q "PRIVATE KEY" "$d"/* || die "private key material in the station files; refusing"
   [ "$(grep -c 'BEGIN CERTIFICATE' "$d/station-ca.pem")" = 1 ] && openssl x509 -in "$d/station-ca.pem" -noout 2>/dev/null \
     || die "station-ca.pem is not a single PEM certificate"
@@ -128,7 +129,7 @@ cmd_bundle() {
   check_public "$t/station"
 
   local hp_station hp_local
-  hp_station="$(cut -c1-64 "$t/station/host-prep.sha256")"; hp_local="$(sha256_file "$APRS_ROOT/device/host-prep.sh")"
+  hp_station="$(cut -c1-64 "$t/station/host-prep.sha256")"; hp_local="$(sha256_file "$HOST_PREP")"
   if [ "$hp_station" != "$hp_local" ]; then
     if [ "$allow_mismatch" = 1 ]; then
       warn "device/host-prep.sh differs from the management station's (${hp_local:0:12} here, ${hp_station:0:12} there): new Pis will show as baseline 'outdated' until patched"
@@ -137,7 +138,7 @@ cmd_bundle() {
     fi
   fi
 
-  cp "$APRS_ROOT/device/host-prep.sh" "$t/bundle/"
+  cp "$HOST_PREP" "$t/bundle/"
   cp "$t/station/station.conf" "$t/station/station-ca.pem" "$t/station/station-key.pub" "$t/bundle/"
   cp "$LOCK" "$CACHE/AmazonRootCA1.pem" "$CACHE/$(lock_val GREENGRASS_LITE_DEB)" "$t/bundle/greengrass/"
   (cd "$t/bundle" && sha256sum host-prep.sh station.conf station-ca.pem station-key.pub greengrass/* > SHA256SUMS)
