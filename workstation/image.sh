@@ -10,7 +10,7 @@
 #   workstation/image.sh bundle --station <user@host> [--out FILE] [--allow-baseline-mismatch]
 #   workstation/image.sh bundle --from <dir> [--out FILE] [--allow-baseline-mismatch]
 #       Assemble aprs-image-bundle.tar (default FILE) for workstation/image/build-pi-gen.sh or
-#       a build Pi: this checkout's device/host-prep.sh, the pinned Greengrass
+#       a build Pi: this checkout's pi/host-prep.sh, the pinned Greengrass
 #       files, and the management station's PUBLIC identity (station-ca.pem,
 #       station-key.pub, station.conf), copied with scp from the station's
 #       /etc/iot-fleet/public (or read from <dir>). Nothing in it is secret.
@@ -27,7 +27,7 @@ usage() { sed -n '2,19s/^# \{0,1\}//p' "$0"; exit 2; }
 
 AMAZON_ROOT_CA1_FP="8ECDE6884F3D87B1125BA31AC3FCB13D7016DE7F57CC904FE1CB97C6AE98196E"
 LOCK="$APRS_STATE_DIR/image/greengrass/artifacts.lock"     # committed
-HOST_PREP="$(cd "$APRS_ROOT/.." && pwd)/device/host-prep.sh"   # the Pi baseline, from device/
+HOST_PREP="$(cd "$APRS_ROOT/.." && pwd)/pi/host-prep.sh"   # the Pi baseline, from pi/
 CACHE="$APRS_STATE_DIR/build/image/greengrass"              # downloads (not committed)
 PUBLIC_DIR=/etc/iot-fleet/public
 PUBLIC_FILES=(station-ca.pem station-key.pub station.conf host-prep.sha256)
@@ -132,9 +132,9 @@ cmd_bundle() {
   hp_station="$(cut -c1-64 "$t/station/host-prep.sha256")"; hp_local="$(sha256_file "$HOST_PREP")"
   if [ "$hp_station" != "$hp_local" ]; then
     if [ "$allow_mismatch" = 1 ]; then
-      warn "device/host-prep.sh differs from the management station's (${hp_local:0:12} here, ${hp_station:0:12} there): new Pis will show as baseline 'outdated' until patched"
+      warn "pi/host-prep.sh differs from the management station's (${hp_local:0:12} here, ${hp_station:0:12} there): new Pis will show as baseline 'outdated' until patched"
     else
-      die "device/host-prep.sh in this checkout (${hp_local:0:12}) differs from the management station's (${hp_station:0:12}). Check out the commit the station runs, or update the station first (docs/DEVICE-MANAGEMENT.md). Override: --allow-baseline-mismatch"
+      die "pi/host-prep.sh in this checkout (${hp_local:0:12}) differs from the management station's (${hp_station:0:12}). Check out the commit the station runs, or update the station first (docs/DEVICE-MANAGEMENT.md). Override: --allow-baseline-mismatch"
     fi
   fi
 

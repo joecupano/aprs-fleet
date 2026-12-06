@@ -21,7 +21,7 @@ test_install_creates_accounts_state_and_configs() {
   grep -qx 'systemctl enable --now iot-fleet-renew-certs.timer' "$APRS_SYSRUN_LOG"
   # code installed read-only, workstation files and tests excluded; state private
   assert_file "$(sf /opt/iot-fleet/iotctl)"; [ -x "$(sf /opt/iot-fleet/iotctl)" ] || fail "iotctl not executable"
-  assert_file "$(sf /opt/iot-fleet/lib/common.sh)"; assert_file "$(sf /opt/iot-fleet/device/host-prep.sh)"
+  assert_file "$(sf /opt/iot-fleet/lib/common.sh)"; assert_file "$(sf /opt/iot-fleet/pi/host-prep.sh)"
   assert_no_file "$(sf /opt/iot-fleet/tests)"
   assert_no_file "$(sf /opt/iot-fleet/workstation)"
   assert_eq "$(stat -c %a "$(sf /var/lib/iot-fleet)")" 700

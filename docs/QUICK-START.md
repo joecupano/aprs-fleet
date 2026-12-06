@@ -171,7 +171,7 @@ git add workstation/image/greengrass/artifacts.lock && git commit -m "Pin Greeng
 workstation/image.sh bundle --station <you>@<management-station>   # writes aprs-image-bundle.tar
 ```
 
-It refuses to run if this checkout's `device/host-prep.sh` differs from the station's.
+It refuses to run if this checkout's `pi/host-prep.sh` differs from the station's.
 
 ### I3. Build the image: build Pi (default)
 

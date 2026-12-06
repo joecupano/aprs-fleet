@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Host baseline for APRS receivers: everything the Pi needs from the OS, in one
 # file (one sha256), so component recipes never run as root.
-# Identical copies: device/host-prep.sh (built into Pi images by workstation/)
-# and mgt-station/device/host-prep.sh (the station's copy, for patching and the
+# Identical copies: pi/host-prep.sh (built into Pi images by workstation/)
+# and mgt-station/pi/host-prep.sh (the station's copy, for patching and the
 # image bundle check). tests/test_layout.sh checks they match.
 #
 #   sudo bash host-prep.sh check

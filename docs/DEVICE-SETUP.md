@@ -108,7 +108,7 @@ An rpi-image-gen build works the same way: run `host-prep.sh apply --image …` 
 
 #### When to build a new image
 
-- The Pi baseline (`device/host-prep.sh`) or the pinned Greengrass version changes. Enrolled Pis get baseline changes through `iotctl patch` instead; see [DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#patch-the-os-and-baseline).
+- The Pi baseline (`pi/host-prep.sh`) or the pinned Greengrass version changes. Enrolled Pis get baseline changes through `iotctl patch` instead; see [DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#patch-the-os-and-baseline).
 - The management station's SSH key, CA or address changes. Re-run `mgt-station/install.sh` on the station so it republishes `/etc/iot-fleet/public/`, then create a new bundle. See [DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#management-station-key-or-ca-change).
 
 ---

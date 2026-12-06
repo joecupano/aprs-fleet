@@ -63,7 +63,7 @@ test_station_publishes_only_public_identity() {
   cmp -s "$PUB/station-ca.pem" "$T/sroot/etc/iot-fleet/station-ca.pem" || fail "published CA differs"
   cmp -s "$PUB/station-key.pub" "$T/sroot/var/lib/iot-fleet/ssh/id_ed25519.pub" || fail "published key differs"
   grep -qx 'STATION_HOST=iot-mgmt.example.net' "$PUB/station.conf"
-  assert_eq "$(cat "$PUB/host-prep.sha256")" "$(cd "$REPO/device" && sha256sum host-prep.sh)"
+  assert_eq "$(cat "$PUB/host-prep.sha256")" "$(cd "$REPO/pi" && sha256sum host-prep.sh)"
   ! grep -rq "PRIVATE KEY" "$PUB" || fail "private key published"
 }
 
@@ -77,7 +77,7 @@ test_bundle_from_station_feeds_pigen() {
   assert_eq "$(bundle_list "$B")" "bundle/ bundle/SHA256SUMS bundle/greengrass/ bundle/greengrass/AmazonRootCA1.pem bundle/greengrass/artifacts.lock bundle/greengrass/$DEB bundle/host-prep.sh bundle/station-ca.pem bundle/station-key.pub bundle/station.conf "
   mkdir "$T/x"; tar -C "$T/x" -xf "$B"; (cd "$T/x/bundle" && sha256sum --quiet -c SHA256SUMS) || fail "bundle checksums"
   cmp -s "$T/x/bundle/station-key.pub" "$PUB/station-key.pub" || fail "station key not from the station"
-  cmp -s "$T/x/bundle/host-prep.sh" "$REPO/device/host-prep.sh" || fail "host-prep.sh not from this checkout"
+  cmp -s "$T/x/bundle/host-prep.sh" "$REPO/pi/host-prep.sh" || fail "host-prep.sh not from this checkout"
   ! tar -xOf "$B" | grep -q "PRIVATE KEY" || fail "private key in bundle"
   assert_no_file "$T/curl.log"   # cache was valid: nothing downloaded
   # the pi-gen wrapper accepts it

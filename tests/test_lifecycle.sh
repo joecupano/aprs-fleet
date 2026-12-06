@@ -98,7 +98,7 @@ test_rotation_refuses_reused_key_and_extra_active_certs() {
 pi_rot_env() {
   export APRS_SKIP_SYSTEM=1 APRS_GG_CONFIG="$T/gg/config.yaml" APRS_ROT_DIR="$T/gg/rotation"
   mkdir -p "$T/gg"
-  bash "$REPO/device/host-prep.sh" show-file iot-rotate-device > "$T/rot"; chmod +x "$T/rot"
+  bash "$REPO/pi/host-prep.sh" show-file iot-rotate-device > "$T/rot"; chmod +x "$T/rot"
   mk_ca; mk_cert old "$THING"
   cp "$T/old.pem" "$T/gg/device.pem.crt"; cp "$T/old.key" "$T/gg/device.key"
   cat > "$T/gg/config.yaml" <<EOF
@@ -194,7 +194,7 @@ test_patch_scan_is_non_mutating_over_verified_tunnel() {
   [[ "$plan" =~ ^[0-9a-f]{12}$ ]] || fail "no plan id in output: $OUT"
   assert_eq "$(ssh_verbs)" "detect scan "                 # nothing that changes the device
   grep -qx 'rtl-sdr=2.0.1-1' "$APRS_STATE_DIR/patches/$plan/packages.txt"
-  cmp -s "$APRS_STATE_DIR/patches/$plan/host-prep.sh" "$REPO/device/host-prep.sh" || fail "plan lacks host-prep copy"
+  cmp -s "$APRS_STATE_DIR/patches/$plan/host-prep.sh" "$REPO/pi/host-prep.sh" || fail "plan lacks host-prep copy"
   # transport: one tunnel bound to this thing, closed afterwards; host key pinned strictly
   assert_aws_count "open-tunnel" 1; assert_aws_count "close-tunnel" 1
   local opts; opts="$(head -1 "$FAKE_SSH_LOG")"
@@ -252,9 +252,9 @@ test_patch_production_requires_verified_canary() {
   # canary: pushes the planned host baseline on stdin and installs exact versions
   patch_env "$RPI_OK" APRS-Ring0
   run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
-  local sha; sha="$(sha256sum "$REPO/device/host-prep.sh" | cut -c1-64)"
+  local sha; sha="$(sha256sum "$REPO/pi/host-prep.sh" | cut -c1-64)"
   grep -q "iot-admin@127.0.0.1 sudo -n /usr/local/sbin/aprs-patch apply $sha libssl3=3.0.15-1~deb12u1 rtl-sdr=2.0.1-1$" "$FAKE_SSH_LOG" || fail "apply args: $(cat "$FAKE_SSH_LOG")"
-  cmp -s "$FAKE_SSH_DIR/stdin-apply" "$REPO/device/host-prep.sh" || fail "host-prep not sent on stdin"
+  cmp -s "$FAKE_SSH_DIR/stdin-apply" "$REPO/pi/host-prep.sh" || fail "host-prep not sent on stdin"
   # verify, then production is allowed for the same plan
   run_ok "$REPO/mgt-station/ops/patch.sh" verify "$THING" "$plan"
   grep -q $'\tverified\tAPRS-Ring0' "$APRS_STATE_DIR/patches/$plan/log.tsv"
