@@ -5,11 +5,11 @@
 #       Interactive session as iot-admin on the Pi (the only account), using
 #       the station's key on your behalf; your account name is recorded. The device host key
 #       must match the key pinned at enrollment. The tunnel closes on exit.
-#   ops/tunnel.sh list [<thing>]          open tunnels
-#   ops/tunnel.sh close <tunnel-id>       close a tunnel left open
+#   iotctl tunnel list [<thing>]          open tunnels
+#   iotctl tunnel close <tunnel-id>       close a tunnel left open
 #
 # Requires the aws.greengrass.SecureTunneling component on the device (part of
-# every release) and `localproxy` on this workstation.
+# every release) and `localproxy` on the management station.
 set -euo pipefail
 # shellcheck source=../lib/common.sh
 source "$(cd "$(dirname "$0")/.." && pwd)/lib/common.sh"
