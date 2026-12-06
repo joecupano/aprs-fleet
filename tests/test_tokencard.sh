@@ -15,8 +15,8 @@ tokfile() { cat "$1/iot-enroll.token"; }
 test_token_pattern_matches_station_and_pi() {
   # Same pattern once the Python capture groups are removed.
   local re f py
-  re="$(sed -n "s/^TOKEN_RE='\(.*\)'$/\1/p" "$REPO/lib/tokencard.sh")"
-  for f in lib/enrollsvc.py device/host-prep.sh; do
+  re="$(sed -n "s/^TOKEN_RE='\(.*\)'$/\1/p" "$REPO/workstation/lib/tokencard.sh")"
+  for f in mgt-station/lib/enrollsvc.py device/host-prep.sh; do
     py="$(sed -n 's/^TOKEN_RE = re.compile(r"\(.*\)")$/\1/p' "$REPO/$f" | tr -d '()')"
     assert_eq "$py" "$re" "(TOKEN_RE in $f)"
   done

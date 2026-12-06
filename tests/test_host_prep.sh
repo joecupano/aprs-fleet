@@ -175,7 +175,7 @@ test_patch_helper_scan_only_simulates_and_apply_checks_sha() {
 
 test_component_recipes_never_run_as_root() {
   local r
-  for r in "$REPO"/components/*/recipe.yaml; do
+  for r in "$REPO"/mgt-station/components/*/recipe.yaml; do
     ! grep -q 'RequiresPrivilege: true' "$r" || fail "$r requests root"
     ! grep -vE '^[[:space:]]*#' "$r" | grep -qE 'apt-get|usermod|modprobe|udevadm' || fail "$r changes the host"
   done
@@ -185,7 +185,7 @@ test_component_recipes_never_run_as_root() {
 test_pigen_stage_applies_baseline_and_strips_identity() {
   host_env
   local R="$T/rootfs" S="$T/stage"
-  mkdir -p "$R/etc/ssh" "$S"; cp -r "$REPO/image/pi-gen/stage-aprs/00-host-prep" "$S/"
+  mkdir -p "$R/etc/ssh" "$S"; cp -r "$REPO/workstation/image/pi-gen/stage-aprs/00-host-prep" "$S/"
   cp "$T/root/etc/passwd" "$T/root/etc/os-release" "$R/etc/"
   echo key > "$R/etc/ssh/ssh_host_ed25519_key"; echo id > "$R/etc/machine-id"
   local F="$S/00-host-prep/files"; mkdir -p "$F"
@@ -206,7 +206,7 @@ test_pigen_stage_applies_baseline_and_strips_identity() {
 
 test_pigen_wrapper_uses_bundle_and_pins_ref() {
   host_env
-  local W="$REPO/image/build-pi-gen.sh"
+  local W="$REPO/workstation/image/build-pi-gen.sh"
   run_fail "$W" --prepare-only
   assert_contains "$OUT" "set PIGEN_REF"
   local G="$T/pi-gen-src"; mkdir -p "$G/stage2"; echo x > "$G/stage2/00-run.sh"
@@ -240,14 +240,14 @@ test_account_names_agree() {
   local pi svc
   pi="$(sed -n 's/^MGR=//p' "$HP")"
   [ "$pi" = iot-admin ] || fail "host-prep account: $pi"
-  grep -qx "DEVICE_USER=$pi" "$REPO/lib/tunnel.sh" || fail "tunnel user differs from $pi"
-  grep -qx "FIRST_USER_NAME=\"$pi\"" "$REPO/image/pi-gen/config.template" || fail "image user differs from $pi"
-  svc="$(sed -n 's/^SVC=\([^ ]*\) .*/\1/p' "$REPO/station/install.sh")"
+  grep -qx "DEVICE_USER=$pi" "$REPO/mgt-station/lib/tunnel.sh" || fail "tunnel user differs from $pi"
+  grep -qx "FIRST_USER_NAME=\"$pi\"" "$REPO/workstation/image/pi-gen/config.template" || fail "image user differs from $pi"
+  svc="$(sed -n 's/^SVC=\([^ ]*\) .*/\1/p' "$REPO/mgt-station/install.sh")"
   [ "$svc" = iot-fleet ] || fail "station account: $svc"
-  grep -q "SVC=$svc\$" "$REPO/station/renew-certs.sh" || fail "renew-certs account differs from $svc"
-  grep -q "IOTCTL_SERVICE_USER:-$svc}" "$REPO/station/iotctl" || fail "iotctl account differs from $svc"
-  grep -qx "User=$svc" "$REPO/lib/stationlib.py" || fail "systemd account differs from $svc"
-  grep -q "ALL=($svc)" "$REPO/lib/stationlib.py" || fail "sudoers account differs from $svc"
+  grep -q "SVC=$svc\$" "$REPO/mgt-station/renew-certs.sh" || fail "renew-certs account differs from $svc"
+  grep -q "IOTCTL_SERVICE_USER:-$svc}" "$REPO/mgt-station/iotctl" || fail "iotctl account differs from $svc"
+  grep -qx "User=$svc" "$REPO/mgt-station/lib/stationlib.py" || fail "systemd account differs from $svc"
+  grep -q "ALL=($svc)" "$REPO/mgt-station/lib/stationlib.py" || fail "sudoers account differs from $svc"
   [ "$pi" != "$svc" ] || fail "Pi and station accounts share a name"
   ! grep -rnI -q "iot-manage[r]" "$REPO" --exclude-dir=.git || fail "the old account name is still present"
 }

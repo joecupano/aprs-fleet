@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Release rendering, validation, deploy gating and publishing (no AWS).
 source "$(dirname "$0")/lib.sh"
-R="$REPO/ops/release.sh"
+R="$REPO/mgt-station/ops/release.sh"
 
 # Render two releases in ONE clean shell process with nothing pre-exported.
 test_two_releases_render_in_one_clean_shell() {
@@ -11,7 +11,7 @@ test_two_releases_render_in_one_clean_shell() {
     FAKE_AWS_RULES="$FAKE_AWS_RULES" FAKE_AWS_LOG="$FAKE_AWS_LOG" FAKE_AWS_STATE="$FAKE_AWS_STATE" \
     APRS_ACTOR=tester bash --noprofile --norc -c '
       set -e
-      source "'"$REPO"'/lib/common.sh"; source "'"$REPO"'/lib/release.sh"; load_env
+      source "'"$REPO"'/mgt-station/lib/common.sh"; source "'"$REPO"'/mgt-station/lib/release.sh"; load_env
       [ -z "${RX_VERSION:-}${SECTUNNEL_VERSION:-}" ] || { echo "versions pre-exported"; exit 1; }
       release_render APRS-Ring0 r1 "'"$T"'/r1.json"
       release_render APRS-Ring1 r2 "'"$T"'/r2.json"
@@ -238,8 +238,11 @@ test_publish_checks_recipe_version_before_aws() {
 
 test_documented_entry_points_are_executable() {
   local refs f mode missing=""
-  refs="$(grep -ohE '(\./)?([0-9]+_[A-Za-z0-9_-]+\.sh|ops/[a-z-]+\.sh|station/(install\.sh|iotctl)|image/[a-z-]+\.sh|tests/[a-z_]+\.(sh|py))' "$REPO/README.md" "$REPO"/docs/*.md | sed 's#^\./##' | sort -u)"
+  refs="$(grep -ohE '(workstation/([0-9]+_[A-Za-z0-9_-]+|[a-z-]+|image/[a-z-]+|lib/policy)\.sh|mgt-station/(install\.sh|iotctl|renew-certs\.sh|ops/[a-z-]+\.sh)|device/host-prep\.sh|tests/[a-z_]+\.(sh|py))' "$REPO/README.md" "$REPO"/docs/*.md | grep -vx workstation/env.sh | sort -u)"
   [ -n "$refs" ] || fail "no entry points found in README.md or docs/"
+  # a script named without its folder, or by its old path (layout-tree lines aside)
+  ! grep -nE '(^|[^/A-Za-z0-9_-])((\./)?([0-9]+_[A-Za-z0-9_-]+\.sh|setup-org\.sh|write-tokens?\.sh|build-pi-gen\.sh)|(station|ops|lib|bin|components|deployments)/)' "$REPO/README.md" "$REPO"/docs/*.md \
+    | grep -vE '^[^:]+:[0-9]+:(│|├|└)' || fail "script named without its folder or by an old path (above)"
   for f in $refs; do
     [ -f "$REPO/$f" ] || { missing+=" $f(missing)"; continue; }
     mode="$(git -C "$REPO" ls-files -s -- "$f" | awk '{print $1}')"

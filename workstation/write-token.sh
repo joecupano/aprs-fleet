@@ -17,7 +17,7 @@
 # rejects a malformed one, with no screen to tell you), writes it, reads it
 # back, and prints only the token id so you can match it with `iotctl token list`.
 set -euo pipefail
-. "$(cd "$(dirname "$0")/.." && pwd)/lib/tokencard.sh"
+. "$(cd "$(dirname "$0")" && pwd)/lib/tokencard.sh"
 
 usage() { sed -n '2,19s/^# \{0,1\}//p' "$0"; exit 2; }
 force=0 dir=""

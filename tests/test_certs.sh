@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Management station certificates: station/renew-certs.sh (issue, renew, status),
+# Management station certificates: mgt-station/renew-certs.sh (issue, renew, status),
 # root-only CA keys, migration from the older layout, and `iotctl station`.
 source "$(dirname "$0")/lib.sh"
 SENV="$REPO/tests/fixtures/station.env"
-RC="$REPO/station/renew-certs.sh"
+RC="$REPO/mgt-station/renew-certs.sh"
 
 station_env() {
   export APRS_SKIP_SYSTEM=1 STATION_ROOT="$T/sroot" APRS_SYSRUN_LOG="$T/sysrun.log"
@@ -18,13 +18,13 @@ RAD=/var/lib/iot-fleet/rolesanywhere
 ra_station() {
   station_env
   sed 's/^CRED_MODE=ec2/CRED_MODE=rolesanywhere/' "$SENV" > "$T/ra.env"
-  run_ok "$REPO/station/install.sh" --env "$T/ra.env"
+  run_ok "$REPO/mgt-station/install.sh" --env "$T/ra.env"
   cat >> "$T/ra.env" <<'EOF'
 RA_TRUST_ANCHOR_ARN=arn:aws:rolesanywhere:us-east-1:111122223333:trust-anchor/00000000-0000-4000-8000-000000000001
 RA_PROFILE_ARN=arn:aws:rolesanywhere:us-east-1:111122223333:profile/00000000-0000-4000-8000-000000000002
 RA_ROLE_ARN=arn:aws:iam::111122223333:role/APRSFleetStationRole
 EOF
-  run_ok "$REPO/station/install.sh" --env "$T/ra.env"
+  run_ok "$REPO/mgt-station/install.sh" --env "$T/ra.env"
 }
 sts_ok()     { rules <<<'[{"match": ["sts get-caller-identity"], "stdout": "arn:aws:sts::111122223333:assumed-role/APRSFleetStationRole/station"}]'; }
 sts_denied() { rules <<<'[{"match": ["sts get-caller-identity"], "stderr": "AccessDeniedException", "exit": 255}]'; }
@@ -72,7 +72,7 @@ test_ra_renewal_keeps_current_when_aws_refuses_new_pair() {
 
 test_broker_renewal_restarts_mosquitto_and_keeps_ca() {
   station_env
-  run_ok "$REPO/station/install.sh" --env "$SENV"
+  run_ok "$REPO/mgt-station/install.sh" --env "$SENV"
   local key ca; key="$(sha256sum < "$(sf /etc/iot-fleet/mqtt/server.key)")"; ca="$(sha256sum < "$(sf /etc/iot-fleet/private/station-ca.key)")"
   : > "$APRS_SYSRUN_LOG"
   RENEW_DAYS=900 run_ok "$RC" renew
@@ -86,9 +86,9 @@ test_broker_renewal_restarts_mosquitto_and_keeps_ca() {
 
 test_broker_reissued_when_station_address_changes() {
   station_env
-  run_ok "$REPO/station/install.sh" --env "$SENV"
+  run_ok "$REPO/mgt-station/install.sh" --env "$SENV"
   sed 's/^STATION_HOST=.*/STATION_HOST=192.0.2.10/' "$SENV" > "$T/ip.env"
-  run_ok "$REPO/station/install.sh" --env "$T/ip.env"
+  run_ok "$REPO/mgt-station/install.sh" --env "$T/ip.env"
   openssl x509 -in "$(sf /etc/iot-fleet/mqtt/server.crt)" -noout -ext subjectAltName | grep -q 'IP Address:192.0.2.10'
   assert_contains "$OUT" "address changed"
 }
@@ -102,7 +102,7 @@ test_install_migrates_old_layout_without_changing_cas() {
   mv "$(sf /etc/iot-fleet/private/rolesanywhere-ca.key)" "$S/rolesanywhere/ca.key"; cp "$(sf /etc/iot-fleet/rolesanywhere-ca.pem)" "$S/rolesanywhere/ca.pem"
   local cur; cur="$(current)"; mv "$S/rolesanywhere/$cur/cert.pem" "$S/rolesanywhere/$cur/key.pem" "$S/rolesanywhere/"
   rm -rf "$S/rolesanywhere/current" "$S/rolesanywhere/certs"
-  run_ok "$REPO/station/install.sh" --env "$T/ra.env"
+  run_ok "$REPO/mgt-station/install.sh" --env "$T/ra.env"
   assert_contains "$OUT" "moved the station CA key"
   assert_eq "$(sha256sum < "$(sf /etc/iot-fleet/private/station-ca.key)")" "$sca"
   assert_eq "$(sha256sum < "$(sf /etc/iot-fleet/private/rolesanywhere-ca.key)")" "$rca"
@@ -114,9 +114,9 @@ test_install_migrates_old_layout_without_changing_cas() {
 
 test_install_refuses_to_replace_a_lost_ca_key() {
   station_env
-  run_ok "$REPO/station/install.sh" --env "$SENV"
+  run_ok "$REPO/mgt-station/install.sh" --env "$SENV"
   rm "$(sf /etc/iot-fleet/private/station-ca.key)"
-  run_fail "$REPO/station/install.sh" --env "$SENV"
+  run_fail "$REPO/mgt-station/install.sh" --env "$SENV"
   assert_contains "$OUT" "Restore /etc/iot-fleet/private from backup"
 }
 
@@ -142,7 +142,7 @@ test_status_and_warn() {
 
 test_renew_rejects_bad_arguments() {
   station_env
-  run_ok "$REPO/station/install.sh" --env "$SENV"
+  run_ok "$REPO/mgt-station/install.sh" --env "$SENV"
   run_fail "$RC" renew --days 3
   assert_contains "$OUT" "usage: renew-certs.sh renew [--force]"
 }
@@ -154,17 +154,17 @@ iotctl_env() {
   printf '#!/bin/sh\nexit 0\n' > "$T/bin/logger"
   printf '#!/bin/sh\necho "sudo $*" >> "%s"\n' "$T/sudo.log" > "$T/bin/sudo"
   chmod +x "$T/bin/"*
-  export IOTCTL_SERVICE_USER=iot-fleet IOTCTL_FLEET="$REPO" IOTCTL_STATE="$T/istate" \
+  export IOTCTL_SERVICE_USER=iot-fleet IOTCTL_FLEET="$REPO/mgt-station" IOTCTL_STATE="$T/istate" \
     IOTCTL_ENV="$SENV" IOTCTL_AUDIT_LOG="$T/audit.log" IOTCTL_TEST_PATH="$T/bin:$REPO/tests/fakes"
   export PATH="$T/bin:$PATH"; : > "$T/audit.log"; : > "$T/sudo.log"
 }
 
 test_iotctl_station_renew_uses_exact_sudo_rule() {
   iotctl_env
-  SUDO_USER=alice run_ok "$REPO/station/iotctl" station renew-certs --force
-  grep -qx "sudo -n $REPO/station/renew-certs.sh renew --force" "$T/sudo.log"
+  SUDO_USER=alice run_ok "$REPO/mgt-station/iotctl" station renew-certs --force
+  grep -qx "sudo -n $REPO/mgt-station/renew-certs.sh renew --force" "$T/sudo.log"
   grep -q 'actor=alice .* start cmd=station sudo -n .*/renew-certs.sh renew --force' "$T/audit.log"
-  SUDO_USER=alice run_fail "$REPO/station/iotctl" station renew-certs --days 1
+  SUDO_USER=alice run_fail "$REPO/mgt-station/iotctl" station renew-certs --days 1
   assert_contains "$OUT" "usage: iotctl station renew-certs [--force]"
   assert_eq "$(wc -l < "$T/sudo.log" | tr -d ' ')" 1
 }

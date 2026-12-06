@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Pi image inputs, built on the workstation: the station publishes only its
 # public identity (station/install.sh), workstation/image.sh pins Greengrass and
-# assembles the bundle, image/build-pi-gen.sh consumes it. No network: curl and
+# assembles the bundle, workstation/image/build-pi-gen.sh consumes it. No network: curl and
 # scp are stand-ins.
 source "$(dirname "$0")/lib.sh"
 W="$REPO/workstation/image.sh"
@@ -48,7 +48,7 @@ station_public() {
   mkdir -p "$T/sroot/etc/nginx"; : > "$APRS_SYSRUN_LOG"
   printf 'root:x:0:\n' > "$T/sroot/etc/group"; printf 'root:x:0:0::/root:/bin/bash\n' > "$T/sroot/etc/passwd"
   printf 'events {}\nhttp {}\n' > "$T/sroot/etc/nginx/nginx.conf"
-  "$REPO/station/install.sh" --env "$SENV" > "$T/install.out" 2>&1 || fail "install failed: $(cat "$T/install.out")"
+  "$REPO/mgt-station/install.sh" --env "$SENV" > "$T/install.out" 2>&1 || fail "install failed: $(cat "$T/install.out")"
   unset APRS_SKIP_SYSTEM STATION_ROOT
   PUB="$T/sroot/etc/iot-fleet/public"
 }
@@ -84,7 +84,7 @@ test_bundle_from_station_feeds_pigen() {
   local G="$T/pi-gen-src"; mkdir -p "$G/stage2"; echo x > "$G/stage2/00-run.sh"
   git -C "$G" init -q; git -C "$G" -c user.email=t@example -c user.name=t add -A
   git -C "$G" -c user.email=t@example -c user.name=t commit -qm init; git -C "$G" tag v-test
-  PIGEN_REF=v-test PIGEN_URL="$G" run_ok "$REPO/image/build-pi-gen.sh" --bundle "$B" --prepare-only
+  PIGEN_REF=v-test PIGEN_URL="$G" run_ok "$REPO/workstation/image/build-pi-gen.sh" --bundle "$B" --prepare-only
   grep -qx "STATION_KEY_FP=$(ssh-keygen -lf "$PUB/station-key.pub" | awk '{print $2}')" "$(tail -1 <<<"$OUT")"
 }
 
@@ -140,12 +140,12 @@ test_image_steps_refuse_to_run_on_the_management_station() {
   img_env; touch "$T/station.env"; export APRS_STATION_ENV_MARKER="$T/station.env"
   run_fail "$W" bundle --from "$T"; assert_contains "$OUT" "not on the management station"
   run_fail "$W" pin-greengrass 2.2.0 "https://example.invalid/$DEB" "$(printf 'a%.0s' {1..64})"; assert_contains "$OUT" "not on the management station"
-  PIGEN_REF=v run_fail "$REPO/image/build-pi-gen.sh" --bundle x; assert_contains "$OUT" "not on the management station"
+  PIGEN_REF=v run_fail "$REPO/workstation/image/build-pi-gen.sh" --bundle x; assert_contains "$OUT" "not on the management station"
 }
 
 test_iotctl_has_no_image_command() {
-  ! grep -qE '^\s*image\)' "$REPO/station/iotctl" || fail "iotctl still dispatches 'image'"
-  assert_no_file "$REPO/ops/image.sh"
+  ! grep -qE '^\s*image\)' "$REPO/mgt-station/iotctl" || fail "iotctl still dispatches 'image'"
+  assert_no_file "$REPO/mgt-station/ops/image.sh"
 }
 
 run_tests

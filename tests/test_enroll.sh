@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Station-side enrollment (ops/enroll.sh = iotctl enroll): approve a queued
+# Station-side enrollment (mgt-station/ops/enroll.sh = iotctl enroll): approve a queued
 # first-boot request with fake AWS, collisions, rings, retries, host-key pinning.
 source "$(dirname "$0")/lib.sh"
-E="$REPO/ops/enroll.sh"
+E="$REPO/mgt-station/ops/enroll.sh"
 THING=aprs-pi-0000abcd
 ARN="arn:aws:iot:us-east-1:111122223333:cert/$(printf 'a%.0s' {1..64})"
 
@@ -16,8 +16,8 @@ queue_request() {  # queue_request <cn> [thing-claimed]
   [ -f "$T/ca.key" ] || openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$T/ca.key" \
     -subj "/CN=Test CA" -days 2 -out "$T/ca.pem" 2>/dev/null
   openssl x509 -req -in "$d/device.csr" -CA "$T/ca.pem" -CAkey "$T/ca.key" -CAcreateserial -days 2 -out "$d/cert.pem" 2>/dev/null
-  TOKEN="$(python3 -I "$REPO/lib/enrollsvc.py" token-create --note bench 2>/dev/null | cut -d. -f1)"
-  python3 -I - "$REPO/lib" "$TOKEN" "$claimed" "$d/device.csr" "$T/hostkey.pub" <<'PY' 2>/dev/null
+  TOKEN="$(python3 -I "$REPO/mgt-station/lib/enrollsvc.py" token-create --note bench 2>/dev/null | cut -d. -f1)"
+  python3 -I - "$REPO/mgt-station/lib" "$TOKEN" "$claimed" "$d/device.csr" "$T/hostkey.pub" <<'PY' 2>/dev/null
 import json, sys
 sys.path.insert(0, sys.argv[1])
 import enrollsvc
@@ -56,7 +56,7 @@ approve_rules() {  # approve_rules [extra rules prepended]
 ]
 EOF
 }
-entry_status() { python3 -I "$REPO/lib/enrollsvc.py" queue-show "$1" 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin)["status"])'; }
+entry_status() { python3 -I "$REPO/mgt-station/lib/enrollsvc.py" queue-show "$1" 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin)["status"])'; }
 
 test_queue_lists_pending_requests_without_aws() {
   queue_request "$THING"

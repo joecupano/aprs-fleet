@@ -12,7 +12,7 @@ step() { printf '\n== %s\n' "$*"; }
 step "bash -n (syntax) on every shell script"
 while IFS= read -r f; do
   bash -n "$f" || { echo "syntax error: $f"; rc=1; }
-done < <(git ls-files -co --exclude-standard -- '*.sh'; printf '%s\n' tests/fakes/ssh tests/fakes/localproxy station/iotctl)
+done < <(git ls-files -co --exclude-standard -- '*.sh'; printf '%s\n' tests/fakes/ssh tests/fakes/localproxy mgt-station/iotctl)
 for f in iot-rotate-device aprs-patch iot-firewall-refresh; do      # files embedded in host-prep.sh
   bash device/host-prep.sh show-file "$f" | bash -n || { echo "syntax error: embedded $f"; rc=1; }
 done
@@ -20,7 +20,7 @@ done
 
 step "python compile"
 T0="$(mktemp -d)"; bash device/host-prep.sh show-file iot-firstboot > "$T0/iot_firstboot.py"
-python3 -I -m py_compile lib/fleetlib.py lib/enrollsvc.py lib/stationlib.py components/com.ne2z.aprs.Uploader/uploader.py \
+python3 -I -m py_compile mgt-station/lib/fleetlib.py mgt-station/lib/enrollsvc.py mgt-station/lib/stationlib.py mgt-station/components/com.ne2z.aprs.Uploader/uploader.py \
   tests/fakes/aws tests/test_enrollsvc.py "$T0/iot_firstboot.py" && echo ok || rc=1
 rm -rf "$T0"
 find "$REPO" -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null
@@ -33,13 +33,13 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
   export FAKE_AWS_LOG="$T/aws.log" FAKE_AWS_STATE="$T/fake"
   mkdir -p "$T/releases"
   printf 'RELEASE=r1\nRX_VERSION=1.1.0\nUP_VERSION=1.1.0\nSECTUNNEL_VERSION=2.0.1\nLOGFWD_VERSION=1.0.3\nMYCALL=N0CALL-10\n' > "$T/releases/r1.env"
-  for ring in APRS-Ring0 APRS-Ring1; do ops/release.sh render "$ring" r1 >/dev/null; done
-  ops/policy.sh render --out "$T/policies" >/dev/null 2>&1
-  (set -a; . "$REPO/tests/fixtures/env.sh"; python3 -I lib/fleetlib.py render-policy station --out "$T/policies/station.json")
+  for ring in APRS-Ring0 APRS-Ring1; do mgt-station/ops/release.sh render "$ring" r1 >/dev/null; done
+  mgt-station/ops/policy.sh render --out "$T/policies" >/dev/null 2>&1
+  (set -a; . "$REPO/tests/fixtures/env.sh"; python3 -I mgt-station/lib/fleetlib.py render-policy station --out "$T/policies/station.json")
   for f in "$T"/build/*.json "$T"/policies/*.json; do python3 -I -m json.tool "$f" >/dev/null; echo "  valid: $(basename "$f")"; done
   [ ! -s "$T/aws.log" ] || { echo "rendering called AWS"; exit 1; }
   for k in mosquitto mosquitto-acl nginx dnsmasq chrony sudoers aws-config enrolld-unit renew-unit renew-timer pi-station-conf; do
-    python3 -I lib/stationlib.py render "$k" --env tests/fixtures/station.env > "$T/station-$k"
+    python3 -I mgt-station/lib/stationlib.py render "$k" --env tests/fixtures/station.env > "$T/station-$k"
     echo "  rendered: station $k"
   done
 ) || rc=1

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enrollment protocol tests: station service (lib/enrollsvc.py) and the Pi's
+"""Enrollment protocol tests: station service (mgt-station/lib/enrollsvc.py) and the Pi's
 first-boot agent (embedded in device/host-prep.sh), wired together in-process
 instead of over MQTT/TLS. Synthetic identities only; no network, no AWS."""
 import importlib.util
@@ -13,7 +13,7 @@ import unittest
 import datetime as dt
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(REPO, "lib"))
+sys.path.insert(0, os.path.join(REPO, "mgt-station", "lib"))
 
 
 def sh(*cmd, data=None):
