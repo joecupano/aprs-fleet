@@ -176,7 +176,7 @@ patch_env() {  # patch_env <detect-output> [ring] [role]
 [
  {"match": ["describe-thing", "--query thingName"], "stdout": "$THING"},
  {"match": ["describe-thing", "attributes.role"], "stdout": "${3:-aprs-rx}"},
- {"match": ["list-thing-groups-for-thing"], "stdout": "${2:-APRS-Ring0}"},
+ {"match": ["list-thing-groups-for-thing"], "stdout": "${2:-Base-Canary}"},
  {"match": ["iotsecuretunneling open-tunnel", "thingName=$THING,services=SSH"], "stdout": "0b1c2d3e-0000-4000-8000-000000000001\t$TOKEN"},
  {"match": ["iotsecuretunneling close-tunnel", "0b1c2d3e-0000-4000-8000-000000000001", "--delete"], "stdout": ""},
  {"match": ["get-core-device"], "stdout": "HEALTHY"},
@@ -228,7 +228,7 @@ test_patch_rejects_wrong_fleet_target_before_tunnel() {
   patch_env "$RPI_OK" "SomeOtherGroup"
   run_fail "$REPO/mgt-station/ops/patch.sh" scan "$THING"
   assert_contains "$OUT" "not in exactly one APRS ring"
-  patch_env "$RPI_OK" APRS-Ring0 "None"
+  patch_env "$RPI_OK" Base-Canary "None"
   run_fail "$REPO/mgt-station/ops/patch.sh" detect "$THING"
   assert_contains "$OUT" "not an APRS receiver"
   assert_aws_count open-tunnel 0
@@ -245,20 +245,20 @@ test_patch_production_requires_verified_canary() {
   patch_env "$RPI_OK"
   run_ok "$REPO/mgt-station/ops/patch.sh" scan "$THING"
   local plan; plan="$(grep -xE "[0-9a-f]{12}" <<<"$OUT" | tail -1)"
-  patch_env "$RPI_OK" APRS-Ring1; : > "$FAKE_AWS_LOG"
+  patch_env "$RPI_OK" Base-Prod; : > "$FAKE_AWS_LOG"
   run_fail "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
   assert_contains "$OUT" "no verified canary"
   assert_aws_count open-tunnel 0
   # canary: pushes the planned host baseline on stdin and installs exact versions
-  patch_env "$RPI_OK" APRS-Ring0
+  patch_env "$RPI_OK" Base-Canary
   run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
   local sha; sha="$(sha256sum "$REPO/edge/host-prep.sh" | cut -c1-64)"
   grep -q "iot-admin@127.0.0.1 sudo -n /usr/local/sbin/edge-patch apply $sha libssl3=3.0.15-1~deb12u1 rtl-sdr=2.0.1-1$" "$FAKE_SSH_LOG" || fail "apply args: $(cat "$FAKE_SSH_LOG")"
   cmp -s "$FAKE_SSH_DIR/stdin-apply" "$REPO/edge/host-prep.sh" || fail "host-prep not sent on stdin"
   # verify, then production is allowed for the same plan
   run_ok "$REPO/mgt-station/ops/patch.sh" verify "$THING" "$plan"
-  grep -q $'\tverified\tAPRS-Ring0' "$FLEET_STATE_DIR/patches/$plan/log.tsv"
-  patch_env "$RPI_OK" APRS-Ring1
+  grep -q $'\tverified\tBase-Canary' "$FLEET_STATE_DIR/patches/$plan/log.tsv"
+  patch_env "$RPI_OK" Base-Prod
   run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
 }
 
@@ -298,7 +298,7 @@ retire_rules() {  # retire_rules <prepend>
  {"match": ["list-thing-principals"], "when": ["detached"], "stdout": "None"},
  {"match": ["list-thing-principals"], "stdout": "$OLD"},
  {"match": ["list-thing-groups-for-thing"], "when": ["ungrouped"], "stdout": ""},
- {"match": ["list-thing-groups-for-thing"], "stdout": "APRS-Ring0"},
+ {"match": ["list-thing-groups-for-thing"], "stdout": "Base-Canary"},
  {"match": ["list-principal-things"], "stdout": "$THING"},
  {"match": ["describe-certificate", "status"], "when": ["revoked"], "stdout": "REVOKED"},
  {"match": ["describe-certificate", "status"], "stdout": "ACTIVE"},

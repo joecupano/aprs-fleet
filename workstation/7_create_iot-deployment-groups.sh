@@ -1,9 +1,11 @@
 #!/bin/bash
 #
-# 4.5 Thing groups (deployment rings)
-# New software goes to the small canary group APRS-Ring0 first, and to APRS-Ring1
-# (everything else) once it has proven itself. A device belongs to exactly one
-# of these groups; enrollment refuses to change an existing association.
+# 4.5 Thing groups (deployment rings), from the service registry
+# (mgt-station/services/<svc>/service.conf). Every service has a small canary
+# ring <Service>-Canary and a production ring <Service>-Prod; new software goes
+# to the canary first. Every device is in exactly one Base ring (platform
+# components) and in at most one ring per service it runs. Re-run after adding
+# a service to create its rings; existing groups are left as they are.
 #
 # WORKSTATION
 set -euo pipefail
@@ -12,7 +14,11 @@ source lib/common.sh
 bootstrap_env
 create_group() {
   aws iot describe-thing-group --thing-group-name "$1" >/dev/null 2>&1 && { log "$1 exists"; return; }
-  aws iot create-thing-group --thing-group-name "$1" --thing-group-properties thingGroupDescription="$2"
+  aws iot create-thing-group --thing-group-name "$1" --thing-group-properties thingGroupDescription="$2" \
+    --tags Key=fleet,Value=iot-fleet >/dev/null
+  log "created $1"
 }
-create_group APRS-Ring0 "Canary APRS receivers"
-create_group APRS-Ring1 "Production APRS receivers"
+while IFS=$'\t' read -r _dir name _data desc; do
+  create_group "$name-Canary" "Canary: $desc"
+  create_group "$name-Prod" "Production: $desc"
+done < <(fleetpy services)

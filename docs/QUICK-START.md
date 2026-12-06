@@ -55,7 +55,7 @@ workstation/setup-org.sh --alert-email <address>       # management account: per
 workstation/4_create_s3-buckets-n-policy.sh              # data and artifact buckets
 workstation/5_create-token-exchange-role-n-alias.sh      # device role and role alias
 workstation/6_create_iot-core-device-policy.sh           # IoTFleetCoreDevicePolicy
-workstation/7_create_iot-deployment-groups.sh            # APRS-Ring0, APRS-Ring1
+workstation/7_create_iot-deployment-groups.sh            # Base-Canary/Prod, APRS-Canary/Prod (one pair per service)
 workstation/9_create_access-controls.sh --alert-email <address>   # fleet account: session and root alerts
 ```
 

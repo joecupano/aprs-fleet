@@ -21,14 +21,15 @@ This runs, without AWS, network or Pi:
 
 | Suite | Covers |
 |---|---|
-| `tests/test_release.sh` | release manifests, rendering, publishing, canary gating |
+| `tests/test_release.sh` | per-service release manifests, rendering to Base and service rings, publishing, canary gating (a canary pass for every architecture in the production ring), rollback |
+| `tests/test_services.sh` | the service registry: validation rules (component and data prefixes, Base limits, config regexes, templates), ring resolution, and a second service flowing into rings, releases and the device and station policies |
 | `tests/test_enroll.sh` | queue approval, collisions, retries |
 | `tests/test_policies.sh` | device, management station and people (read-only, break-glass) policy scope; the fleet SCP (station-only actions, stop actions left alone, the 10,240-character limit); trail bucket policies; alert patterns |
 | `tests/test_host_prep.sh` | Pi baseline, image stage |
 | `tests/test_image.sh` | image inputs on the workstation: the station's published public identity, Greengrass pin, bundle checks (baseline match, bad station files), pi-gen hand-off, refusal on the management station |
 | `tests/test_access.sh` | step 9: fleet-account trail (organization trail reused), alert topics and rules; refuses the management account or an account outside an Organization |
 | `tests/test_org.sh` | `workstation/setup-org.sh`: every call through the `fleet-org` profile (and none through `fleet` with `--fleet-account`); account checks (management account, active fleet member); permission sets assigned to groups on the fleet account (never users, never the administrator set, never the management account); the SCP created from the rendered file and attached to the fleet account only; organization trail; management-account alerts; stops before any change if a console group is missing |
-| `tests/test_layout.sh` | repository layout: the copied shared files are identical (`common.sh`, `fleetlib.py`, `policy.sh`, `host-prep.sh`); `mgt-station/` installs and runs with nothing else from the checkout, and a re-install removes stale files; `workstation/` runs with only `pi/` beside it; step 8 reads a relative CA path from where you ran it |
+| `tests/test_layout.sh` | repository layout: the copied shared files are identical (`common.sh`, `fleetlib.py`, `policy.sh`, `host-prep.sh`); `mgt-station/` installs and runs with nothing else from the checkout, and a re-install removes stale files; `workstation/` runs with only `edge/` and `mgt-station/services/` beside it; step 8 reads a relative CA path from where you ran it |
 | `tests/test_station.sh` | management station install, `iotctl` identity and audit |
 | `tests/test_certs.sh` | management station certificates: renewal, the try-before-switch step, root-only CA keys, migration from the older layout |
 | `tests/test_lifecycle.sh` | patch, rotate, retire over a faked tunnel |
@@ -45,22 +46,22 @@ Run this only when an AWS sandbox account, a sandbox management station and two 
 1. [First-time setup](FIRST-TIME-SETUP.md) Part 2 (console prerequisites, AWS steps 1–3, `workstation/setup-org.sh`, steps 4–9) in a sandbox Organization: its management account, a fleet member account and a TEAM member account.
 2. First-time setup Part 3: install the management station and run `iotctl endpoints`. Add one administrator, `alice`. Create a second account, `bob`, but do not add it to `iot-management`.
 3. Build two images ([DEVICE-SETUP.md](DEVICE-SETUP.md)): Pi A from the build-Pi path, Pi B from pi-gen.
-4. `iotctl release prepare r1 --mycall N0CALL-10` (a synthetic callsign), then `iotctl release publish-release r1`.
+4. `iotctl release prepare base p1`; `iotctl release prepare aprs r1 --config MYCALL=N0CALL-10` (a synthetic callsign), then `iotctl release publish-release aprs r1`.
 
 | # | Action | Expected |
 |---|---|---|
 | 1 | `bob` (not in `iot-management`) runs `iotctl token list` | Refused by sudo or by the membership check. No audit start entry |
 | 2 | Flash both cards and write tokens (`alice`). Boot both Pis | Both appear in `iotctl enroll queue` with distinct host-key fingerprints. Nothing created in AWS (`aws iot list-things` unchanged) |
 | 3 | Copy Pi A's token to a third card and boot it in another Pi | Its request is refused (token bound to A) or held as a conflict. It never gets a certificate |
-| 4 | `alice` approves A into Ring0 and B into Ring0; `iotctl enroll verify` both | Two things with distinct, exclusively attached certificates. Tokens consumed, and their broker logins gone (`mosquitto_sub` with the old token fails) |
+| 4 | `alice` approves A and B into `Base-Canary`; `iotctl enroll verify` both | Two things with distinct, exclusively attached certificates. Tokens consumed, and their broker logins gone (`mosquitto_sub` with the old token fails) |
 | 5 | **Pi isolation:** from a laptop on the Pi network, `nmap` Pi A | All ports filtered. On Pi A (via tunnel), `curl https://example.com` fails and `curl https://<s3 bucket>.s3.<region>.amazonaws.com` reaches AWS |
 | 6 | **Management station gateway:** from outside `PI_NETWORKS`, connect to management station 443/8883/53 | Refused. From a Pi network, a non-allow-listed SNI is closed |
-| 7 | Deploy r1 to Ring0 and run `verify-canary r1 <A>` | Passes, with all four components running. CloudWatch logs and an S3 object for A exist |
+| 7 | Deploy `base p1` to `Base-Canary` and `aprs r1` to `APRS-Canary`; run `verify-canary base p1 <A>` and `verify-canary aprs r1 <A>` | Both pass, with SecureTunneling, SystemLogForwarder, Receiver and Uploader running. CloudWatch logs and an S3 object for A exist |
 | 8 | **Cross-device:** with A's certificate, subscribe to `$aws/things/<B>/tunnels/notify` and publish `$aws/things/<B>/jobs/x`. With A's TES credentials, write `aprs/thing=<B>/x` and the artifact bucket | All denied |
 | 9 | `iotctl tunnel ssh <A>`: `id`, `sudo -n true`, try `ssh-add -l`, try `~C` | Session as `iot-admin` with working sudo. No agent, no escape. Audit shows `actor=alice` and the tunnel is tagged `actor=alice` |
 | 10 | On A, `getent passwd` shells; try password SSH to A from the LAN | Only `iot-admin` is login-capable. LAN SSH is refused (firewall and localhost-only sshd) |
-| 11 | **Failed rollout:** release r2 with a Receiver whose `Run` exits 1, deploy to Ring0 | Rolls back. `verify-canary r2` fails, so Ring1 promotion is refused |
-| 12 | Redeploy r1 to Ring0 | Both back on r1 |
+| 11 | **Failed rollout:** APRS release r2 with a Receiver whose `Run` exits 1, deploy to `APRS-Canary` | Rolls back; SecureTunneling (from Base) keeps running. `verify-canary aprs r2` fails, so `APRS-Prod` promotion is refused |
+| 12 | Redeploy `aprs r1` to `APRS-Canary` | Both back on r1 |
 | 13 | **Patch A:** `detect`, `scan`, `apply`, `reboot`, `verify` | `scan` changes nothing. After reboot the firewall is reloaded, the tunnel works, Greengrass is HEALTHY and uploads resume |
 | 14 | **Rotate A:** `rotate start`, `verify`, `rollback`; again `start`, `verify`, `finalize`, `verify` | Pi reconnects after rollback on the previous certificate. After finalize the old certificate is refused |
 | 15 | **Retire B:** preview, then `--apply` | B's certificate is REVOKED, B is gone from the core devices, its host key is unpinned, and its S3 data is still readable |

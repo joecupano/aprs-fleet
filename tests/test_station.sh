@@ -162,9 +162,9 @@ test_iotctl_audits_each_command_with_the_person() {
 test_iotctl_passes_actor_into_aws_records() {
   iotctl_env
   mkdir -p "$T/istate/releases"
-  FLEET_STATE_DIR="$T/istate" write_manifest r1 1.1.0 1.1.0 2.2.0 N0CALL-10
-  SUDO_USER=alice run_ok "$ICTL" release render APRS-Ring0 r1
-  grep -q '"actor": "alice"' "$T/istate/build/deploy-APRS-Ring0-r1.json"
+  FLEET_STATE_DIR="$T/istate" write_manifest r1 1.1.0 1.1.0 N0CALL-10
+  SUDO_USER=alice run_ok "$ICTL" release render APRS-Canary r1
+  grep -q '"actor": "alice"' "$T/istate/build/deploy-APRS-Canary-r1.json"
 }
 
 test_iotctl_refuses_stored_aws_keys() {

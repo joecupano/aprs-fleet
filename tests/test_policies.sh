@@ -71,18 +71,18 @@ test_tes_policy_scopes_uploads_to_own_prefix() {
   pycheck '
 s = stmts(load("tes"))
 up = s["UploadOwnThingPrefix"]
-assert up["Resource"] == "arn:aws:s3:::iot-fleet-data-111122223333/aprs/thing=${credentials-iot:ThingName}/*", up
+assert up["Resource"] == ["arn:aws:s3:::iot-fleet-data-111122223333/aprs/thing=${credentials-iot:ThingName}/*"], up
 assert up["Condition"]["Null"] == {"credentials-iot:ThingName": "false"}
 assert sorted(up["Action"]) == ["s3:AbortMultipartUpload", "s3:PutObject"]
 # artifact access is read-only and writes are explicitly denied
 r = s["ReadFleetArtifacts"]
-assert r["Action"] == "s3:GetObject" and r["Resource"].startswith("arn:aws:s3:::iot-fleet-artifacts-111122223333/com.ne2z.aprs.")
+assert r["Action"] == "s3:GetObject" and r["Resource"] == "arn:aws:s3:::iot-fleet-artifacts-111122223333/com.ne2z.*"
 d = s["DenyArtifactWrites"]
 assert d["Effect"] == "Deny" and "s3:PutObject" in d["Action"] and d["Resource"] == "arn:aws:s3:::iot-fleet-artifacts-111122223333/*"
 # no statement grants writes to the artifact bucket
 for x in s.values():
     if x["Effect"] == "Allow" and any(a.startswith("s3:Put") for a in lst(x["Action"])):
-        assert all("aprs-gg-artifacts" not in r for r in lst(x["Resource"])), x
+        assert all("iot-fleet-artifacts" not in r for r in lst(x["Resource"])), x
 # logs scoped to Greengrass groups and the thing own streams
 assert s["GreengrassOwnLogStreams"]["Resource"].endswith("log-stream:/*/thing/${credentials-iot:ThingName}")
 assert s["GreengrassLogGroups"]["Resource"] == "arn:aws:logs:us-east-1:111122223333:log-group:/aws/greengrass/*"
@@ -146,7 +146,8 @@ assert "arn:aws:iot:us-east-1:111122223333:thing/edge-*" in t["Resource"]
 assert t["Condition"] == {"ForAllValues:StringEquals": {"iot:TunnelDestinationService": ["SSH"]}}
 assert s["AttachOnlyTheDevicePolicy"]["Resource"][0] == "arn:aws:iot:us-east-1:111122223333:policy/IoTFleetCoreDevicePolicy"
 assert s["FleetThings"]["Resource"] == "arn:aws:iot:us-east-1:111122223333:thing/edge-*"
-assert all(r.endswith(("APRS-Ring0", "APRS-Ring1")) or "deployments" in r for r in s["RingDeployments"]["Resource"])
+assert sorted(r for r in s["RingDeployments"]["Resource"] if "thinggroup" in r) == ["arn:aws:iot:us-east-1:111122223333:thinggroup/*-Canary", "arn:aws:iot:us-east-1:111122223333:thinggroup/*-Prod"]
+assert all("thinggroup/*-" in r or "deployments" in r for r in s["RingDeployments"]["Resource"])
 assert "iot:RotateTunnelAccessToken" not in acts
 wild = sorted(a for x in d["Statement"] if "*" in lst(x["Resource"]) for a in lst(x["Action"]))
 assert set(wild) <= {"iot:CreateCertificateFromCsr", "iot:DescribeEndpoint", "iot:ListTunnels",
@@ -187,7 +188,7 @@ for doc in (ro, bg):
         assert not a.endswith(":*"), a
 # data access stays inside the APRS prefix; logs inside the fleet log groups
 s = stmts(ro)
-assert s["ReadAprsData"]["Resource"] == "arn:aws:s3:::iot-fleet-data-111122223333/aprs/*"
+assert s["ReadServiceData"]["Resource"] == ["arn:aws:s3:::iot-fleet-data-111122223333/aprs/*"]
 assert s["ReadFleetLogs"]["Resource"] == "arn:aws:logs:us-east-1:111122223333:log-group:/aws/greengrass/*"
 d = stmts(bg)["DetachStationInstanceProfile"]["Condition"]["ArnEquals"]["ec2:InstanceProfile"]
 assert d == "arn:aws:iam::111122223333:instance-profile/IoTFleetStationProfile", d

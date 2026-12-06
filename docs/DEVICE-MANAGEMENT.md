@@ -110,7 +110,7 @@ If Greengrass doesn't reconnect with the new certificate, the Pi restores the pr
 
 1. Run `iotctl rotate revoke <thing> <cert-id>`. This is immediate and irreversible, and the device also loses its tunnel path. If the management station is down, a member of `IoTFleetBreakGlass` can revoke the certificate in the AWS console instead ([break-glass](FIRST-TIME-SETUP.md#break-glass-when-the-management-station-is-down)).
 2. Either retire the device (`iotctl retire <thing> --apply --confirm <thing> --skip-drain`), or reflash it and enroll it again with a new token.
-3. Review CloudTrail and the S3 access history for `aprs/thing=<thing>/`.
+3. Review CloudTrail and the S3 access history for `<prefix>/thing=<thing>/` under each service's data prefix.
 
 ### Retire a device
 

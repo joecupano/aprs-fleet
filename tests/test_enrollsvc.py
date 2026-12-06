@@ -140,7 +140,7 @@ class RequestValidation(Base):
         with self.assertRaises(SystemExit):           # ambiguous by thing name
             self.s.find_entry("edge-rpi-0000abcd")
         with self.assertRaises(SystemExit):           # a conflict cannot be approved
-            self.s.queue_approve(tid2, self.sign(e2["csr"], f"{self.t}/c.pem"), "APRS-Ring0")
+            self.s.queue_approve(tid2, self.sign(e2["csr"], f"{self.t}/c.pem"), "Base-Canary")
 
     def test_changed_request_on_same_token_is_a_conflict(self):
         self.s.handle_message(self.tid, self.request("edge-rpi-0000abcd"))
@@ -151,11 +151,11 @@ class RequestValidation(Base):
         self.s.handle_message(self.tid, self.request("edge-rpi-0000abcd"))
         other = self.sign(self.csr("edge-rpi-0000abcd", name="other"), f"{self.t}/other.pem")
         with self.assertRaises(SystemExit):
-            self.s.queue_approve("edge-rpi-0000abcd", other, "APRS-Ring0")
+            self.s.queue_approve("edge-rpi-0000abcd", other, "Base-Canary")
         good = self.sign(self.s.find_entry(self.tid)["csr"], f"{self.t}/good.pem")
         os.environ["IOT_DATA_EP"] = ""
         with self.assertRaises(SystemExit):
-            self.s.queue_approve("edge-rpi-0000abcd", good, "APRS-Ring0")
+            self.s.queue_approve("edge-rpi-0000abcd", good, "Base-Canary")
 
     def test_reject_revokes_token(self):
         self.s.handle_message(self.tid, self.request("edge-rpi-0000abcd"))
@@ -216,7 +216,7 @@ class FirstBootEndToEnd(Base):
         # the private key never left the device: the queue holds only the CSR
         self.assertNotIn("PRIVATE KEY", json.dumps(e))
         # an iot-management member approves (AWS half faked by signing the CSR)
-        self.s.queue_approve("edge-rpi-0000abcd", self.sign(e["csr"], f"{self.t}/cert.pem"), "APRS-Ring0")
+        self.s.queue_approve("edge-rpi-0000abcd", self.sign(e["csr"], f"{self.t}/cert.pem"), "Base-Canary")
         # round 2: certificate delivered, Greengrass configured, token consumed
         self.assertEqual(self.a.enroll(self.T, sleep=noop, max_rounds=1), 0)
         gg = open(f"{self.dev}/etc/greengrass/config.yaml").read()
@@ -247,7 +247,7 @@ class FirstBootEndToEnd(Base):
         forged = self.sign(self.csr("edge-rpi-0000abcd", name="forged"), f"{self.t}/forged.pem")
         e.update({"status": "approved", "certificate_pem": open(forged).read(), "aws_region": "us-east-1",
                   "iot_data_endpoint": os.environ["IOT_DATA_EP"], "iot_cred_endpoint": os.environ["IOT_CRED_EP"],
-                  "iot_role_alias": "GreengrassV2TokenExchangeRoleAlias", "ring": "APRS-Ring0"})
+                  "iot_role_alias": "GreengrassV2TokenExchangeRoleAlias", "ring": "Base-Canary"})
         e["cert_sha256"] = __import__("hashlib").sha256(e["certificate_pem"].encode()).hexdigest()
         self.s.write_json(self.s.queue_path(tid), e)
         with self.assertRaises(ValueError):

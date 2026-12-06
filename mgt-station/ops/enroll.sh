@@ -16,7 +16,7 @@
 #                                         Greengrass HEALTHY; records success
 #   status <thing>
 #
-# Nothing touches AWS until approve. Enrolling directly into APRS-Ring1
+# Nothing touches AWS until approve. Enrolling directly into Base-Prod
 # (production) also requires --approve-production.
 set -euo pipefail
 # shellcheck source=../lib/common.sh
@@ -33,8 +33,9 @@ enroll_dir() { local d; d="$(state_dir enrollments)/$1"; mkdir -p "$d"; chmod 70
 need_ring_authorized() {
   local ring="$1" prod_ok="$2"
   need_ring "$ring"
-  if [ "$ring" = "$FLEET_PROD_RING" ] && [ "$prod_ok" != 1 ]; then
-    die "enrolling directly into $FLEET_PROD_RING is not authorized without --approve-production (new devices normally start in $FLEET_CANARY_RING)"
+  is_base_ring "$ring" || die "$ring is not a base ring: enroll into $BASE_CANARY_RING or $BASE_PROD_RING"
+  if [ "$ring" = "$BASE_PROD_RING" ] && [ "$prod_ok" != 1 ]; then
+    die "enrolling directly into $BASE_PROD_RING is not authorized without --approve-production (new devices normally start in $BASE_CANARY_RING)"
   fi
 }
 

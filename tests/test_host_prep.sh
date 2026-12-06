@@ -175,7 +175,7 @@ test_patch_helper_scan_only_simulates_and_apply_checks_sha() {
 
 test_component_recipes_never_run_as_root() {
   local r
-  for r in "$REPO"/mgt-station/components/*/recipe.yaml; do
+  for r in "$REPO"/mgt-station/services/*/components/*/recipe.yaml; do
     ! grep -q 'RequiresPrivilege: true' "$r" || fail "$r requests root"
     ! grep -vE '^[[:space:]]*#' "$r" | grep -qE 'apt-get|usermod|modprobe|udevadm' || fail "$r changes the host"
   done

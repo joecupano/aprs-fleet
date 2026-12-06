@@ -49,7 +49,7 @@ cmd_inventory() {
   load_env
   local now ring t p row status na left flag; now="$(date -u +%s)"
   printf '%-18s %-11s %-12s %-9s %-26s %s\n' THING RING CERT STATUS NOT_AFTER DAYS_LEFT
-  for ring in "${FLEET_RINGS[@]}"; do
+  for ring in "$BASE_CANARY_RING" "$BASE_PROD_RING"; do
     for t in $(none_to_empty "$(aws iot list-things-in-thing-group --thing-group-name "$ring" --query things --output text)"); do
       for p in $(thing_principals "$t"); do
         row="$(aws iot describe-certificate --certificate-id "$(cert_id "$p")" \

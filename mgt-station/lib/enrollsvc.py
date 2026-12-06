@@ -43,7 +43,7 @@ import time
 TOKEN_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 TOKEN_RE = re.compile(r"^([0-9a-f]{16})\.([A-Za-z0-9_-]{43})$")
 THING_RE = re.compile(r"^edge-(rpi|nuc)-[0-9a-f]{8}$")
-RING_RE = re.compile(r"^APRS-Ring[01]$")
+RING_RE = re.compile(r"^[A-Z][A-Za-z0-9]{1,15}-(Canary|Prod)$")
 HOSTKEY_RE = re.compile(r"^ssh-ed25519 [A-Za-z0-9+/]{68}$")
 OSFIELD_RE = re.compile(r"^[A-Za-z0-9._ -]{0,64}$")
 ACTOR_RE = re.compile(r"^[a-z_][a-z0-9_.-]{0,31}$")

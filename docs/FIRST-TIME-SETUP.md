@@ -145,7 +145,7 @@ You don't need to know PKI (public-key infrastructure) or AWS well to run this p
 - **AWS Organization, member account:** a group of AWS accounts under one *management account*. Each member account is fully separate: its own resources, its own permissions.
 - **Service control policy (SCP):** a policy the management account attaches to a member account. It sets the most anything in that account can do, even an administrator. It doesn't apply to the management account itself.
 - **TEAM (Temporary Elevated Access Management):** an open-source AWS sample application. A person asks for a permission set on an account for a stated time, an approver approves, and TEAM creates the assignment and removes it when the time is up. Every request, approval and session is logged.
-- **IoT thing, thing group:** AWS IoT's record for one device, and a named group of them. The fleet uses two groups as deployment rings (step 7).
+- **IoT thing, thing group:** AWS IoT's record for one device, and a named group of them. The fleet uses groups as deployment rings: a canary and a production ring for each service (step 7).
 - **Role alias:** a name that lets a device exchange its certificate for temporary credentials for an IAM role (step 5).
 
 #### Who proves what, and how
@@ -193,7 +193,7 @@ The station CA and the Roles Anywhere CA are two separate CAs, both on the manag
 | Resource | Allows only | Step |
 |---|---|---|
 | S3 data and artifact buckets | no public access, encryption at rest, versioning, HTTPS-only requests; devices cannot write to the artifact bucket | 4 |
-| `GreengrassV2TokenExchangeRole` (devices' AWS role) | read fleet component artifacts; upload under the device's own `aprs/thing=<thing>/` prefix; write its own Greengrass log streams | 5 |
+| `GreengrassV2TokenExchangeRole` (devices' AWS role) | read fleet component artifacts; upload under the device's own `<prefix>/thing=<thing>/` for each service data prefix; write its own Greengrass log streams | 5 |
 | `IoTFleetCoreDevicePolicy` (IoT policy on each device certificate) | connect, publish and subscribe only as the thing the certificate belongs to; receive only its own tunnel notifications; use only the fleet role alias | 6 |
 | `IoTFleetStationRole` (management station's AWS role) | fleet operations, with no IAM access, no policy authoring, and SSH tunnels to `edge-*` things only | 8 |
 | `IoTFleetReadOnly` (people: operators) | viewing fleet things, rings, certificates, deployments, core devices, fleet logs, the APRS data and CloudTrail; no changes | `workstation/setup-org.sh` |
@@ -336,7 +336,7 @@ Run it now, after step 3 and before step 4. It needs both profiles signed in: `f
 
   | Permission set | Group | Session | Allows |
   |---|---|---|---|
-  | `IoTFleetReadOnly` | `IoTFleetOperators` | 8 hours | viewing fleet things, rings, certificates, deployments, core devices, the `/aws/greengrass/*` logs, the APRS data (`aprs/` in the data bucket) and CloudTrail event history |
+  | `IoTFleetReadOnly` | `IoTFleetOperators` | 8 hours | viewing fleet things, rings, certificates, deployments, core devices, the `/aws/greengrass/*` logs, every service's data (its data prefix in the data bucket) and CloudTrail event history |
   | `IoTFleetBreakGlass` | `IoTFleetBreakGlass` | 1 hour | setting certificates INACTIVE or REVOKED, cancelling deployments, closing tunnels, disabling the station's Roles Anywhere trust anchor or detaching its EC2 instance profile |
 
   Neither can deploy, publish components, issue certificates, open tunnels, or change IAM or policies. One limit: IAM can't restrict `iot:UpdateCertificate` to INACTIVE or REVOKED, so break-glass could also reactivate an INACTIVE certificate. Every break-glass session sends an alert. The policies are generated from `workstation/env.sh` into `workstation/build/policies/access-readonly.json` and `access-breakglass.json`. You can read them offline with `mgt-station/ops/policy.sh render`.
@@ -365,13 +365,13 @@ Run it now, after step 3 and before step 4. It needs both profiles signed in: `f
 
 ### Step 4: `workstation/4_create_s3-buckets-n-policy.sh`
 
-- **Does:** creates the two S3 buckets (or keeps them if they exist) and applies the same settings to both: all public access blocked, default encryption (SSE-S3, AES-256), versioning on, and a bucket policy that refuses non-HTTPS requests. The artifact bucket also denies writes from the device role. The data bucket gets a lifecycle rule: CSVs under `aprs/` move to Glacier Instant Retrieval after 90 days and are kept, and overwritten versions expire after 30 days. It then reads every setting back and fails if any is missing.
+- **Does:** creates the two S3 buckets (or keeps them if they exist) and applies the same settings to both: all public access blocked, default encryption (SSE-S3, AES-256), versioning on, and a bucket policy that refuses non-HTTPS requests. The artifact bucket also denies writes from the device role. The data bucket gets a lifecycle rule for all service data: objects move to Glacier Instant Retrieval after 90 days and are kept, and overwritten versions expire after 30 days. It then reads every setting back and fails if any is missing.
 - **Asks:** nothing. `workstation/4_create_s3-buckets-n-policy.sh --verify` only checks the settings and changes nothing.
 - **Creates in AWS:** two S3 buckets, their bucket policies and lifecycle rule.
 
 ### Step 5: `workstation/5_create-token-exchange-role-n-alias.sh`
 
-- **Does:** creates the IAM role `GreengrassV2TokenExchangeRole`, which the Pis use to obtain short-lived AWS credentials from their certificates. Its inline policy `IoTFleetTESScoped` is the complete list of what device software can do in AWS: read fleet component artifacts only, upload only under its own `aprs/thing=<thing>/` prefix, and write only its own Greengrass log streams. It then creates the IoT role alias `GreengrassV2TokenExchangeRoleAlias` (credentials last 1 hour), which is the name devices use to ask for that role.
+- **Does:** creates the IAM role `GreengrassV2TokenExchangeRole`, which the Pis use to obtain short-lived AWS credentials from their certificates. Its inline policy `IoTFleetTESScoped` is the complete list of what device software can do in AWS: read fleet component artifacts only, upload only under its own `<prefix>/thing=<thing>/` for each service `DATA_PREFIX` in `mgt-station/services/`, and write only its own Greengrass log streams. Re-run it after adding a service that uploads data. It then creates the IoT role alias `GreengrassV2TokenExchangeRoleAlias` (credentials last 1 hour), which is the name devices use to ask for that role.
 - **Asks:** nothing.
 - **Creates in AWS:** one IAM role with one inline policy, and one IoT role alias.
 
@@ -383,9 +383,13 @@ Run it now, after step 3 and before step 4. It needs both profiles signed in: `f
 
 ### Step 7: `workstation/7_create_iot-deployment-groups.sh`
 
-- **Does:** creates the two IoT thing groups used as deployment rings: `APRS-Ring0` (canary) and `APRS-Ring1` (production). A Pi belongs to exactly one ring. Existing groups are left unchanged.
+- **Does:** creates the IoT thing groups used as deployment rings, two for each service in the registry (`mgt-station/services/`).
+  - Base gets `Base-Canary` and `Base-Prod`; APRS gets `APRS-Canary` and `APRS-Prod`.
+  - Every device belongs to exactly one Base ring, plus at most one ring per service it runs.
+  - Existing groups are left unchanged.
+  - Re-run it after adding a service ([APP-MANAGEMENT.md](APP-MANAGEMENT.md#adding-a-service)).
 - **Asks:** nothing.
-- **Creates in AWS:** two empty thing groups.
+- **Creates in AWS:** empty thing groups, tagged `fleet=iot-fleet`.
 
 ### Step 8: `workstation/8_create_station-role.sh ec2` or `workstation/8_create_station-role.sh rolesanywhere ca.pem`
 
@@ -585,8 +589,8 @@ Nothing in break-glass can deploy, issue or grant anything, and the service cont
 
 The management station is ready. In this order:
 
-1. **Build an image and enroll your first Pi** into `APRS-Ring0`: [DEVICE-SETUP.md](DEVICE-SETUP.md).
-2. **Publish and deploy your first release** (r1) to `APRS-Ring0`: [APP-MANAGEMENT.md](APP-MANAGEMENT.md#your-first-release). A Pi enrolled before any deployment exists simply waits, and picks up its ring's deployment as soon as there is one, so either order works.
+1. **Build an image and enroll your first Pi** into `Base-Canary`: [DEVICE-SETUP.md](DEVICE-SETUP.md).
+2. **Publish and deploy your first releases** to the canary rings, Base first: [APP-MANAGEMENT.md](APP-MANAGEMENT.md#your-first-releases). A Pi enrolled before any deployment exists simply waits, and picks up its rings' deployments as soon as there are some, so either order works.
 
 ## Troubleshooting
 
