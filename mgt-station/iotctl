@@ -6,8 +6,9 @@
 #
 #   iotctl token create [--expires-days N] [--note TEXT]   (copy into workstation/write-token.sh)
 #   iotctl token list | revoke <id> | purge
-#   iotctl enroll queue | show <thing|token> | approve <thing|token> <ring> [--approve-production]
+#   iotctl enroll queue | show <thing|token> | approve <thing|token> --base <ring> [--service <ring>]...
 #                 reject <thing|token> --reason TEXT | verify <thing> | status <thing>
+#   iotctl rings show <thing> | add <thing> <ring> [--approve-production] | remove <thing> <ring>
 #   iotctl release services|prepare|publish-release|render|deploy|verify-canary|status|history|cancel ...
 #   iotctl patch detect|scan|apply|reboot|verify ...
 #   iotctl rotate inventory|start|verify|finalize|rollback|revoke ...
@@ -29,7 +30,7 @@ SVC_USER="${IOTCTL_SERVICE_USER:-iot-fleet}"
 GROUP=iot-management
 
 die() { echo "iotctl: $*" >&2; exit 1; }
-usage() { sed -n '2,23s/^# \{0,1\}//p' "$0"; exit 2; }
+usage() { sed -n '2,24s/^# \{0,1\}//p' "$0"; exit 2; }
 
 # ---- who is acting
 [ "$(id -un)" = "$SVC_USER" ] || die "run 'iotctl' (it switches to $SVC_USER through sudo); do not call this file directly"
@@ -84,6 +85,7 @@ case "$cmd" in
       *) usage ;;
     esac ;;
   enroll)   run ops enroll "$@" ;;
+  rings)    run ops rings "$@" ;;
   release)  run ops release "$@" ;;
   patch)    run ops patch "$@" ;;
   rotate)   run ops rotate "$@" ;;

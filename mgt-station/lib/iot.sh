@@ -72,3 +72,51 @@ issue_cert() {
   fi
   printf '%s' "$arn"
 }
+
+# ------------------------------------------------------------------ rings and services
+# resolve_rings <thing>: check the thing's ring membership and set BASE_RING and
+# SERVICE_RINGS (array). Every device is in exactly one base ring and in at most
+# one ring per service; any other group membership is refused.
+resolve_rings() {
+  local thing="$1" g base="" seen=" " svc
+  SERVICE_RINGS=()
+  for g in $(thing_groups "$thing"); do
+    valid_ring "$g" || die "$thing is in group '$g', which is not a fleet ring"
+    if is_base_ring "$g"; then
+      [ -z "$base" ] || die "$thing is in two base rings ($base, $g)"
+      base="$g"
+    else
+      svc="$(ring_service "$g")"
+      [[ "$seen" != *" $svc "* ]] || die "$thing is in two rings of service $svc"
+      seen+="$svc "; SERVICE_RINGS+=("$g")
+    fi
+  done
+  [ -n "$base" ] || die "$thing is in no base ring ($BASE_CANARY_RING or $BASE_PROD_RING)"
+  BASE_RING="$base"
+}
+
+# Every service DATA_PREFIX in the registry, one per line.
+registry_data_prefixes() { fleetpy services | awk -F'\t' '$3 != "-" {print $3}'; }
+
+# latest_upload <thing> <prefix> [<day>]: newest object time under <prefix>/thing=<thing>/[dt=<day>/], or empty
+latest_upload() {
+  local p="$2/thing=$1/"; [ -z "${3:-}" ] || p+="dt=$3/"
+  none_to_empty "$(aws s3api list-objects-v2 --bucket "$DATA_BUCKET" --prefix "$p" \
+    --query 'max_by(Contents, &LastModified).LastModified' --output text 2>/dev/null || true)"
+}
+
+# check_fresh_uploads <thing> <since-epoch> <ring>...: for each service ring whose
+# service has a DATA_PREFIX, require an upload today newer than <since-epoch>.
+# Logs each result; returns 1 if any is missing. Needs DATA_BUCKET.
+check_fresh_uploads() {
+  local thing="$1" since="$2" r svc data last fails=0 any=0; shift 2
+  for r in "$@"; do
+    svc="$(ring_service "$r")"; data="$(service_fact "$svc" DATA_PREFIX)"
+    [ -n "$data" ] || continue
+    any=1; last="$(latest_upload "$thing" "$data" "$(date -u +%F)")"
+    if [ -n "$last" ] && [ "$(iso_to_epoch "$last")" -gt "$since" ]; then log "fresh $data upload at $last"
+    else warn "no $data upload from $thing since $(date -u -d "@$since" +%FT%TZ) (latest today: ${last:-none})"; fails=1; fi
+  done
+  [ "$any" = 1 ] || log "no service on $thing uploads data; upload check skipped"
+  return "$fails"
+}

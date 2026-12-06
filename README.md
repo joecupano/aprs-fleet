@@ -32,7 +32,7 @@ flowchart LR
 - **Receiver:** pipes `rtl_fm` into Direwolf (receive-only: no TX, no network ports) and writes one log file per UTC day.
 - **Uploader:** every 5 minutes, uploads changed logs to `s3://<data-bucket>/aprs/thing=<thing>/dt=<YYYY-MM-DD>/<thing>_<YYYY-MM-DD>.csv`.
 - **First boot:** the Pi generates its device key, CSR and SSH host key locally; the keys never leave it. It connects to the management station over MQTT/TLS (management station CA pinned in the image) using the one-time token on its SD card's boot partition, and waits.
-  - Nothing happens in AWS until an `iot-management` member approves the request and picks the ring.
+  - Nothing happens in AWS until an `iot-management` member approves the request and picks its rings: one Base ring and the service rings it runs. `iotctl rings` changes them later.
   - The Pi then receives its certificate, starts Greengrass, and is managed only through tunnels opened from the management station.
 - **The management station is the Pi's only network peer.** The Pi firewall drops all inbound traffic and allows outbound traffic only to the management station. The management station serves the Pi's DNS, NTP and enrollment, and passes TLS through to the allow-listed AWS endpoints Greengrass needs.
   - AWS traffic stays end-to-end TLS between Pi and AWS, so the management station can route it but cannot read or forge it.
@@ -88,7 +88,7 @@ aprs-fleet/
 │   ├── iotctl                       #   the administration command (runs as iot-fleet)
 │   ├── renew-certs.sh               #   issues and renews the station's certificates (root; daily timer)
 │   ├── station.env.example          #   station configuration template
-│   ├── ops/                         #   what iotctl runs: release, enroll, patch, rotate, retire, tunnel, status, policy ...
+│   ├── ops/                         #   what iotctl runs: release, enroll, rings, patch, rotate, retire, tunnel, status, policy ...
 │   ├── lib/                         #   common.sh, fleetlib.py (service registry, policies, deployments), enrollsvc.py
 │   │                                #   (tokens, queue, MQTT listener), stationlib.py (station config), iot.sh, release.sh, tunnel.sh
 │   ├── services/                    #   the service registry: one folder per service

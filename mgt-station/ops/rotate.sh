@@ -47,17 +47,18 @@ to_epoch() { case "$1" in ''|None) echo 0 ;; *[!0-9.]*) iso_to_epoch "$1" ;; *) 
 cmd_inventory() {
   local days=60; [ "${1:-}" = "--days" ] && days="$2"
   load_env
-  local now ring t p row status na left flag; now="$(date -u +%s)"
-  printf '%-18s %-11s %-12s %-9s %-26s %s\n' THING RING CERT STATUS NOT_AFTER DAYS_LEFT
-  for ring in "$BASE_CANARY_RING" "$BASE_PROD_RING"; do
+  local now ring t p row status na left flag rings; now="$(date -u +%s)"
+  printf '%-18s %-9s %-32s %-12s %-9s %-26s %s\n' THING PLATFORM RINGS CERT STATUS NOT_AFTER DAYS_LEFT
+  for ring in "$BASE_CANARY_RING" "$BASE_PROD_RING"; do       # every device is in exactly one base ring
     for t in $(none_to_empty "$(aws iot list-things-in-thing-group --thing-group-name "$ring" --query things --output text)"); do
+      rings="$(thing_groups "$t" | tr '\t ' ',,')"
       for p in $(thing_principals "$t"); do
         row="$(aws iot describe-certificate --certificate-id "$(cert_id "$p")" \
                --query 'certificateDescription.[status,validity.notAfter]' --output text)"
         status="${row%%[[:space:]]*}"; na="${row##*[[:space:]]}"
         left=$(( ($(to_epoch "$na") - now) / 86400 )); flag=""
         [ "$status" = ACTIVE ] && [ "$left" -lt "$days" ] && flag="  <-- rotate"
-        printf '%-18s %-11s %-12s %-9s %-26s %s%s\n' "$t" "$ring" "$(cert_id "$p" | cut -c1-10)…" "$status" "$na" "$left" "$flag"
+        printf '%-18s %-9s %-32s %-12s %-9s %-26s %s%s\n' "$t" "$(thing_attr "$t" platform)" "${rings:-$ring}" "$(cert_id "$p" | cut -c1-10)…" "$status" "$na" "$left" "$flag"
       done
     done
   done
@@ -126,10 +127,9 @@ cmd_verify() {
   local dep; dep="$(aws greengrassv2 list-effective-deployments --core-device-thing-name "$thing" \
       --query 'sort_by(effectiveDeployments, &modifiedTimestamp)[-1].coreDeviceExecutionStatus' --output text)"
   [ "$dep" = SUCCEEDED ] && log "latest deployment SUCCEEDED" || { warn "latest deployment status $dep"; fails=1; }
-  local last; last="$(aws s3api list-objects-v2 --bucket "$DATA_BUCKET" --prefix "aprs/thing=$thing/dt=$(date -u +%F)/" \
-      --query 'max_by(Contents, &LastModified).LastModified' --output text 2>/dev/null || true)"
-  if [ -n "$last" ] && [ "$last" != None ] && [ "$(to_epoch "$last")" -gt "$since" ]; then log "authorized upload at $last"
-  else warn "no upload since rotation started (latest: ${last:-none})"; fails=1; fi
+  # An upload since the switch proves the new certificate obtains AWS credentials.
+  resolve_rings "$thing"
+  check_fresh_uploads "$thing" "$since" "${SERVICE_RINGS[@]}" || fails=1
   [ "$fails" = 0 ] || die "rotation not verified. Before finalize you can roll back: ops/rotate.sh rollback $thing"
   if [ "$st" = issued ]; then set_state "$dir" verified
   else log "post-finalize check passed: $thing works without its previous certificate"; fi

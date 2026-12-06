@@ -157,15 +157,20 @@ Put each card in its Pi, connect the RTL-SDR dongle and antenna, and power it on
 ```bash
 iotctl enroll queue                            # thing, token, SSH host key fingerprint, OS, last seen
 iotctl enroll show edge-rpi-1a2b3c4d
-iotctl enroll approve edge-rpi-1a2b3c4d Base-Canary    # ◀ APPROVAL POINT: type edge-rpi-1a2b3c4d:Base-Canary
+iotctl enroll approve edge-rpi-1a2b3c4d --base Base-Canary --service APRS-Canary
+                                               # ◀ APPROVAL POINT: type edge-rpi-1a2b3c4d:Base-Canary,APRS-Canary
 ```
 
 - **The thing name** (`edge-rpi-…`) comes from the Pi's serial number.
 - **Before approving,** check that the token id and note match the card you prepared. `enroll show` displays who created the token and its note.
 - **Approving:**
-  - issues the certificate from the Pi's CSR, binds it exclusively to the thing, adds the thing to the ring, and pins the Pi's SSH host key
+  - checks the OS, architecture and platform the device reported (`enroll show`) against the supported targets: an `edge-rpi-…` must report `aarch64`, an `edge-nuc-…` `x86_64`
+  - issues the certificate from the Pi's CSR, binds it exclusively to the thing, records its `platform` and `arch` as thing attributes, adds the thing to its rings, and pins the Pi's SSH host key
   - releases the certificate to the Pi
-- **Which ring:** enroll new Pis into `Base-Canary` unless you have a reason not to. Enrolling directly into `Base-Prod` (production) also requires `--approve-production`.
+- **Which rings:**
+  - `--base` is required: exactly one of `Base-Canary` or `Base-Prod`. The Base ring carries the secure tunnel, the only management path to the device.
+  - `--service <ring>` (repeatable) adds the services the device runs, at most one ring per service. With no `--service` the device runs only the Base components; add services later with `iotctl rings add` ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#change-a-devices-rings)).
+  - Enroll new devices into canary rings unless you have a reason not to. Any production ring (`Base-Prod`, `APRS-Prod`, …) also requires `--approve-production`.
 - **Refusals:** a request whose thing name is already in use, already in another group, or claimed by two tokens is refused or held as a conflict. `iotctl enroll reject <thing|token> --reason …` closes a request and revokes its token.
 - **Retries:** an interrupted approval is safe to re-run; it never creates a second active certificate.
 
@@ -176,7 +181,7 @@ iotctl enroll verify edge-rpi-1a2b3c4d          # after the Pi picked up its cer
 iotctl status edge-rpi-1a2b3c4d                 # deployments and installed components
 ```
 
-The Pi destroys its token once enrolled. It then runs whatever release is deployed to its ring. If its ring has no deployment yet, the Pi waits; publish and deploy one with [APP-MANAGEMENT.md](APP-MANAGEMENT.md#your-first-release).
+The Pi destroys its token once enrolled. It then runs whatever releases are deployed to its rings. If a ring has no deployment yet, the Pi waits; publish and deploy one with [APP-MANAGEMENT.md](APP-MANAGEMENT.md#your-first-release).
 
 ## Network at first boot
 

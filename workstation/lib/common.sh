@@ -28,6 +28,10 @@ export FLEET_SERVICES_DIR
 # one ring per service it runs.
 BASE_CANARY_RING=Base-Canary
 BASE_PROD_RING=Base-Prod
+# Edge device OS targets ("os:version_id:arch") accepted at enrollment and for
+# patching: Ubuntu 24.04 on Raspberry Pi 4/5 (aarch64) and Intel N100 (x86_64).
+# raspios:12:aarch64 remains until images are built on Ubuntu (docs/DEVICE-SETUP.md).
+FLEET_OS_TARGETS="${FLEET_OS_TARGETS:-ubuntu:24.04:aarch64 ubuntu:24.04:x86_64 raspios:12:aarch64}"
 
 die()  { echo "ERROR: $*" >&2; exit 1; }
 log()  { echo "==> $*" >&2; }

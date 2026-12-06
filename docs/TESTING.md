@@ -23,7 +23,7 @@ This runs, without AWS, network or Pi:
 |---|---|
 | `tests/test_release.sh` | per-service release manifests, rendering to Base and service rings, publishing, canary gating (a canary pass for every architecture in the production ring), rollback |
 | `tests/test_services.sh` | the service registry: validation rules (component and data prefixes, Base limits, config regexes, templates), ring resolution, and a second service flowing into rings, releases and the device and station policies |
-| `tests/test_enroll.sh` | queue approval, collisions, retries |
+| `tests/test_enroll.sh` | queue approval, collisions, retries; ring sets (exactly one Base ring, at most one ring per service, production needs `--approve-production`); OS, platform and architecture checks for Pi and NUC |
 | `tests/test_policies.sh` | device, management station and people (read-only, break-glass) policy scope; the fleet SCP (station-only actions, stop actions left alone, the 10,240-character limit); trail bucket policies; alert patterns |
 | `tests/test_host_prep.sh` | Pi baseline, image stage |
 | `tests/test_image.sh` | image inputs on the workstation: the station's published public identity, Greengrass pin, bundle checks (baseline match, bad station files), pi-gen hand-off, refusal on the management station |
@@ -32,7 +32,8 @@ This runs, without AWS, network or Pi:
 | `tests/test_layout.sh` | repository layout: the copied shared files are identical (`common.sh`, `fleetlib.py`, `policy.sh`, `host-prep.sh`); `mgt-station/` installs and runs with nothing else from the checkout, and a re-install removes stale files; `workstation/` runs with only `edge/` and `mgt-station/services/` beside it; step 8 reads a relative CA path from where you ran it |
 | `tests/test_station.sh` | management station install, `iotctl` identity and audit |
 | `tests/test_certs.sh` | management station certificates: renewal, the try-before-switch step, root-only CA keys, migration from the older layout |
-| `tests/test_lifecycle.sh` | patch, rotate, retire over a faked tunnel |
+| `tests/test_lifecycle.sh` | patch, rotate, retire over a faked tunnel; the patch gate (a verified canary in `Base-Canary` and in each service canary ring the production device runs); reported architecture against the enrolled one |
+| `tests/test_rings.sh` | `iotctl rings`: show, add, move between canary and production (add before leave), remove; Base rings never removed; production approval; audit record |
 | `tests/test_tokencard.sh` | workstation token writers: format and card checks, batch order, unswapped cards |
 | `tests/test_enrollsvc.py` | the full first-boot protocol between the real agent and the real management station service, in-process |
 
@@ -53,7 +54,7 @@ Run this only when an AWS sandbox account, a sandbox management station and two 
 | 1 | `bob` (not in `iot-management`) runs `iotctl token list` | Refused by sudo or by the membership check. No audit start entry |
 | 2 | Flash both cards and write tokens (`alice`). Boot both Pis | Both appear in `iotctl enroll queue` with distinct host-key fingerprints. Nothing created in AWS (`aws iot list-things` unchanged) |
 | 3 | Copy Pi A's token to a third card and boot it in another Pi | Its request is refused (token bound to A) or held as a conflict. It never gets a certificate |
-| 4 | `alice` approves A and B into `Base-Canary`; `iotctl enroll verify` both | Two things with distinct, exclusively attached certificates. Tokens consumed, and their broker logins gone (`mosquitto_sub` with the old token fails) |
+| 4 | `alice` approves A and B with `--base Base-Canary --service APRS-Canary`; `iotctl enroll verify` both | Two things with distinct, exclusively attached certificates. Tokens consumed, and their broker logins gone (`mosquitto_sub` with the old token fails) |
 | 5 | **Pi isolation:** from a laptop on the Pi network, `nmap` Pi A | All ports filtered. On Pi A (via tunnel), `curl https://example.com` fails and `curl https://<s3 bucket>.s3.<region>.amazonaws.com` reaches AWS |
 | 6 | **Management station gateway:** from outside `PI_NETWORKS`, connect to management station 443/8883/53 | Refused. From a Pi network, a non-allow-listed SNI is closed |
 | 7 | Deploy `base p1` to `Base-Canary` and `aprs r1` to `APRS-Canary`; run `verify-canary base p1 <A>` and `verify-canary aprs r1 <A>` | Both pass, with SecureTunneling, SystemLogForwarder, Receiver and Uploader running. CloudWatch logs and an S3 object for A exist |

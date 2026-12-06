@@ -11,7 +11,8 @@ Every command runs as `iotctl …` from your own account on the management stati
 | **Enrollment tokens** | `iotctl token create [--expires-days N] [--note …]`, `token list`, `token revoke <id>`, `token purge` | The secret is printed once; the management station stores only hashes. Revoking deletes the broker login |
 | **Status** | `iotctl status <thing>`, `iotctl health <thing>`, `iotctl data <thing>` | Read-only |
 | **Shell on a Pi** | `iotctl tunnel ssh <thing> [--minutes N]`, `tunnel list [<thing>]`, `tunnel close <tunnel-id>` | Opens a session as `iot-admin`, the Pi's only account, checking the pinned host key. The management station key is used on your behalf, with no forwarding and no escape character. The tunnel closes on exit |
-| **Patch the OS and baseline** | `iotctl patch detect\|scan\|apply\|reboot\|verify <thing> …` | Each command runs over one secure tunnel. `scan` changes nothing. A plan pins the OS target, the `host-prep.sh` SHA-256 and exact package versions. `apply` asks you to type `<thing>:<plan>`. Production requires a verified canary for the same plan. Reboots are explicit |
+| **Change a device's rings** | `iotctl rings show <thing>`, `rings add <thing> <ring> [--approve-production]`, `rings remove <thing> <service ring>` | `add` and `remove` ask you to type `<thing>:add:<ring>` or `<thing>:remove:<ring>`. Moving between canary and production adds the new ring before leaving the old one. A Base ring can be moved but never removed. Recorded in `enrollments/<thing>/rings.tsv` |
+| **Patch the OS and baseline** | `iotctl patch detect\|scan\|apply\|reboot\|verify <thing> …` | Each command runs over one secure tunnel. `scan` changes nothing. A plan pins the OS target, the `host-prep.sh` SHA-256 and exact package versions. `apply` asks you to type `<thing>:<plan>`. A device in any production ring requires the same plan verified on a `Base-Canary` device and on a canary of each service it runs. Reboots are explicit |
 | **Rotate a certificate** | `iotctl rotate start <thing>` → `rotate verify` → `rotate finalize` → `rotate verify` | The Pi makes the new key. If Greengrass doesn't reconnect, the Pi restores the previous pair itself. The old certificate stays ACTIVE until `finalize`, then INACTIVE (reversible); `rotate rollback` undoes. Use `rotate inventory` for expiry |
 | **Revoke on compromise** | `iotctl rotate revoke <thing> <cert-id>` | Immediate and irreversible |
 | **Retire a device** | `iotctl retire <thing>` (preview) → `iotctl retire <thing> --apply --confirm <thing>` | Revokes certificates, removes associations, ring membership and the core device, closes tunnels, unpins the host key and closes the enrollment record. Safe to re-run; S3 data is kept |
@@ -49,6 +50,24 @@ iotctl token revoke <id>                       # an unused token you no longer n
 iotctl token purge                             # mark tokens past their expiry date as expired
 ```
 
+### Change a device's rings
+
+A device's rings decide which services it runs. Enrollment sets them; afterwards change them here. Only membership changes: the device keeps its certificate and host key.
+
+```bash
+iotctl rings show   edge-rpi-1a2b3c4d                          # its Base ring and service rings
+iotctl rings add    edge-rpi-1a2b3c4d APRS-Canary              # ◀ type edge-rpi-1a2b3c4d:add:APRS-Canary
+iotctl rings add    edge-rpi-1a2b3c4d APRS-Prod --approve-production   # moves it out of APRS-Canary
+iotctl rings add    edge-rpi-1a2b3c4d Base-Prod --approve-production   # moves it out of Base-Canary
+iotctl rings remove edge-rpi-1a2b3c4d APRS-Prod                # ◀ type edge-rpi-1a2b3c4d:remove:APRS-Prod
+```
+
+- **Rules:** exactly one Base ring and at most one ring per service. Adding a ring of a service the device already runs moves it: the new ring is added first, then the old one is left, so the device is never without its Base ring. Any production ring needs `--approve-production`.
+- **Base rings** can be moved between canary and production but not removed: the Base ring carries the secure tunnel, the only way to manage the device. Retire the device instead.
+- **Only enrolled devices** (`iotctl enroll verify` passed) can be changed, and a device in a group that is not a fleet ring is refused until that is sorted out by hand.
+- **When it takes effect:** Greengrass applies the new set of deployments on the device's next deployment check. Removing a service ring removes that service's components. Check with `iotctl status <thing>`.
+- **Record:** each change is appended to `/var/lib/iot-fleet/enrollments/<thing>/rings.tsv` (time, action, ring, ring left, who) as well as the audit log.
+
 ### Patch the OS and baseline
 
 Greengrass deployments don't touch the operating system. OS packages and the host baseline (`edge/host-prep.sh`) reach enrolled Pis only through `iotctl patch`:
@@ -68,7 +87,13 @@ iotctl patch reboot edge-rpi-1a2b3c4d           # only when you decide
 iotctl patch verify edge-rpi-1a2b3c4d <plan>
 ```
 
-Patch a canary Pi first. Production Pis are refused until a canary has a `verified` entry for the same plan. Patching is supported on `raspios:12:aarch64` (`PATCH_TARGETS`).
+Patch a canary device first. A device in any production ring is refused until the same plan has a `verified` entry from:
+- a device in `Base-Canary`, and
+- for each service the production device runs, a device in that service's canary ring (for a device in `Base-Prod` and `APRS-Prod`: an `APRS-Canary` device).
+
+One canary device in `Base-Canary` and `APRS-Canary` covers both. `verify` also requires a fresh upload for each of the device's services that stores data (APRS: `aprs/`).
+
+Plans are per OS target, so patch a canary of each architecture you run. The supported targets are `FLEET_OS_TARGETS` (`PATCH_TARGETS` overrides them for patching): `ubuntu:24.04:aarch64`, `ubuntu:24.04:x86_64`, and `raspios:12:aarch64` until the Ubuntu baseline replaces it. `detect` refuses a device whose reported architecture differs from the `arch` it was enrolled with.
 
 #### Patch recovery
 
@@ -78,7 +103,7 @@ Each plan is recorded in `/var/lib/iot-fleet/patches/<plan>/` with:
 - `host-prep.sh` (the baseline applied)
 - `drift-<thing>.txt`
 - `apply-<thing>.log`
-- `log.tsv` (each scan, apply and verify, with the time, the device and its ring; who ran it is in the audit log)
+- `log.tsv` (each scan, apply and verify, with the time, the device, its Base ring and all its rings; who ran it is in the audit log)
 
 Greengrass deployments never revert package or baseline changes.
 
@@ -90,7 +115,7 @@ Greengrass deployments never revert package or baseline changes.
 3. **The device does not come back, or the tunnel no longer connects:** the Pi has no console login with a password, by design.
    - Reflash it from the image and give it a new token.
    - Retire the old identity first: `iotctl retire <thing> --apply --confirm <thing> --skip-drain`.
-4. **Stop the rollout:** production applies are refused until a canary has a `verified` entry for that same plan.
+4. **Stop the rollout:** production applies are refused until canaries covering the device's rings have `verified` entries for that same plan.
 
 ### Certificates
 

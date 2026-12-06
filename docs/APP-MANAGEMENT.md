@@ -24,6 +24,7 @@ Every command runs as `iotctl …` from your own account on the management stati
   - Every device is in exactly one Base ring.
   - A device is also in at most one ring per service it runs.
   - A ring can mix device types (Raspberry Pi and Intel NUC).
+  - Enrollment sets a device's rings (`iotctl enroll approve <thing> --base … --service …`); `iotctl rings add|remove` changes them later, including moving a device from canary to production ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#change-a-devices-rings)).
 - **Release manifest:** this project's record of one release of one service (`releases/<service>/<name>.env`). It holds the exact version of each of the service's components, plus the service's settings (for APRS, the station callsign). The same manifest is deployed to the canary ring, checked, then deployed unchanged to production.
 
 ## Services and what they run
