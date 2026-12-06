@@ -8,7 +8,7 @@ Every command runs as `iotctl …` from your own account on the management stati
 
 - **Greengrass nucleus lite:** the small agent on each Pi that receives software from AWS and runs it. It is installed from the image, not deployed.
 - **Component:** one piece of software Greengrass manages, with a name and a version, for example `com.ne2z.aprs.Receiver` 1.1.0. A published component version never changes; a change means a new version.
-- **Recipe:** the component's description (`components/<name>/recipe.yaml`): its version, its settings and their defaults, the files it needs (*artifacts*), and how to install and run it.
+- **Recipe:** the component's description (`mgt-station/components/<name>/recipe.yaml`): its version, its settings and their defaults, the files it needs (*artifacts*), and how to install and run it.
 - **Artifact:** a file a component needs, such as a script. Artifacts are uploaded to the fleet's artifact S3 bucket and downloaded by the Pis.
 - **Deployment:** an instruction from AWS to every Pi in a thing group: "run exactly these component versions, with these settings". When a Pi joins the group, it receives the group's current deployment automatically.
 - **Ring:** the fleet's two thing groups used for staged deployments. `APRS-Ring0` is the canary ring: a few Pis that get every release first. `APRS-Ring1` is production.
@@ -18,8 +18,8 @@ Every command runs as `iotctl …` from your own account on the management stati
 
 | Component | Source | Does |
 |---|---|---|
-| `com.ne2z.aprs.Receiver` | this repository (`components/`) | pipes `rtl_fm` into Direwolf (receive-only: no transmit, no network ports) and writes one log file per UTC day |
-| `com.ne2z.aprs.Uploader` | this repository (`components/`) | every 5 minutes, uploads changed logs to the data bucket |
+| `com.ne2z.aprs.Receiver` | this repository (`mgt-station/components/`) | pipes `rtl_fm` into Direwolf (receive-only: no transmit, no network ports) and writes one log file per UTC day |
+| `com.ne2z.aprs.Uploader` | this repository (`mgt-station/components/`) | every 5 minutes, uploads changed logs to the data bucket |
 | `aws.greengrass.SecureTunneling` | AWS | lets the management station open secure tunnels to the Pi. **Every release must include it:** it is the only management path to the Pis |
 | `aws.greengrass.SystemLogForwarder` | AWS | sends Greengrass logs to CloudWatch |
 
@@ -30,7 +30,7 @@ Greengrass nucleus lite itself is not a component here. It is installed from the
 | Change | Path |
 |---|---|
 | Component (Receiver, Uploader) or AWS component versions | release manifest → canary → production (`iotctl release`), this document |
-| Component settings (frequency, gain, upload interval…) | `deployments/ring.template.json`, then a release, this document |
+| Component settings (frequency, gain, upload interval…) | `mgt-station/deployments/ring.template.json`, then a release, this document |
 | OS packages, rtl-sdr/direwolf/boto3, udev/modprobe, firewall, sshd, first-boot agent, rotation helper | `device/host-prep.sh` → `iotctl patch` ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#patch-the-os-and-baseline)) |
 | Greengrass nucleus lite | a new image ([DEVICE-SETUP.md](DEVICE-SETUP.md#when-to-build-a-new-image)). **Upgrading nucleus lite on enrolled devices is not automated yet**: reflash with a new image and re-enroll |
 | Management station key, CA and address | a new image; running devices: [DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#management-station-key-or-ca-change) |
@@ -83,7 +83,7 @@ Other release commands: `iotctl release status <ring>`, `iotctl release history 
 
 ### Rollout, failure and rollback behavior
 
-These settings live in `deployments/ring.template.json`:
+These settings live in `mgt-station/deployments/ring.template.json`:
 
 - **Rollout rate:** 2 devices per minute, doubling after every 2 successes, up to 20 per minute.
 - **Abort:** the deployment is canceled when **20%** of executions fail, once at least **2** have run. With one or two canary Pis it may never trip, so `verify-canary` is the gate.
@@ -94,7 +94,7 @@ These settings live in `deployments/ring.template.json`:
 
 ## Configuration
 
-Recipe defaults can be overridden per deployment in `deployments/ring.template.json`.
+Recipe defaults can be overridden per deployment in `mgt-station/deployments/ring.template.json`.
 
 | Component | Key | Default | Notes |
 |---|---|---|---|
