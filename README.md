@@ -1,6 +1,9 @@
-# APRS Fleet
+# IoT Fleet
 
-A fleet of Raspberry Pi APRS receivers managed with **AWS IoT Greengrass nucleus lite**. Each Pi listens on 144.390 MHz with an RTL-SDR dongle, decodes packets with Direwolf, and uploads daily CSV logs to Amazon S3.
+A fleet of edge devices managed with **AWS IoT Greengrass nucleus lite**.
+- **Services:** the devices run *services*. A service is a set of Greengrass components, released and staged on its own rings, and one device can run several services.
+- **APRS** is the first service: the device listens on 144.390 MHz with an RTL-SDR dongle, decodes packets with Direwolf, and uploads daily CSV logs to Amazon S3. More services, such as ADS-B, are added as folders in the service registry ([docs/APP-MANAGEMENT.md](docs/APP-MANAGEMENT.md#adding-a-service)).
+- **Generic devices:** devices carry no service software in their image. Everything a service needs arrives through Greengrass after enrollment.
 
 A single **management station** is the control point and the Pis' only trusted peer. Administrators log in to their own accounts on the management station and run `iotctl`. People never hold device keys. The fleet runs in its own AWS member account. After the one-time AWS setup, nobody keeps administrator access to it: people can view the fleet or stop things in an emergency, and administrator access is granted only for a limited time through an approved TEAM request. A service control policy lets only the management station deploy to the Pis or issue their certificates.
 
@@ -35,7 +38,10 @@ flowchart LR
   - AWS traffic stays end-to-end TLS between Pi and AWS, so the management station can route it but cannot read or forge it.
 - **One account on the Pi:** `iot-admin`. It is key-only, and its only key is the management station's, accepted only from localhost (that is, through a secure tunnel).
 - **One service account on the management station:** `iot-fleet`. It holds every secret and the AWS role. People use it only through `iotctl`; `sudo` restricts that to the `iot-management` group, and every command is audited with the person's account name.
-- **Pinned, staged releases:** a release manifest pins all four deployed component versions (Receiver, Uploader, SecureTunneling, SystemLogForwarder). Greengrass nucleus lite itself is installed from its pinned `.deb` in the image, not deployed. It is deployed unchanged to `APRS-Ring0` (canary), verified, then deployed to `APRS-Ring1` (production).
+- **Services and rings:** every device is in exactly one **Base** ring (`Base-Canary` or `Base-Prod`). Base carries the platform components, SecureTunneling and SystemLogForwarder, to every device. A device is also in at most one ring per service it runs, for example `APRS-Canary` or `APRS-Prod`. Rings can mix device types.
+- **Pinned, staged releases:** a release belongs to one service and pins every one of its component versions and settings. Greengrass nucleus lite itself is installed from its pinned `.deb` in the image, not deployed.
+  - Each release is deployed unchanged to the service's canary ring and verified on a canary device of every architecture.
+  - Then it is deployed to the service's production ring.
 
 ## The three machines
 
@@ -55,7 +61,7 @@ flowchart LR
 | See exactly how the project uses PKI: CAs, certificate profiles, trust anchors, enrollment binding, renewal and revocation (for readers who know PKI) | [docs/CREDENTIAL.md](docs/CREDENTIAL.md) |
 | Build the Pi image and add a new Pi to the fleet | [docs/DEVICE-SETUP.md](docs/DEVICE-SETUP.md) |
 | Look after running Pis and the management station: shell access, OS patches, certificates, retirement, administrators, updates, backup | [docs/DEVICE-MANAGEMENT.md](docs/DEVICE-MANAGEMENT.md) |
-| Release new software to the Pis with Greengrass, change settings, roll back | [docs/APP-MANAGEMENT.md](docs/APP-MANAGEMENT.md) |
+| Release a service's software with Greengrass, add a service, change settings, roll back | [docs/APP-MANAGEMENT.md](docs/APP-MANAGEMENT.md) |
 | Change the code and test it | [docs/TESTING.md](docs/TESTING.md) |
 | Wipe a lab installation (AWS, workstation, management station, Pis) to start again from scratch | [docs/LAB-SETUP.md](docs/LAB-SETUP.md) |
 | Look up the AWS documentation behind each service the project uses | [docs/AWS-REFERENCES.md](docs/AWS-REFERENCES.md) |
@@ -83,11 +89,12 @@ aprs-fleet/
 │   ├── renew-certs.sh               #   issues and renews the station's certificates (root; daily timer)
 │   ├── station.env.example          #   station configuration template
 │   ├── ops/                         #   what iotctl runs: release, enroll, patch, rotate, retire, tunnel, status, policy ...
-│   ├── lib/                         #   common.sh, fleetlib.py (policies, deployments), enrollsvc.py (tokens, queue,
-│   │                                #   MQTT listener), stationlib.py (station config), iot.sh, release.sh, tunnel.sh
-│   ├── components/                  #   Greengrass components it publishes (Receiver 1.1.0, Uploader 1.1.0)
-│   ├── deployments/ring.template.json
-│   ├── edge/host-prep.sh              #   copy of the Pi baseline, for patching and the image bundle check
+│   ├── lib/                         #   common.sh, fleetlib.py (service registry, policies, deployments), enrollsvc.py
+│   │                                #   (tokens, queue, MQTT listener), stationlib.py (station config), iot.sh, release.sh, tunnel.sh
+│   ├── services/                    #   the service registry: one folder per service
+│   │   ├── base/                    #     platform components (SecureTunneling, SystemLogForwarder) for every device
+│   │   └── aprs/                    #     service.conf, deployment.template.json, components/ (Receiver, Uploader)
+│   ├── edge/host-prep.sh            #   copy of the device baseline, for patching and the image bundle check
 │   └── bin/                         #   prebuilt localproxy and aws_signing_helper (Ubuntu 24.04 x86-64)
 ├── edge/                            # EDGE DEVICES (nothing here runs on the workstation or the station)
 │   ├── host-prep.sh                 #   the baseline (account, firewall, sshd, first-boot agent, helpers), built into images

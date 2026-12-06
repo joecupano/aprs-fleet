@@ -16,9 +16,18 @@ FLEET_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FLEET_STATE_DIR="${FLEET_STATE_DIR:-$FLEET_ROOT}"
 export FLEET_STATE_DIR
 FLEET_POLL_SLEEP="${FLEET_POLL_SLEEP:-10}"
-FLEET_RINGS=(APRS-Ring0 APRS-Ring1)
-FLEET_CANARY_RING=APRS-Ring0
-FLEET_PROD_RING=APRS-Ring1
+# Service registry (one folder per service: service.conf, deployment template,
+# components). On the station it is $FLEET_ROOT/services; the workstation reads
+# the checkout's mgt-station/services.
+if [ -z "${FLEET_SERVICES_DIR:-}" ]; then
+  if [ -d "$FLEET_ROOT/services" ]; then FLEET_SERVICES_DIR="$FLEET_ROOT/services"
+  else FLEET_SERVICES_DIR="$(cd "$FLEET_ROOT/.." && pwd)/mgt-station/services"; fi
+fi
+export FLEET_SERVICES_DIR
+# Every device is in exactly one base ring (platform components) and in at most
+# one ring per service it runs.
+BASE_CANARY_RING=Base-Canary
+BASE_PROD_RING=Base-Prod
 
 die()  { echo "ERROR: $*" >&2; exit 1; }
 log()  { echo "==> $*" >&2; }
@@ -76,12 +85,24 @@ require_vars() {
   for v in "$@"; do [ -n "${!v:-}" ] || die "$v is not set (check env.sh)"; done
 }
 
-valid_ring()    { [[ "${1:-}" =~ ^APRS-Ring[01]$ ]]; }
+# Rings are <Service>-Canary and <Service>-Prod for each registered service.
+valid_ring()    { [[ "${1:-}" =~ ^[A-Z][A-Za-z0-9]{1,15}-(Canary|Prod)$ ]] && fleetpy ring-info "$1" >/dev/null 2>&1; }
 valid_thing()   { [[ "${1:-}" =~ ^edge-(rpi|nuc)-[0-9a-f]{8}$ ]]; }
 valid_semver()  { [[ "${1:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 valid_release() { [[ "${1:-}" =~ ^[a-z0-9][a-z0-9._-]{0,31}$ ]]; }
 
-need_ring()  { valid_ring "${1:-}"  || die "invalid ring '${1:-}': expected APRS-Ring0 (canary) or APRS-Ring1 (production)"; }
+need_ring()  { valid_ring "${1:-}"  || die "invalid ring '${1:-}': expected one of: $(fleet_rings | tr '\n' ' ')"; }
+fleet_rings()  { fleetpy rings; }
+ring_stage()   { printf '%s' "${1##*-}"; }                                   # Canary | Prod
+ring_service() { fleetpy ring-info "$1" | sed -n 's/^SERVICE_DIR=//p'; }      # service folder
+is_base_ring() { [ "${1:-}" = "$BASE_CANARY_RING" ] || [ "${1:-}" = "$BASE_PROD_RING" ]; }
+# need_service <folder or name>: prints the service folder (aprs, base, ...)
+need_service() {
+  local d; d="$(fleetpy service-info "${1:-}" 2>/dev/null | sed -n 's/^SERVICE_DIR=//p')"
+  [ -n "$d" ] || die "unknown service '${1:-}' (registered: $(fleetpy services | cut -f2 | tr '\n' ' '))"
+  printf '%s' "$d"
+}
+service_fact() { fleetpy service-info "$1" | sed -n "s/^$2=//p"; }           # service_fact <svc> CANARY_RING
 need_thing() { valid_thing "${1:-}" || die "invalid thing name '${1:-}': expected edge-rpi-<8 hex> or edge-nuc-<8 hex>"; }
 
 # Operator approval. Pass the exact token the operator must confirm, plus the

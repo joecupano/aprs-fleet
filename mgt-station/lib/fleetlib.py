@@ -7,11 +7,21 @@ output can be inspected before a request is sent.
 Identical copies: mgt-station/lib/fleetlib.py and workstation/lib/fleetlib.py
 (tests/test_layout.sh checks they match; edit one, copy it to the other).
 
+Service registry (mgt-station/services/<svc>/service.conf; --services DIR or
+$FLEET_SERVICES_DIR):
+  services                       one line per service: dir, name, data prefix, description
+  service-info SVC               KEY=VALUE facts of one service (folder or name)
+  ring-info RING                 the service and stage a ring belongs to
+  rings                          every ring, Base first
+  component-service COMPONENT    the service folder that owns a component
+
 Subcommands
-  check-manifest FILE            validate a release manifest, print KEY=VALUE
-  render-deployment --template T --ring R [--out O]
-                                 render a Greengrass deployment from the
-                                 environment (values exported by lib/release.sh)
+  check-manifest FILE            validate a release manifest
+                                 (releases/<svc>/<rel>.env), print KEY=VALUE
+  render-deployment --manifest M --ring R [--out O]
+                                 render a Greengrass deployment from the service's
+                                 deployment.template.json, the manifest and the
+                                 environment (AWS_REGION ACCOUNT_ID DATA_BUCKET FLEET_ACTOR)
   check-recipe --dir D --component C --version V
                                  check recipe name/version/artifact URIs, print
                                  the artifact file names
@@ -35,27 +45,32 @@ import sys
 
 SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 RELEASE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
-RING = re.compile(r"^APRS-Ring[01]$")
 THING = re.compile(r"^edge-(rpi|nuc)-[0-9a-f]{8}$")
-# Callsign with optional SSID 0-15 (receive-only; just a label in Direwolf).
-CALLSIGN = re.compile(r"^[A-Z0-9]{3,7}(-([0-9]|1[0-5]))?$")
 REGION = re.compile(r"^[a-z]{2}(-gov)?-[a-z]+-[0-9]$")
 ACCOUNT = re.compile(r"^[0-9]{12}$")
 BUCKET = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
 IAM_NAME = re.compile(r"^[A-Za-z0-9+=,.@_-]{1,64}$")
-
-# Deployed components. Greengrass nucleus lite itself is not a deployable public
-# component: it is installed from its .deb, pinned in workstation/image/greengrass/artifacts.lock.
-VERSION_KEYS = ["RX_VERSION", "UP_VERSION", "SECTUNNEL_VERSION", "LOGFWD_VERSION"]
 ACTOR = re.compile(r"^[a-z_][a-z0-9_.-]{0,31}$")
-MANIFEST_KEYS = ["RELEASE"] + VERSION_KEYS + ["MYCALL"]
 
-# Values the deployment renderer consumes, with their validators.
-RENDER_INPUTS = {
-    "RING": RING, "RELEASE": RELEASE, "MYCALL": CALLSIGN, "FLEET_ACTOR": ACTOR,
-    "AWS_REGION": REGION, "ACCOUNT_ID": ACCOUNT, "DATA_BUCKET": BUCKET,
-    **{k: SEMVER for k in VERSION_KEYS},
-}
+# Service registry. Every custom component lives in COMPONENT_NAMESPACE, under
+# exactly one service's COMPONENT_PREFIX; AWS-provided components (PUBLIC_PREFIX)
+# are deployed only by the Base service. Greengrass nucleus lite itself is not a
+# deployable component: it is installed from its .deb, pinned in
+# workstation/image/greengrass/artifacts.lock.
+COMPONENT_NAMESPACE = "com.ne2z."
+PUBLIC_PREFIX = "aws.greengrass."
+BASE = "base"
+SERVICE_DIR = re.compile(r"^[a-z][a-z0-9]{1,15}$")
+SERVICE_NAME = re.compile(r"^[A-Z][A-Za-z0-9]{1,15}$")
+RING = re.compile(r"^([A-Z][A-Za-z0-9]{1,15})-(Canary|Prod)$")
+COMPONENT = re.compile(r"^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*)+$")
+DATA_PREFIX = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
+CONFIG_VAR = re.compile(r"^[A-Z][A-Z0-9_]{0,31}$")
+SERVICE_KEYS = {"SERVICE", "DESCRIPTION", "COMPONENT_PREFIX", "COMPONENTS", "DATA_PREFIX"}
+DESCRIPTION = re.compile(r"^[A-Za-z0-9 ,.()/+:'-]{1,120}$")
+
+# Environment values the deployment renderer consumes, with their validators.
+RENDER_ENV = {"AWS_REGION": REGION, "ACCOUNT_ID": ACCOUNT, "DATA_BUCKET": BUCKET, "FLEET_ACTOR": ACTOR}
 
 # Actions that AWS does not let us scope to a resource ARN. Every other Allow
 # must name specific resources.
@@ -73,54 +88,254 @@ def fail(msg):
     sys.exit(2)
 
 
-# --------------------------------------------------------------------------- manifests
-def parse_manifest(path):
-    """Parse KEY=VALUE without executing anything. Unknown keys are errors."""
+# --------------------------------------------------------------------------- service registry
+def services_root(arg=None):
+    """--services, else $FLEET_SERVICES_DIR, else found next to this file the way
+    lib/common.sh finds it: <root>/services on the station, the checkout's
+    mgt-station/services on the workstation."""
+    d = arg or os.environ.get("FLEET_SERVICES_DIR", "")
+    if not d:
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for cand in (os.path.join(root, "services"), os.path.join(os.path.dirname(root), "mgt-station", "services")):
+            if os.path.isdir(cand):
+                d = cand
+                break
+    if not d or not os.path.isdir(d):
+        raise Invalid(f"service registry not found ({d or 'FLEET_SERVICES_DIR is not set'})")
+    return d
+
+
+def parse_kv(path, allowed, repeatable=(), prefixes=()):
+    """KEY=VALUE lines, never executed. Returns {key: value} ({key: [values]} for
+    repeatable keys). Unknown and duplicate keys are errors."""
     values = {}
     with open(path, encoding="utf-8") as fh:
         for n, raw in enumerate(fh, 1):
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
-            m = re.match(r"^([A-Z_]+)=(.*)$", line)
+            m = re.match(r"^([A-Z][A-Z0-9_]*)=(.*)$", line)
             if not m:
                 raise Invalid(f"{path}:{n}: expected KEY=VALUE, got {line!r}")
             key, val = m.group(1), m.group(2).strip()
-            if key not in MANIFEST_KEYS:
+            if key not in allowed and key not in repeatable and not key.startswith(tuple(prefixes) or ("\0",)):
                 raise Invalid(f"{path}:{n}: unknown key {key}")
-            if key in values:
-                raise Invalid(f"{path}:{n}: duplicate key {key}")
             if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
                 val = val[1:-1]
-            values[key] = val
-    missing = [k for k in ["RELEASE"] + VERSION_KEYS if not values.get(k)]
-    if missing:
-        raise Invalid(f"{path}: missing {', '.join(missing)} (all six component versions must be pinned)")
-    if not RELEASE.match(values["RELEASE"]):
-        raise Invalid(f"{path}: malformed RELEASE {values['RELEASE']!r}")
-    stem = os.path.basename(path)
-    if stem.endswith(".env") and stem[:-4] != values["RELEASE"]:
-        raise Invalid(f"{path}: RELEASE={values['RELEASE']} does not match file name")
-    for k in VERSION_KEYS:
-        if not SEMVER.match(values[k]):
-            raise Invalid(f"{path}: malformed {k} {values[k]!r} (expected MAJOR.MINOR.PATCH)")
-    if values.get("MYCALL") and not CALLSIGN.match(values["MYCALL"]):
-        raise Invalid(f"{path}: malformed MYCALL {values['MYCALL']!r}")
+            if key in repeatable:
+                values.setdefault(key, []).append(val)
+            elif key in values:
+                raise Invalid(f"{path}:{n}: duplicate key {key}")
+            else:
+                values[key] = val
     return values
 
 
-def cmd_check_manifest(a):
-    try:
-        values = parse_manifest(a.file)
-    except (Invalid, OSError) as e:
-        fail(str(e))
-    for k in MANIFEST_KEYS:
-        if k in values:
-            print(f"{k}={values[k]}")
+def load_service(root, name):
+    path = os.path.join(root, name, "service.conf")
+    if not SERVICE_DIR.match(name):
+        raise Invalid(f"{root}/{name}: service folder must match {SERVICE_DIR.pattern}")
+    v = parse_kv(path, SERVICE_KEYS, prefixes=("CONFIG_",))
+    svc = v.get("SERVICE", "")
+    if not SERVICE_NAME.match(svc) or svc.lower() != name:
+        raise Invalid(f"{path}: SERVICE must be {name} in any capitalisation, starting with a capital "
+                      f"(it names the rings <SERVICE>-Canary and <SERVICE>-Prod), got {svc!r}")
+    if not DESCRIPTION.match(v.get("DESCRIPTION", "")):
+        raise Invalid(f"{path}: DESCRIPTION missing or has unexpected characters")
+    comps = v.get("COMPONENTS", "").split()
+    if not comps:
+        raise Invalid(f"{path}: COMPONENTS is empty")
+    if len(set(comps)) != len(comps):
+        raise Invalid(f"{path}: duplicate entry in COMPONENTS")
+    for c in comps:
+        if not COMPONENT.match(c):
+            raise Invalid(f"{path}: malformed component name {c!r}")
+    prefix, data = v.get("COMPONENT_PREFIX", ""), v.get("DATA_PREFIX", "")
+    config = {}
+    for k, rx in v.items():
+        if not k.startswith("CONFIG_"):
+            continue
+        var = k[len("CONFIG_"):]
+        if not CONFIG_VAR.match(var):
+            raise Invalid(f"{path}: malformed config name {k}")
+        if not (rx.startswith("^") and rx.endswith("$")):
+            raise Invalid(f"{path}: {k} must be an anchored regex (^...$)")
+        try:
+            config[var] = re.compile(rx)
+        except re.error as e:
+            raise Invalid(f"{path}: {k} is not a valid regex: {e}")
+    custom = []
+    if name == BASE:
+        if prefix or data or config:
+            raise Invalid(f"{path}: the Base service takes no COMPONENT_PREFIX, DATA_PREFIX or CONFIG_*")
+        for c in comps:
+            if not c.startswith(PUBLIC_PREFIX):
+                raise Invalid(f"{path}: Base deploys only AWS-provided {PUBLIC_PREFIX}* components, not {c}")
+    else:
+        if not (prefix.startswith(COMPONENT_NAMESPACE) and prefix.endswith(".") and COMPONENT.match(prefix[:-1])):
+            raise Invalid(f"{path}: COMPONENT_PREFIX must look like {COMPONENT_NAMESPACE}<service>., got {prefix!r}")
+        for c in comps:
+            if not c.startswith(prefix):
+                raise Invalid(f"{path}: component {c} is outside COMPONENT_PREFIX {prefix}")
+            if not os.path.isfile(os.path.join(root, name, "components", c, "recipe.yaml")):
+                raise Invalid(f"{path}: component {c} has no components/{c}/recipe.yaml")
+        custom = comps
+        if data and not DATA_PREFIX.match(data):
+            raise Invalid(f"{path}: malformed DATA_PREFIX {data!r}")
+    if not os.path.isfile(os.path.join(root, name, "deployment.template.json")):
+        raise Invalid(f"{root}/{name}: deployment.template.json is missing")
+    return {"dir": name, "name": svc, "description": v["DESCRIPTION"], "prefix": prefix,
+            "components": comps, "custom": custom, "data_prefix": data, "config": config,
+            "path": os.path.join(root, name),
+            "canary": f"{svc}-Canary", "prod": f"{svc}-Prod"}
+
+
+def load_registry(root=None):
+    root = services_root(root)
+    names = sorted(d for d in os.listdir(root) if os.path.isfile(os.path.join(root, d, "service.conf")))
+    if BASE not in names:
+        raise Invalid(f"{root}: the {BASE}/ service (platform components) is missing")
+    reg = {n: load_service(root, n) for n in names}
+    seen_prefix, seen_data, owner = {}, {}, {}
+    for s in reg.values():
+        if s["prefix"]:
+            for other, p in seen_prefix.items():
+                if s["prefix"].startswith(p) or p.startswith(s["prefix"]):
+                    raise Invalid(f"COMPONENT_PREFIX {s['prefix']} ({s['dir']}) overlaps {p} ({other})")
+            seen_prefix[s["dir"]] = s["prefix"]
+        if s["data_prefix"]:
+            if s["data_prefix"] in seen_data:
+                raise Invalid(f"DATA_PREFIX {s['data_prefix']} is used by both {seen_data[s['data_prefix']]} and {s['dir']}")
+            seen_data[s["data_prefix"]] = s["dir"]
+        for c in s["components"]:
+            if c in owner:
+                raise Invalid(f"component {c} belongs to both {owner[c]} and {s['dir']}")
+            owner[c] = s["dir"]
+    return reg
+
+
+def resolve_service(reg, name):
+    for s in reg.values():
+        if name and name.lower() in (s["dir"], s["name"].lower()):
+            return s
+    raise Invalid(f"unknown service {name!r} (registered: {', '.join(sorted(reg))})")
+
+
+def resolve_ring(reg, ring):
+    m = RING.match(ring or "")
+    if m:
+        for s in reg.values():
+            if s["name"] == m.group(1):
+                return s, m.group(2)
+    rings = " ".join(r for s in reg.values() for r in (s["canary"], s["prod"]))
+    raise Invalid(f"invalid ring {ring!r}: expected <Service>-Canary or <Service>-Prod of a registered service ({rings})")
+
+
+def data_prefixes(reg):
+    return sorted(s["data_prefix"] for s in reg.values() if s["data_prefix"])
+
+
+def registry_cmd(fn):
+    """Wrap a subcommand: load the registry, turn validation errors into exit 2."""
+    def run(a):
+        try:
+            fn(a, load_registry(a.services))
+        except (Invalid, OSError) as e:
+            fail(str(e))
+    return run
+
+
+def cmd_services(a, reg):
+    for s in sorted(reg.values(), key=lambda s: (s["dir"] != BASE, s["dir"])):
+        print(f"{s['dir']}\t{s['name']}\t{s['data_prefix'] or '-'}\t{s['description']}")
+
+
+def cmd_service_info(a, reg):
+    s = resolve_service(reg, a.service)
+    print(f"SERVICE={s['name']}\nSERVICE_DIR={s['dir']}\nCOMPONENT_PREFIX={s['prefix']}\n"
+          f"DATA_PREFIX={s['data_prefix']}\nCANARY_RING={s['canary']}\nPROD_RING={s['prod']}")
+    for c in s["components"]:
+        print(f"COMPONENT={c}")
+    for c in s["custom"]:
+        print(f"CUSTOM={c}")
+    for var in sorted(s["config"]):
+        print(f"CONFIG_VAR={var}")
+
+
+def cmd_ring_info(a, reg):
+    s, stage = resolve_ring(reg, a.ring)
+    print(f"SERVICE={s['name']}\nSERVICE_DIR={s['dir']}\nSTAGE={stage}\n"
+          f"CANARY_RING={s['canary']}\nPROD_RING={s['prod']}")
+
+
+def cmd_rings(a, reg):
+    for s in sorted(reg.values(), key=lambda s: (s["dir"] != BASE, s["dir"])):
+        print(f"{s['canary']}\n{s['prod']}")
+
+
+def cmd_component_service(a, reg):
+    for s in reg.values():
+        if a.component in s["components"]:
+            print(s["dir"])
+            return
+    raise Invalid(f"unknown component {a.component!r}: not in any service's COMPONENTS")
+
+
+# --------------------------------------------------------------------------- manifests
+def parse_manifest(path, reg):
+    """releases/<svc>/<rel>.env: SERVICE, RELEASE, one COMPONENT=<name>=<version>
+    per component of the service, and CONFIG_<VAR>= for each declared config."""
+    v = parse_kv(path, {"SERVICE", "RELEASE"}, repeatable=("COMPONENT",), prefixes=("CONFIG_",))
+    s = resolve_service(reg, v.get("SERVICE", ""))
+    if v["SERVICE"] != s["name"]:
+        raise Invalid(f"{path}: SERVICE={v['SERVICE']}, expected {s['name']}")
+    rel = v.get("RELEASE", "")
+    if not RELEASE.match(rel):
+        raise Invalid(f"{path}: missing or malformed RELEASE {rel!r}")
+    if path.endswith(".env"):
+        if os.path.basename(path)[:-4] != rel:
+            raise Invalid(f"{path}: RELEASE={rel} does not match file name")
+        if os.path.basename(os.path.dirname(os.path.abspath(path))) != s["dir"]:
+            raise Invalid(f"{path}: a {s['name']} release must be in releases/{s['dir']}/")
+    comps = {}
+    for entry in v.get("COMPONENT", []):
+        name, _, ver = entry.partition("=")
+        if name not in s["components"]:
+            raise Invalid(f"{path}: {name!r} is not a component of {s['name']} ({' '.join(s['components'])})")
+        if name in comps:
+            raise Invalid(f"{path}: duplicate COMPONENT {name}")
+        if not SEMVER.match(ver):
+            raise Invalid(f"{path}: malformed version for {name}: {ver!r} (expected MAJOR.MINOR.PATCH)")
+        comps[name] = ver
+    missing = [c for c in s["components"] if c not in comps]
+    if missing:
+        raise Invalid(f"{path}: missing COMPONENT {', '.join(missing)} (every component of {s['name']} must be pinned)")
+    config = {}
+    for k, val in v.items():
+        if k.startswith("CONFIG_"):
+            var = k[len("CONFIG_"):]
+            if var not in s["config"]:
+                raise Invalid(f"{path}: unknown key {k} ({s['name']} declares: {' '.join(sorted(s['config'])) or 'none'})")
+            if not s["config"][var].match(val):
+                raise Invalid(f"{path}: malformed {k} {val!r}")
+            config[var] = val
+    missing = [f"CONFIG_{c}" for c in sorted(s["config"]) if c not in config]
+    if missing:
+        raise Invalid(f"{path}: missing {', '.join(missing)}")
+    return {"service": s, "release": rel, "components": comps, "config": config}
+
+
+def cmd_check_manifest(a, reg):
+    m = parse_manifest(a.file, reg)
+    print(f"SERVICE={m['service']['name']}\nSERVICE_DIR={m['service']['dir']}\nRELEASE={m['release']}")
+    for c in m["service"]["components"]:
+        print(f"COMPONENT={c}={m['components'][c]}")
+    for var in sorted(m["config"]):
+        print(f"CONFIG_{var}={m['config'][var]}")
 
 
 # --------------------------------------------------------------------------- deployment
-PLACEHOLDER = re.compile(r"\{\{([A-Z_]+)\}\}")
+PLACEHOLDER = re.compile(r"\{\{([A-Z_]+|VERSION:[A-Za-z0-9.]+|CONFIG:[A-Z][A-Z0-9_]*)\}\}")
 
 
 def substitute(node, env, used):
@@ -138,10 +353,13 @@ def substitute(node, env, used):
     return node
 
 
-def render_deployment(template, env):
-    values = {}
-    problems = []
-    for key, rx in RENDER_INPUTS.items():
+def render_deployment(reg, manifest_path, ring, env):
+    m = parse_manifest(manifest_path, reg)
+    s, _stage = resolve_ring(reg, ring)
+    if s is not m["service"]:
+        raise Invalid(f"ring {ring} belongs to {s['name']}, but release {m['release']} is a {m['service']['name']} release")
+    values, problems = {"RING": ring, "RELEASE": m["release"], "SERVICE": s["name"]}, []
+    for key, rx in RENDER_ENV.items():
         val = env.get(key, "")
         if not val:
             problems.append(f"{key} is empty")
@@ -151,30 +369,34 @@ def render_deployment(template, env):
             values[key] = val
     if problems:
         raise Invalid("; ".join(problems))
+    values.update({f"VERSION:{c}": v for c, v in m["components"].items()})
+    values.update({f"CONFIG:{k}": v for k, v in m["config"].items()})
+    with open(os.path.join(s["path"], "deployment.template.json"), encoding="utf-8") as fh:
+        template = json.load(fh)
     used = set()
     doc = substitute(template, values, used)
+    if doc.get("targetArn", "").rsplit("/", 1)[-1] != ring or ":thinggroup/" not in doc.get("targetArn", ""):
+        raise Invalid(f"{s['dir']}/deployment.template.json: targetArn must be the ring's thing group ({{{{RING}}}})")
+    if set(doc.get("components", {})) != set(m["components"]):
+        raise Invalid(f"{s['dir']}/deployment.template.json deploys {sorted(doc.get('components', {}))}, "
+                      f"the release pins {sorted(m['components'])}")
+    unused = [f"CONFIG_{k}" for k in m["config"] if f"CONFIG:{k}" not in used]
+    if unused:
+        raise Invalid(f"{', '.join(unused)} is not used by {s['dir']}/deployment.template.json")
     # configurationUpdate.merge is a JSON *string* in the Greengrass API. The
     # template keeps it as an object so it can be validated; serialise here.
-    for name, comp in doc.get("components", {}).items():
+    for name, comp in doc["components"].items():
         upd = comp.get("configurationUpdate")
         if upd and isinstance(upd.get("merge"), (dict, list)):
             upd["merge"] = json.dumps(upd["merge"], separators=(",", ":"), sort_keys=True)
-        if not SEMVER.match(comp.get("componentVersion", "")):
-            raise Invalid(f"{name}: componentVersion not pinned")
+        if comp.get("componentVersion") != m["components"][name]:
+            raise Invalid(f"{name}: componentVersion must be {{{{VERSION:{name}}}}}")
     return doc
 
 
-def cmd_render_deployment(a):
-    try:
-        with open(a.template, encoding="utf-8") as fh:
-            template = json.load(fh)
-        env = dict(os.environ)
-        env["RING"] = a.ring
-        doc = render_deployment(template, env)
-    except (Invalid, OSError, json.JSONDecodeError) as e:
-        fail(str(e))
+def cmd_render_deployment(a, reg):
+    doc = render_deployment(reg, a.manifest, a.ring, dict(os.environ))
     write_json(doc, a.out)
-
 
 # --------------------------------------------------------------------------- recipes
 def recipe_fields(path):
@@ -239,6 +461,19 @@ def env_req(key, rx):
     return val
 
 
+def ring_arns(iot):
+    """Every ring: <Service>-Canary / <Service>-Prod. The station role cannot create
+    thing groups (workstation step 7 does), so the suffix wildcards add no reach."""
+    return [f"{iot}:thinggroup/*-Canary", f"{iot}:thinggroup/*-Prod"]
+
+
+def registry_data_prefixes():
+    try:
+        return data_prefixes(load_registry())
+    except (Invalid, OSError) as e:
+        fail(str(e))
+
+
 # AWS IoT rejects policy documents over 2048 characters (whitespace excluded; a hard
 # limit that CreatePolicy enforces). Sids are therefore short and statements merged;
 # cmd_render_policy enforces the limit so tests catch an overrun before AWS does.
@@ -281,7 +516,7 @@ def thing_policy():
          "Action": "greengrass:GetComponentVersionArtifact",
          # AWS-provided components may be authorized against the "aws" account ARN or
          # the caller's own account ARN; "*" covers both in one string (size limit).
-         "Resource": [f"arn:aws:greengrass:{r}:{acct}:components:com.ne2z.aprs.*",
+         "Resource": [f"arn:aws:greengrass:{r}:{acct}:components:{COMPONENT_NAMESPACE}*",
                       f"arn:aws:greengrass:{r}:*:components:aws.greengrass.*"]},
         # ResolveComponentCandidates has no resource-level permissions
         {"Sid": "GGResolve", "Effect": "Allow",
@@ -301,21 +536,25 @@ def tes_policy():
     data = env_req("DATA_BUCKET", BUCKET)
     art = env_req("ART_BUCKET", BUCKET)
     thing = "${credentials-iot:ThingName}"
+    prefixes = registry_data_prefixes()
     lg = f"arn:aws:logs:{r}:{acct}:log-group:/aws/greengrass/*"
     return {"Version": "2012-10-17", "Statement": [
         {"Sid": "ReadFleetArtifacts", "Effect": "Allow", "Action": "s3:GetObject",
-         "Resource": f"arn:aws:s3:::{art}/com.ne2z.aprs.*"},
+         "Resource": f"arn:aws:s3:::{art}/{COMPONENT_NAMESPACE}*"},
         {"Sid": "ArtifactBucketLocation", "Effect": "Allow", "Action": "s3:GetBucketLocation",
          "Resource": f"arn:aws:s3:::{art}"},
         {"Sid": "DenyArtifactWrites", "Effect": "Deny",
          "Action": ["s3:PutObject", "s3:PutObjectAcl", "s3:PutObjectTagging", "s3:DeleteObject",
                     "s3:DeleteObjectVersion", "s3:AbortMultipartUpload"],
          "Resource": f"arn:aws:s3:::{art}/*"},
-        {"Sid": "UploadOwnThingPrefix", "Effect": "Allow",
-         "Action": ["s3:PutObject", "s3:AbortMultipartUpload"],
-         "Resource": f"arn:aws:s3:::{data}/aprs/thing={thing}/*",
-         "Condition": {"Null": {"credentials-iot:ThingName": "false"},
-                       "StringLike": {"credentials-iot:ThingName": "edge-*"}}},
+        # One resource per service DATA_PREFIX, never "*/thing=...": a wildcard in
+        # front would let a device write under another device's prefix
+        # (<prefix>/thing=<other>/x/thing=<self>/...).
+        *([{"Sid": "UploadOwnThingPrefix", "Effect": "Allow",
+            "Action": ["s3:PutObject", "s3:AbortMultipartUpload"],
+            "Resource": [f"arn:aws:s3:::{data}/{p}/thing={thing}/*" for p in prefixes],
+            "Condition": {"Null": {"credentials-iot:ThingName": "false"},
+                          "StringLike": {"credentials-iot:ThingName": "edge-*"}}}] if prefixes else []),
         {"Sid": "GreengrassLogGroups", "Effect": "Allow",
          "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:DescribeLogStreams"],
          "Resource": lg},
@@ -328,17 +567,18 @@ def tes_policy():
 
 def station_policy():
     """Least privilege for the station's iot-fleet role: enroll/rotate/retire
-    fleet things, deploy to the two rings, publish fleet components, open SSH
+    fleet things, deploy to the rings, publish fleet components, open SSH
     tunnels to fleet things only. No IAM, no policy authoring."""
     r = env_req("AWS_REGION", REGION)
     acct = env_req("ACCOUNT_ID", ACCOUNT)
     data = env_req("DATA_BUCKET", BUCKET)
+    prefixes = registry_data_prefixes()
     art = env_req("ART_BUCKET", BUCKET)
     pol = env_req("DEVICE_POLICY", IAM_NAME)
     iot = f"arn:aws:iot:{r}:{acct}"
     gg = f"arn:aws:greengrass:{r}:{acct}"
     things = f"{iot}:thing/edge-*"
-    rings = [f"{iot}:thinggroup/APRS-Ring0", f"{iot}:thinggroup/APRS-Ring1"]
+    rings = ring_arns(iot)
     return {"Version": "2012-10-17", "Statement": [
         {"Sid": "FleetThings", "Effect": "Allow",
          "Action": ["iot:CreateThing", "iot:DescribeThing", "iot:UpdateThing", "iot:DeleteThing",
@@ -385,23 +625,24 @@ def station_policy():
         {"Sid": "PublishFleetComponents", "Effect": "Allow",
          "Action": ["greengrass:CreateComponentVersion", "greengrass:DescribeComponent",
                     "greengrass:ListComponentVersions"],
-         "Resource": f"{gg}:components:com.ne2z.aprs.*"},
+         "Resource": f"{gg}:components:{COMPONENT_NAMESPACE}*"},
         # Read-only on AWS-provided components. IAM evaluates these against the
         # caller's account ARN (arn:...:<account>:components:aws.greengrass.X).
         {"Sid": "ReadAwsComponents", "Effect": "Allow",
          "Action": ["greengrass:DescribeComponent", "greengrass:ListComponentVersions"],
          "Resource": [f"{gg}:components:aws.greengrass.*", f"arn:aws:greengrass:{r}:aws:components:aws.greengrass.*"]},
         {"Sid": "PublishArtifacts", "Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject"],
-         "Resource": f"arn:aws:s3:::{art}/com.ne2z.aprs.*"},
+         "Resource": f"arn:aws:s3:::{art}/{COMPONENT_NAMESPACE}*"},
         # Without ListBucket, S3 answers HeadObject on a not-yet-uploaded artifact with
         # 403 instead of 404, and publish cannot tell "missing" from "forbidden".
         # No s3:prefix condition: HeadObject carries no prefix, so one would never match.
         {"Sid": "ListArtifacts", "Effect": "Allow", "Action": "s3:ListBucket",
          "Resource": f"arn:aws:s3:::{art}"},
-        {"Sid": "ReadAprsData", "Effect": "Allow", "Action": "s3:GetObject",
-         "Resource": f"arn:aws:s3:::{data}/aprs/*"},
-        {"Sid": "ListAprsData", "Effect": "Allow", "Action": "s3:ListBucket",
-         "Resource": f"arn:aws:s3:::{data}", "Condition": {"StringLike": {"s3:prefix": ["aprs/*"]}}},
+        *([{"Sid": "ReadServiceData", "Effect": "Allow", "Action": "s3:GetObject",
+            "Resource": [f"arn:aws:s3:::{data}/{p}/*" for p in prefixes]},
+           {"Sid": "ListServiceData", "Effect": "Allow", "Action": "s3:ListBucket",
+            "Resource": f"arn:aws:s3:::{data}",
+            "Condition": {"StringLike": {"s3:prefix": [f"{p}/*" for p in prefixes]}}}] if prefixes else []),
         {"Sid": "ReadFleetLogs", "Effect": "Allow", "Action": ["logs:FilterLogEvents", "logs:StartLiveTail",
          "logs:DescribeLogStreams"], "Resource": f"arn:aws:logs:{r}:{acct}:log-group:/aws/greengrass/*"},
     ]}
@@ -454,11 +695,12 @@ def access_readonly_policy():
     r = env_req("AWS_REGION", REGION)
     acct = env_req("ACCOUNT_ID", ACCOUNT)
     data = env_req("DATA_BUCKET", BUCKET)
+    prefixes = registry_data_prefixes()
     pol = env_req("DEVICE_POLICY", IAM_NAME)
     iot = f"arn:aws:iot:{r}:{acct}"
     gg = f"arn:aws:greengrass:{r}:{acct}"
     things = f"{iot}:thing/edge-*"
-    rings = [f"{iot}:thinggroup/APRS-Ring0", f"{iot}:thinggroup/APRS-Ring1"]
+    rings = ring_arns(iot)
     fleet_logs = f"arn:aws:logs:{r}:{acct}:log-group:/aws/greengrass/*"
     return {"Version": "2012-10-17", "Statement": [
         {"Sid": "ViewFleetThings", "Effect": "Allow",
@@ -480,7 +722,7 @@ def access_readonly_policy():
          "Resource": f"{gg}:deployments:*"},
         {"Sid": "ViewComponents", "Effect": "Allow",
          "Action": ["greengrass:DescribeComponent", "greengrass:ListComponentVersions"],
-         "Resource": [f"{gg}:components:com.ne2z.aprs.*", f"{gg}:components:aws.greengrass.*",
+         "Resource": [f"{gg}:components:{COMPONENT_NAMESPACE}*", f"{gg}:components:aws.greengrass.*",
                       f"arn:aws:greengrass:{r}:aws:components:aws.greengrass.*"]},
         {"Sid": "FindLogGroups", "Effect": "Allow", "Action": "logs:DescribeLogGroups",
          "Resource": f"arn:aws:logs:{r}:{acct}:log-group:*"},
@@ -488,9 +730,9 @@ def access_readonly_policy():
          "Action": ["logs:DescribeLogStreams", "logs:GetLogEvents", "logs:FilterLogEvents",
                     "logs:StartLiveTail", "logs:StartQuery"],
          "Resource": fleet_logs},
-        {"Sid": "ReadAprsData", "Effect": "Allow", "Action": "s3:GetObject",
-         "Resource": f"arn:aws:s3:::{data}/aprs/*"},
-        {"Sid": "ListAprsData", "Effect": "Allow", "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+        *([{"Sid": "ReadServiceData", "Effect": "Allow", "Action": "s3:GetObject",
+            "Resource": [f"arn:aws:s3:::{data}/{p}/*" for p in prefixes]}] if prefixes else []),
+        {"Sid": "ListData", "Effect": "Allow", "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
          "Resource": f"arn:aws:s3:::{data}"},
         {"Sid": "ListWithoutResourceScope", "Effect": "Allow",
          "Action": sorted(ACCESS_READONLY_WILDCARD_OK), "Resource": "*"},
@@ -503,7 +745,7 @@ def access_breakglass_policy():
     iot = f"arn:aws:iot:{r}:{acct}"
     gg = f"arn:aws:greengrass:{r}:{acct}"
     things = f"{iot}:thing/edge-*"
-    rings = [f"{iot}:thinggroup/APRS-Ring0", f"{iot}:thinggroup/APRS-Ring1"]
+    rings = ring_arns(iot)
     return {"Version": "2012-10-17", "Statement": [
         # UpdateCertificate can't be limited to INACTIVE/REVOKED by IAM; it can also
         # reactivate an INACTIVE certificate. Every use alerts (step 9).
@@ -741,9 +983,17 @@ def write_json(doc, out):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("check-manifest"); s.add_argument("file"); s.set_defaults(fn=cmd_check_manifest)
-    s = sub.add_parser("render-deployment"); s.add_argument("--template", required=True)
-    s.add_argument("--ring", required=True); s.add_argument("--out"); s.set_defaults(fn=cmd_render_deployment)
+    def reg_parser(name, fn):
+        s = sub.add_parser(name); s.add_argument("--services"); s.set_defaults(fn=registry_cmd(fn))
+        return s
+    reg_parser("services", cmd_services)
+    reg_parser("service-info", cmd_service_info).add_argument("service")
+    reg_parser("ring-info", cmd_ring_info).add_argument("ring")
+    reg_parser("rings", cmd_rings)
+    reg_parser("component-service", cmd_component_service).add_argument("component")
+    reg_parser("check-manifest", cmd_check_manifest).add_argument("file")
+    s = reg_parser("render-deployment", cmd_render_deployment)
+    s.add_argument("--manifest", required=True); s.add_argument("--ring", required=True); s.add_argument("--out")
     s = sub.add_parser("check-recipe"); s.add_argument("--dir", required=True)
     s.add_argument("--component", required=True); s.add_argument("--version", required=True)
     s.set_defaults(fn=cmd_check_recipe)

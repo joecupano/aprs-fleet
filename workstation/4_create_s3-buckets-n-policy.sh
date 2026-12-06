@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # 4.1 S3 buckets
-# DATA_BUCKET receives the APRS CSV files. ART_BUCKET holds component artifacts.
+# DATA_BUCKET receives every service's uploads (<data prefix>/thing=<thing>/...). ART_BUCKET holds component artifacts.
 # Both are private (public access blocked), encrypted, versioned and HTTPS-only.
 # The artifact bucket also denies writes from the device (TES) role.
 # Safe to re-run: existing buckets are kept, settings are re-applied, and the
@@ -46,10 +46,11 @@ if [ "${1:-}" != "--verify" ]; then
   done
   aws s3api put-bucket-policy --bucket "$DATA_BUCKET" --policy file://build/policies/data-bucket.json
   aws s3api put-bucket-policy --bucket "$ART_BUCKET"  --policy file://build/policies/art-bucket.json
-  # Retention: CSVs move to Glacier Instant Retrieval after 90 days and are kept;
-  # overwritten (noncurrent) versions expire after 30 days.
+  # Retention, for every service's data (the bucket holds nothing else): objects
+  # move to Glacier Instant Retrieval after 90 days and are kept; overwritten
+  # (noncurrent) versions expire after 30 days.
   aws s3api put-bucket-lifecycle-configuration --bucket "$DATA_BUCKET" --lifecycle-configuration '{
-   "Rules":[{"ID":"tier-aprs","Status":"Enabled","Filter":{"Prefix":"aprs/"},
+   "Rules":[{"ID":"tier-service-data","Status":"Enabled","Filter":{},
     "Transitions":[{"Days":90,"StorageClass":"GLACIER_IR"}],
     "NoncurrentVersionExpiration":{"NoncurrentDays":30}}]}'
 fi

@@ -53,13 +53,17 @@ test_mgt_station_works_on_its_own() {
   assert_no_file "$F/station"
   run_ok "$T/ms/ops/policy.sh" render --out "$T/pol"
   assert_file "$T/pol/thing.json"
-  write_manifest r1 1.1.0 1.1.0 2.0.1 N0CALL-10
-  run_ok "$T/ms/ops/release.sh" render APRS-Ring0 r1
+  write_manifest r1 1.1.0 1.1.0 N0CALL-10
+  run_ok "$T/ms/ops/release.sh" render APRS-Canary r1
+  write_base_manifest b1 2.0.1
+  run_ok "$T/ms/ops/release.sh" render Base-Canary b1
 }
 
-# workstation/ needs only itself and edge/ (the device baseline it puts in images).
-test_workstation_works_with_only_edge() {
-  mkdir -p "$T/repo"; cp -r "$REPO/workstation" "$REPO/edge" "$T/repo/"
+# workstation/ needs only itself, edge/ (the device baseline it puts in images)
+# and the service registry mgt-station/services/ (rings, data prefixes for policies).
+test_workstation_works_with_only_edge_and_registry() {
+  mkdir -p "$T/repo/mgt-station"; cp -r "$REPO/workstation" "$REPO/edge" "$T/repo/"
+  cp -r "$REPO/mgt-station/services" "$T/repo/mgt-station/"
   run_ok "$T/repo/workstation/lib/policy.sh" render --out "$T/pol"
   assert_file "$T/pol/thing.json"; assert_file "$T/pol/fleet-scp.json"
   # step 8: a relative CA path is read from where you ran it, not workstation/

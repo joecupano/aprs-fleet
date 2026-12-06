@@ -1,0 +1,25 @@
+{
+  "targetArn": "arn:aws:iot:{{AWS_REGION}}:{{ACCOUNT_ID}}:thinggroup/{{RING}}",
+  "deploymentName": "{{RING}}-{{RELEASE}}",
+  "components": {
+    "aws.greengrass.SecureTunneling": {"componentVersion": "{{VERSION:aws.greengrass.SecureTunneling}}"},
+    "aws.greengrass.SystemLogForwarder": {"componentVersion": "{{VERSION:aws.greengrass.SystemLogForwarder}}"}
+  },
+  "deploymentPolicies": {
+    "failureHandlingPolicy": "ROLLBACK",
+    "componentUpdatePolicy": {"timeoutInSeconds": 60, "action": "NOTIFY_COMPONENTS"},
+    "configurationValidationPolicy": {"timeoutInSeconds": 60}
+  },
+  "iotJobConfiguration": {
+    "jobExecutionsRolloutConfig": {
+      "exponentialRate": {"baseRatePerMinute": 2, "incrementFactor": 2.0,
+                          "rateIncreaseCriteria": {"numberOfSucceededThings": 2}},
+      "maximumPerMinute": 20
+    },
+    "abortConfig": {"criteriaList": [
+      {"failureType": "FAILED", "action": "CANCEL", "thresholdPercentage": 20, "minNumberOfExecutedThings": 2}
+    ]},
+    "timeoutConfig": {"inProgressTimeoutInMinutes": 30}
+  },
+  "tags": {"fleet": "iot-fleet", "service": "{{SERVICE}}", "release": "{{RELEASE}}", "ring": "{{RING}}", "actor": "{{FLEET_ACTOR}}"}
+}

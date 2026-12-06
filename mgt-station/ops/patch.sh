@@ -133,9 +133,9 @@ cmd_apply() {
   plan_packages "$dir" >/dev/null       # validate in this shell (dies on a bad line)
   local pkgs; mapfile -t pkgs < <(plan_packages "$dir")
   load_env; resolve_target "$thing"
-  if [ "$RING" = "$FLEET_PROD_RING" ]; then
-    grep -q "verified[[:space:]]$FLEET_CANARY_RING" "$dir/log.tsv" 2>/dev/null \
-      || die "plan $plan has no verified canary ($FLEET_CANARY_RING) device; patch and verify a canary first"
+  if [ "$RING" = "$BASE_PROD_RING" ]; then
+    grep -q "verified[[:space:]]$BASE_CANARY_RING" "$dir/log.tsv" 2>/dev/null \
+      || die "plan $plan has no verified canary ($BASE_CANARY_RING) device; patch and verify a canary first"
   fi
   echo "Plan $plan for $thing ($RING): host baseline $(sed -n 's/^HOST_PREP_SHA256=//p' "$dir/plan.env" | cut -c1-12), packages:"
   printf '  %s\n' "${pkgs[@]:-(none)}"

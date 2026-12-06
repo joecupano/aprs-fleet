@@ -6,11 +6,12 @@
 # policy IoTFleetTESScoped (build/policies/tes.json) is the complete list of
 # what device software can do in AWS:
 #   - read only fleet component artifacts; artifact writes explicitly denied
-#   - upload only under aprs/thing=${credentials-iot:ThingName}/ (the thing
-#     attached to the calling certificate, supplied by the credentials provider)
+#   - upload only under <data prefix>/thing=${credentials-iot:ThingName}/ for each
+#     service DATA_PREFIX in mgt-station/services/ (the thing attached to the
+#     calling certificate, supplied by the credentials provider)
 #   - write only its own Greengrass log streams
 #
-# Safe to re-run.
+# Safe to re-run. Re-run after adding a service with a DATA_PREFIX.
 #
 # WORKSTATION
 set -euo pipefail

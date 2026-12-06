@@ -150,8 +150,9 @@ for pol in IoTFleetCoreDevicePolicy GreengrassV2IoTThingPolicy GreengrassProvisi
   aws iot delete-policy --policy-name "$pol"
 done
 aws iot delete-role-alias --role-alias GreengrassV2TokenExchangeRoleAlias
-aws iot delete-thing-group --thing-group-name APRS-Ring0
-aws iot delete-thing-group --thing-group-name APRS-Ring1
+for g in $(aws iot list-thing-groups --query 'thingGroups[].groupName' --output text); do
+  case "$g" in *-Canary|*-Prod|APRS-Ring0|APRS-Ring1) aws iot delete-thing-group --thing-group-name "$g" ;; esac   # rings (old names too)
+done
 aws iot delete-provisioning-template --template-name IoTFleetTemplate     # old layout only
 ```
 

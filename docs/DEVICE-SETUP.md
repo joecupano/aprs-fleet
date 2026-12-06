@@ -157,7 +157,7 @@ Put each card in its Pi, connect the RTL-SDR dongle and antenna, and power it on
 ```bash
 iotctl enroll queue                            # thing, token, SSH host key fingerprint, OS, last seen
 iotctl enroll show edge-rpi-1a2b3c4d
-iotctl enroll approve edge-rpi-1a2b3c4d APRS-Ring0     # ◀ APPROVAL POINT: type edge-rpi-1a2b3c4d:APRS-Ring0
+iotctl enroll approve edge-rpi-1a2b3c4d Base-Canary    # ◀ APPROVAL POINT: type edge-rpi-1a2b3c4d:Base-Canary
 ```
 
 - **The thing name** (`edge-rpi-…`) comes from the Pi's serial number.
@@ -165,7 +165,7 @@ iotctl enroll approve edge-rpi-1a2b3c4d APRS-Ring0     # ◀ APPROVAL POINT: typ
 - **Approving:**
   - issues the certificate from the Pi's CSR, binds it exclusively to the thing, adds the thing to the ring, and pins the Pi's SSH host key
   - releases the certificate to the Pi
-- **Which ring:** enroll new Pis into `APRS-Ring0` (canary) unless you have a reason not to. Enrolling directly into `APRS-Ring1` (production) also requires `--approve-production`.
+- **Which ring:** enroll new Pis into `Base-Canary` unless you have a reason not to. Enrolling directly into `Base-Prod` (production) also requires `--approve-production`.
 - **Refusals:** a request whose thing name is already in use, already in another group, or claimed by two tokens is refused or held as a conflict. `iotctl enroll reject <thing|token> --reason …` closes a request and revokes its token.
 - **Retries:** an interrupted approval is safe to re-run; it never creates a second active certificate.
 
