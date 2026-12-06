@@ -190,11 +190,11 @@ address=/{env['STATION_HOST']}/{env['STATION_PI_IP']}
 # Members of iot-management run iotctl as the service account that holds all
 # secrets. sudo logs every invocation with the person's account name.
 Defaults:%iot-management env_reset
-%iot-management ALL=(iot-manager) {nopw}{FLEET}/station/iotctl
+%iot-management ALL=(iot-fleet) {nopw}{FLEET}/station/iotctl
 # The service account may only reload the enrollment broker (password file changes)
 # and run certificate renewal (iotctl station renew-certs), with these exact arguments.
-iot-manager ALL=(root) NOPASSWD: /usr/bin/systemctl reload mosquitto.service
-iot-manager ALL=(root) NOPASSWD: {FLEET}/station/renew-certs.sh renew, {FLEET}/station/renew-certs.sh renew --force
+iot-fleet ALL=(root) NOPASSWD: /usr/bin/systemctl reload mosquitto.service
+iot-fleet ALL=(root) NOPASSWD: {FLEET}/station/renew-certs.sh renew, {FLEET}/station/renew-certs.sh renew --force
 """
     if kind == "aws-config":
         if env["CRED_MODE"] == "ec2":
@@ -216,8 +216,8 @@ After=mosquitto.service
 Requires=mosquitto.service
 
 [Service]
-User=iot-manager
-Group=iot-manager
+User=iot-fleet
+Group=iot-fleet
 Environment=APRS_STATE_DIR={STATE} IOT_MQTT_PASSWD=/etc/iot-fleet/mqtt/passwd
 EnvironmentFile=/etc/iot-fleet/station.env
 EnvironmentFile=-{STATE}/endpoints.env

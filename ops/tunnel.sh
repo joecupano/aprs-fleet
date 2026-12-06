@@ -2,7 +2,7 @@
 # SSH to one device through an AWS IoT secure tunnel.
 #
 #   iotctl tunnel ssh <thing> [--minutes N]
-#       Interactive session as iot-manager on the Pi (the only account), using
+#       Interactive session as iot-admin on the Pi (the only account), using
 #       the station's key on your behalf; your account name is recorded. The device host key
 #       must match the key pinned at enrollment. The tunnel closes on exit.
 #   ops/tunnel.sh list [<thing>]          open tunnels

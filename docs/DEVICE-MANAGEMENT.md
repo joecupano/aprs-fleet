@@ -10,7 +10,7 @@ Every command runs as `iotctl …` from your own account on the management stati
 |---|---|---|
 | **Enrollment tokens** | `iotctl token create [--expires-days N] [--note …]`, `token list`, `token revoke <id>`, `token purge` | The secret is printed once; the management station stores only hashes. Revoking deletes the broker login |
 | **Status** | `iotctl status <thing>`, `iotctl health <thing>`, `iotctl data <thing>` | Read-only |
-| **Shell on a Pi** | `iotctl tunnel ssh <thing> [--minutes N]`, `tunnel list [<thing>]`, `tunnel close <tunnel-id>` | Opens a session as `iot-manager`, the Pi's only account, checking the pinned host key. The management station key is used on your behalf, with no forwarding and no escape character. The tunnel closes on exit |
+| **Shell on a Pi** | `iotctl tunnel ssh <thing> [--minutes N]`, `tunnel list [<thing>]`, `tunnel close <tunnel-id>` | Opens a session as `iot-admin`, the Pi's only account, checking the pinned host key. The management station key is used on your behalf, with no forwarding and no escape character. The tunnel closes on exit |
 | **Patch the OS and baseline** | `iotctl patch detect\|scan\|apply\|reboot\|verify <thing> …` | Each command runs over one secure tunnel. `scan` changes nothing. A plan pins the OS target, the `host-prep.sh` SHA-256 and exact package versions. `apply` asks you to type `<thing>:<plan>`. Production requires a verified canary for the same plan. Reboots are explicit |
 | **Rotate a certificate** | `iotctl rotate start <thing>` → `rotate verify` → `rotate finalize` → `rotate verify` | The Pi makes the new key. If Greengrass doesn't reconnect, the Pi restores the previous pair itself. The old certificate stays ACTIVE until `finalize`, then INACTIVE (reversible); `rotate rollback` undoes. Use `rotate inventory` for expiry |
 | **Revoke on compromise** | `iotctl rotate revoke <thing> <cert-id>` | Immediate and irreversible |
@@ -34,10 +34,10 @@ iotctl data   aprs-pi-1a2b3c4d                 # S3 objects and today's CSV
 ### Shell on a Pi
 
 ```bash
-iotctl tunnel ssh aprs-pi-1a2b3c4d             # opens a secure tunnel and an SSH session as iot-manager
+iotctl tunnel ssh aprs-pi-1a2b3c4d             # opens a secure tunnel and an SSH session as iot-admin
 ```
 
-The Pi accepts SSH only from localhost, so the only way in is through an AWS IoT secure tunnel opened by the management station. The session checks the Pi's host key, pinned at enrollment. `iot-manager` has `sudo`. `pi-setup/aprs_check.sh` holds checks you can run in the session.
+The Pi accepts SSH only from localhost, so the only way in is through an AWS IoT secure tunnel opened by the management station. The session checks the Pi's host key, pinned at enrollment. `iot-admin` has `sudo`. `pi-setup/aprs_check.sh` holds checks you can run in the session.
 
 ### Enrollment tokens
 
@@ -171,7 +171,7 @@ The checkout's `station.env` is the master copy. `install.sh` copies it over `/e
 
 ### Management station key or CA change
 
-Every Pi's `iot-manager` accepts exactly one key: the management station's.
+Every Pi's `iot-admin` accepts exactly one key: the management station's.
 
 To replace the management station SSH key:
 1. Add the new public key as a second line through a baseline change, and roll it out with `iotctl patch`, canary first.
@@ -184,7 +184,7 @@ The station CA matters only for enrollment, so rebuild the image to change it: r
 
 ### Certificates on the management station
 
-The management station has two CAs of its own and two certificates they sign. The CA keys are kept in `/etc/iot-fleet/private`, readable only by root: not even the `iot-manager` service account can read them.
+The management station has two CAs of its own and two certificates they sign. The CA keys are kept in `/etc/iot-fleet/private`, readable only by root: not even the `iot-fleet` service account can read them.
 
 | Certificate | Lifetime | Used for | Renewal |
 |---|---|---|---|
@@ -195,7 +195,7 @@ The management station has two CAs of its own and two certificates they sign. Th
 
 **How automatic renewal works.** A systemd timer, `iot-fleet-renew-certs.timer`, runs `station/renew-certs.sh renew` as root once a day. It renews a certificate when fewer than 30 days remain, and does nothing otherwise. Renewal happens entirely on the management station: AWS and the Pis trust the CAs, not the individual certificates, so nothing changes in AWS and no administrator credentials are needed.
 
-- **Roles Anywhere client certificate:** a new private key and certificate are made, then tried against AWS first (`aws sts get-caller-identity` as `iot-manager`). Only if AWS accepts them does the management station switch to them, in one step. The previous pair is kept. If AWS refuses the new pair or can't be reached, the current pair stays in use and the timer tries again the next day.
+- **Roles Anywhere client certificate:** a new private key and certificate are made, then tried against AWS first (`aws sts get-caller-identity` as `iot-fleet`). Only if AWS accepts them does the management station switch to them, in one step. The previous pair is kept. If AWS refuses the new pair or can't be reached, the current pair stays in use and the timer tries again the next day.
 - **Enrollment broker certificate:** reissued, then mosquitto is restarted. It is also reissued straight away when the management station's address (`STATION_HOST`, `STATION_PI_IP`) changes.
 - **Every renewal and failure** is written to the audit log (`/var/log/iot-fleet/audit.log`) and to syslog (tag `iot-fleet-renew-certs`).
 

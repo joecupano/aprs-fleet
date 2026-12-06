@@ -324,7 +324,7 @@ def tes_policy():
 
 
 def station_policy():
-    """Least privilege for the station's iot-manager role: enroll/rotate/retire
+    """Least privilege for the station's iot-fleet role: enroll/rotate/retire
     fleet things, deploy to the two rings, publish fleet components, open SSH
     tunnels to fleet things only. No IAM, no policy authoring."""
     r = env_req("AWS_REGION", REGION)

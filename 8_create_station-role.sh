@@ -2,7 +2,7 @@
 #
 # 4.6 Management-station role (one-time, by the AWS account administrator)
 #
-# The station's iot-manager service account is the only identity that operates
+# The station's iot-fleet service account is the only identity that operates
 # the fleet; people never receive AWS credentials. This creates the role it
 # uses, with the least-privilege policy build/policies/station.json, and lets
 # the station obtain SHORT-LIVED credentials for it:

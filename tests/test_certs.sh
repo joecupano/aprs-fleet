@@ -150,11 +150,11 @@ test_renew_rejects_bad_arguments() {
 # ---------------------------------------------------------------- iotctl station
 iotctl_env() {
   mkdir -p "$T/bin" "$T/istate/.aws"
-  printf '#!/bin/bash\ncase "$*" in -un) echo iot-manager ;; "-nG alice") echo "alice iot-management" ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$T/bin/id"
+  printf '#!/bin/bash\ncase "$*" in -un) echo iot-fleet ;; "-nG alice") echo "alice iot-management" ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$T/bin/id"
   printf '#!/bin/sh\nexit 0\n' > "$T/bin/logger"
   printf '#!/bin/sh\necho "sudo $*" >> "%s"\n' "$T/sudo.log" > "$T/bin/sudo"
   chmod +x "$T/bin/"*
-  export IOTCTL_SERVICE_USER=iot-manager IOTCTL_FLEET="$REPO" IOTCTL_STATE="$T/istate" \
+  export IOTCTL_SERVICE_USER=iot-fleet IOTCTL_FLEET="$REPO" IOTCTL_STATE="$T/istate" \
     IOTCTL_ENV="$SENV" IOTCTL_AUDIT_LOG="$T/audit.log" IOTCTL_TEST_PATH="$T/bin:$REPO/tests/fakes"
   export PATH="$T/bin:$PATH"; : > "$T/audit.log"; : > "$T/sudo.log"
 }

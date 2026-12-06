@@ -7,14 +7,14 @@
 #   sudo bash host-prep.sh apply [--station-conf F --station-ca F --station-key F]
 #                                [--greengrass DIR] [--image]
 #       Brings the host to the baseline (idempotent):
-#         account    iot-manager is the ONLY login account: key-only (password
-#                    locked), key = the management station's iot-manager key,
+#         account    iot-admin is the ONLY login account: key-only (password
+#                    locked), key = the management station's iot-fleet key,
 #                    accepted only from localhost (i.e. through a secure tunnel),
 #                    full sudo. Any other human account is locked and expired.
 #         network    nftables: all inbound dropped; outbound only to the station
 #                    (DNS, NTP, enrollment MQTT/TLS, TLS pass-through to AWS).
 #                    The station is the Pi's only DNS and NTP server.
-#         ssh        sshd on localhost only, key-only, AllowUsers iot-manager
+#         ssh        sshd on localhost only, key-only, AllowUsers iot-admin
 #         first boot iot-firstboot: key + CSR + SSH host key, enrollment over
 #                    MQTT/TLS with the one-time token from the boot partition
 #         receiver   rtl-sdr direwolf python3-boto3; DVB-T blacklist; ggc_user in
@@ -36,8 +36,8 @@ HOST_PREP_VERSION=3
 ROOT="${APRS_HOST_ROOT:-}"            # tests: fake filesystem root
 SKIP_SYSTEM="${APRS_SKIP_SYSTEM:-0}"  # tests: log system commands instead of running them
 PACKAGES=(rtl-sdr direwolf python3-boto3 python3-paho-mqtt openssh-server nftables openssl)
-MGR=iot-manager
-MGR_HOME=/home/iot-manager
+MGR=iot-admin
+MGR_HOME=/home/iot-admin
 CONF_DIR=/etc/iot-fleet
 GG_DIR=/etc/greengrass
 SBIN=/usr/local/sbin
@@ -491,7 +491,7 @@ if __name__ == "__main__":
 EOF
 }
 
-# Root-side patch helper, run by iot-manager with sudo over a secure tunnel.
+# Root-side patch helper, run by iot-admin with sudo over a secure tunnel.
 content_patch() {
   sed "s|@ROOT@|$ROOT|g" <<'EOF'
 #!/bin/bash
@@ -615,7 +615,7 @@ content_self() { cat "$SELF"; }
 managed_files() {
   cat <<EOF
 /etc/modprobe.d/blacklist-rtlsdr.conf|644|root:root|content_modprobe
-/etc/sudoers.d/iot-manager|440|root:root|content_sudoers
+/etc/sudoers.d/iot-admin|440|root:root|content_sudoers
 /etc/ssh/sshd_config.d/10-iot-fleet.conf|644|root:root|content_sshd
 /etc/NetworkManager/conf.d/90-iot-fleet.conf|644|root:root|content_nm_dns
 $CONF_DIR/firewall.nft|644|root:root|content_firewall
@@ -632,7 +632,7 @@ EOF
 }
 
 mode_of() { stat -c %a "$1" 2>/dev/null || echo none; }
-other_humans() {   # login-capable accounts other than iot-manager
+other_humans() {   # login-capable accounts other than iot-admin
   awk -F: -v m="$MGR" '$3>=1000 && $3<65534 && $1!=m && $7!~/(nologin|false)$/ {print $1}' "$(passwd_file)" 2>/dev/null
 }
 HOSTKEY_LINE_RE='^from="127\.0\.0\.1,::1",no-agent-forwarding,no-port-forwarding,no-X11-forwarding ssh-ed25519 [A-Za-z0-9+/]{68}( [^[:space:]]+)?$'
@@ -754,7 +754,7 @@ cmd_apply() {
   fi
   sysrun passwd -l "$MGR"
   local u
-  for u in $(other_humans); do       # the only login account is iot-manager
+  for u in $(other_humans); do       # the only login account is iot-admin
     sysrun usermod --lock --expiredate 1 --shell /usr/sbin/nologin "$u"
     sysrun gpasswd -d "$u" sudo
     # test mode: mirror the shell change in the fake root so check sees it

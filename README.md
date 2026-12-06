@@ -11,13 +11,13 @@ flowchart LR
   subgraph Pi["Raspberry Pi (Greengrass nucleus lite)"]
     FB[iot-firstboot] -.->|first boot only| ENR
     RX["Receiver<br/>rtl_fm | direwolf"] --> UP[Uploader]
-    ST[SecureTunneling] -.-> SSHD["sshd (localhost)<br/>iot-manager"]
+    ST[SecureTunneling] -.-> SSHD["sshd (localhost)<br/>iot-admin"]
     FW[[nftables: inbound dropped<br/>outbound to management station only]]
   end
   subgraph S["Management station"]
     ENR["enrollment<br/>MQTT/TLS :8884"]
     GW["DNS · NTP<br/>TLS pass-through :443/8443/8883"]
-    CTL["iotctl<br/>(iot-management group → iot-manager)"]
+    CTL["iotctl<br/>(iot-management group → iot-fleet)"]
   end
   Pi -->|all traffic| GW
   GW -->|end-to-end TLS, unchanged| AWS[(AWS IoT Core · Greengrass · S3 · CloudWatch)]
@@ -33,8 +33,8 @@ flowchart LR
   - The Pi then receives its certificate, starts Greengrass, and is managed only through tunnels opened from the management station.
 - **The management station is the Pi's only network peer.** The Pi firewall drops all inbound traffic and allows outbound traffic only to the management station. The management station serves the Pi's DNS, NTP and enrollment, and passes TLS through to the allow-listed AWS endpoints Greengrass needs.
   - AWS traffic stays end-to-end TLS between Pi and AWS, so the management station can route it but cannot read or forge it.
-- **One account on the Pi:** `iot-manager`. It is key-only, and its only key is the management station's, accepted only from localhost (that is, through a secure tunnel).
-- **One service account on the management station:** `iot-manager`. It holds every secret and the AWS role. People use it only through `iotctl`; `sudo` restricts that to the `iot-management` group, and every command is audited with the person's account name.
+- **One account on the Pi:** `iot-admin`. It is key-only, and its only key is the management station's, accepted only from localhost (that is, through a secure tunnel).
+- **One service account on the management station:** `iot-fleet`. It holds every secret and the AWS role. People use it only through `iotctl`; `sudo` restricts that to the `iot-management` group, and every command is audited with the person's account name.
 - **Pinned, staged releases:** a release manifest pins all four deployed component versions (Receiver, Uploader, SecureTunneling, SystemLogForwarder). Greengrass nucleus lite itself is installed from its pinned `.deb` in the image, not deployed. It is deployed unchanged to `APRS-Ring0` (canary), verified, then deployed to `APRS-Ring1` (production).
 
 ## The three machines
@@ -71,7 +71,7 @@ aprs-fleet/
 ├── bin/                      # prebuilt localproxy and aws_signing_helper (Ubuntu 24.04 x86-64), installed by station/install.sh
 ├── station/
 │   ├── install.sh            # installs/updates the management station (root)
-│   ├── iotctl                # the administration command (runs as iot-manager)
+│   ├── iotctl                # the administration command (runs as iot-fleet)
 │   ├── renew-certs.sh        # issues and renews the management station's certificates (root; daily timer)
 │   └── station.env.example   # management station configuration template
 ├── ops/                      # what iotctl runs: release, enroll, patch, rotate, retire, tunnel, status ...
@@ -88,4 +88,4 @@ aprs-fleet/
 └── docs/                     # setup, device and application management, testing, AWS references
 ```
 
-On the management station: code in `/opt/iot-fleet` (read-only), state and secrets in `/var/lib/iot-fleet` (iot-manager only), configuration in `/etc/iot-fleet`, CA keys in `/etc/iot-fleet/private` (root only), public identity for Pi images in `/etc/iot-fleet/public` (fetched by the workstation; the station builds no images), audit log in `/var/log/iot-fleet/audit.log`.
+On the management station: code in `/opt/iot-fleet` (read-only), state and secrets in `/var/lib/iot-fleet` (iot-fleet only), configuration in `/etc/iot-fleet`, CA keys in `/etc/iot-fleet/private` (root only), public identity for Pi images in `/etc/iot-fleet/public` (fetched by the workstation; the station builds no images), audit log in `/var/log/iot-fleet/audit.log`.

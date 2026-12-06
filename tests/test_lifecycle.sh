@@ -153,8 +153,8 @@ PY
   echo dummy > "$APRS_STATE_DIR/ssh/id_ed25519"
   cp "$T/new.csr" "$FAKE_SSH_DIR/csr.out"
   run_ok "$REPO/ops/rotate.sh" start "$THING" --confirm "$THING:rotate"
-  grep -q "iot-manager@127.0.0.1 sudo -n /usr/local/sbin/iot-rotate-device csr$" "$FAKE_SSH_LOG"
-  grep -q "iot-manager@127.0.0.1 sudo -n /usr/local/sbin/iot-rotate-device activate$" "$FAKE_SSH_LOG"
+  grep -q "iot-admin@127.0.0.1 sudo -n /usr/local/sbin/iot-rotate-device csr$" "$FAKE_SSH_LOG"
+  grep -q "iot-admin@127.0.0.1 sudo -n /usr/local/sbin/iot-rotate-device activate$" "$FAKE_SSH_LOG"
   cmp -s "$FAKE_SSH_DIR/stdin-activate" "$APRS_STATE_DIR/rotations/$THING/device.pem.crt" || fail "certificate not sent to the Pi"
   assert_aws_count create-certificate-from-csr 1
   assert_aws_count "Key=actor,Value=tester" 1
@@ -185,7 +185,7 @@ patch_env() {  # patch_env <detect-output> [ring] [role]
 RULES
 }
 RPI_OK="os=raspios\nversion_id=12\ncodename=bookworm\narch=aarch64\nkernel=6.6.51\nhostname=$THING\nhost_prep_sha256=0000"
-ssh_verbs() { sed -E 's/.*iot-manager@127\.0\.0\.1 sudo -n \/usr\/local\/sbin\/aprs-patch ?//' "$FAKE_SSH_LOG" | awk '{print $1}' | tr '\n' ' '; }
+ssh_verbs() { sed -E 's/.*iot-admin@127\.0\.0\.1 sudo -n \/usr\/local\/sbin\/aprs-patch ?//' "$FAKE_SSH_LOG" | awk '{print $1}' | tr '\n' ' '; }
 
 test_patch_scan_is_non_mutating_over_verified_tunnel() {
   patch_env "$RPI_OK"
@@ -213,7 +213,7 @@ test_patch_scan_is_non_mutating_over_verified_tunnel() {
 test_patch_scan_refresh_flag_is_forwarded() {
   patch_env "$RPI_OK"
   run_ok "$REPO/ops/patch.sh" scan "$THING" --refresh
-  grep -q 'iot-manager@127.0.0.1 sudo -n /usr/local/sbin/aprs-patch scan --refresh$' "$FAKE_SSH_LOG" || fail "refresh not forwarded: $(cat "$FAKE_SSH_LOG")"
+  grep -q 'iot-admin@127.0.0.1 sudo -n /usr/local/sbin/aprs-patch scan --refresh$' "$FAKE_SSH_LOG" || fail "refresh not forwarded: $(cat "$FAKE_SSH_LOG")"
 }
 
 test_patch_rejects_unsupported_os_and_closes_tunnel() {
@@ -253,7 +253,7 @@ test_patch_production_requires_verified_canary() {
   patch_env "$RPI_OK" APRS-Ring0
   run_ok "$REPO/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
   local sha; sha="$(sha256sum "$REPO/device/host-prep.sh" | cut -c1-64)"
-  grep -q "iot-manager@127.0.0.1 sudo -n /usr/local/sbin/aprs-patch apply $sha libssl3=3.0.15-1~deb12u1 rtl-sdr=2.0.1-1$" "$FAKE_SSH_LOG" || fail "apply args: $(cat "$FAKE_SSH_LOG")"
+  grep -q "iot-admin@127.0.0.1 sudo -n /usr/local/sbin/aprs-patch apply $sha libssl3=3.0.15-1~deb12u1 rtl-sdr=2.0.1-1$" "$FAKE_SSH_LOG" || fail "apply args: $(cat "$FAKE_SSH_LOG")"
   cmp -s "$FAKE_SSH_DIR/stdin-apply" "$REPO/device/host-prep.sh" || fail "host-prep not sent on stdin"
   # verify, then production is allowed for the same plan
   run_ok "$REPO/ops/patch.sh" verify "$THING" "$plan"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pi host baseline (device/host-prep.sh): single iot-manager account, station-only
+# Pi host baseline (device/host-prep.sh): single iot-admin account, station-only
 # firewall, localhost-only sshd, pinned Greengrass nucleus lite, first-boot agent
 # units, the patch helper, and the pi-gen image stage. Fake filesystem root.
 source "$(dirname "$0")/lib.sh"
@@ -24,7 +24,7 @@ EOF
   printf 'STATION_HOST=iot-mgmt.example.net\nSTATION_ENROLL_PORT=8884\n' > "$T/in/station.conf"
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$T/in/ca.key" \
     -subj "/CN=station CA" -days 2 -out "$T/in/station-ca.pem" 2>/dev/null
-  ssh-keygen -q -t ed25519 -N '' -C 'iot-manager@station' -f "$T/in/station-key"
+  ssh-keygen -q -t ed25519 -N '' -C 'iot-fleet@station' -f "$T/in/station-key"
   echo "fake deb" > "$T/in/greengrass/aws-greengrass-lite_2.2.0_arm64.deb"
   cp "$T/in/station-ca.pem" "$T/in/greengrass/AmazonRootCA1.pem"
   cat > "$T/in/greengrass/artifacts.lock" <<EOF
@@ -44,7 +44,7 @@ test_check_is_non_mutating_and_reports_drift() {
   local before; before="$(find "$T/root" | sort)"
   run_fail bash "$HP" check
   assert_contains "$OUT" "station.conf missing"
-  assert_contains "$OUT" "iot-manager authorized_keys missing"
+  assert_contains "$OUT" "iot-admin authorized_keys missing"
   assert_contains "$OUT" "file /etc/iot-fleet/firewall.nft differs or is missing"
   assert_eq "$(find "$T/root" | sort)" "$before" "(check changed the filesystem)"
   assert_eq "$(cat "$APRS_SYSRUN_LOG")" ""
@@ -65,25 +65,25 @@ test_first_apply_requires_station_inputs() {
   run_fail bash "$HP" apply --station-conf "$T/in/station.conf" --station-ca "$T/in/station-ca.pem" \
     --station-key "$T/in/station-key.pub" --greengrass "$T/in/greengrass"
   assert_contains "$OUT" "sha256 mismatch"
-  assert_no_file "$(f /home/iot-manager/.ssh/authorized_keys)"
+  assert_no_file "$(f /home/iot-admin/.ssh/authorized_keys)"
 }
 
 test_apply_builds_single_account_station_only_baseline() {
   host_env
   first_apply
   assert_contains "$OUT" "no drift"
-  # one account: iot-manager, key-only, only the station key, only from localhost
-  local ak; ak="$(f /home/iot-manager/.ssh/authorized_keys)"
+  # one account: iot-admin, key-only, only the station key, only from localhost
+  local ak; ak="$(f /home/iot-admin/.ssh/authorized_keys)"
   assert_eq "$(stat -c %a "$ak")" 600
   assert_eq "$(grep -c . "$ak")" 1
   grep -q '^from="127.0.0.1,::1",no-agent-forwarding,no-port-forwarding,no-X11-forwarding ssh-ed25519 ' "$ak"
-  grep -qx 'useradd --create-home --home-dir /home/iot-manager --shell /bin/bash --comment APRS fleet management iot-manager' "$APRS_SYSRUN_LOG"
-  grep -qx 'passwd -l iot-manager' "$APRS_SYSRUN_LOG"
-  grep -qx 'iot-manager ALL=(ALL) NOPASSWD: ALL' "$(f /etc/sudoers.d/iot-manager)"
-  ! ls "$(f /etc/sudoers.d)" | grep -qv '^iot-manager$' || fail "unexpected sudoers files"
-  # sshd: localhost (tunnel) only, key-only, iot-manager only
+  grep -qx 'useradd --create-home --home-dir /home/iot-admin --shell /bin/bash --comment APRS fleet management iot-admin' "$APRS_SYSRUN_LOG"
+  grep -qx 'passwd -l iot-admin' "$APRS_SYSRUN_LOG"
+  grep -qx 'iot-admin ALL=(ALL) NOPASSWD: ALL' "$(f /etc/sudoers.d/iot-admin)"
+  ! ls "$(f /etc/sudoers.d)" | grep -qv '^iot-admin$' || fail "unexpected sudoers files"
+  # sshd: localhost (tunnel) only, key-only, iot-admin only
   local sd; sd="$(f /etc/ssh/sshd_config.d/10-iot-fleet.conf)"
-  for l in 'ListenAddress 127.0.0.1' 'ListenAddress ::1' 'AllowUsers iot-manager' 'PasswordAuthentication no' 'PermitRootLogin no'; do
+  for l in 'ListenAddress 127.0.0.1' 'ListenAddress ::1' 'AllowUsers iot-admin' 'PasswordAuthentication no' 'PermitRootLogin no'; do
     grep -qx "$l" "$sd" || fail "sshd lacks: $l"
   done
   # firewall: inbound dropped, outbound only to the station set
@@ -114,7 +114,7 @@ test_other_login_accounts_are_locked() {
   host_env
   echo 'pi:x:1000:1000::/home/pi:/bin/bash' >> "$T/root/etc/passwd"
   run_fail bash "$HP" check
-  assert_contains "$OUT" "login-capable account pi (only iot-manager is allowed)"
+  assert_contains "$OUT" "login-capable account pi (only iot-admin is allowed)"
   first_apply
   assert_contains "$OUT" "Locked account 'pi'"
   grep -qx 'usermod --lock --expiredate 1 --shell /usr/sbin/nologin pi' "$APRS_SYSRUN_LOG"
@@ -127,7 +127,7 @@ test_other_login_accounts_are_locked() {
 test_check_flags_extra_or_unrestricted_keys() {
   host_env
   first_apply
-  cat "$T/in/station-key.pub" >> "$(f /home/iot-manager/.ssh/authorized_keys)"
+  cat "$T/in/station-key.pub" >> "$(f /home/iot-admin/.ssh/authorized_keys)"
   run_fail bash "$HP" check
   assert_contains "$OUT" "must hold exactly the station key, localhost-only"
 }
@@ -195,7 +195,7 @@ test_pigen_stage_applies_baseline_and_strips_identity() {
     on_chroot() { sed "s|/root/aprs-build|$ROOTFS_DIR/root/aprs-build|g" | APRS_HOST_ROOT="$ROOTFS_DIR" bash; }
     export -f on_chroot; export ROOTFS_DIR="$R"
     bash ./00-run.sh ) > "$T/stage.out" 2>&1 || fail "stage failed: $(cat "$T/stage.out")"
-  assert_file "$R/home/iot-manager/.ssh/authorized_keys"
+  assert_file "$R/home/iot-admin/.ssh/authorized_keys"
   assert_file "$R/etc/iot-fleet/firewall.nft"
   assert_file "$R/etc/iot-fleet/image-release"
   assert_no_file "$R/etc/ssh/ssh_host_ed25519_key"
@@ -224,7 +224,7 @@ test_pigen_wrapper_uses_bundle_and_pins_ref() {
   local D="$APRS_STATE_DIR/build/image/pi-gen" m; m="$(tail -1 <<<"$OUT")"
   grep -qx "PIGEN_COMMIT=$(git -C "$G" rev-parse HEAD)" "$m"
   grep -qx "HOST_PREP_SHA256=$(sha256sum "$HP" | cut -c1-64)" "$m"
-  grep -qx 'FIRST_USER_NAME="iot-manager"' "$D/config"
+  grep -qx 'FIRST_USER_NAME="iot-admin"' "$D/config"
   grep -qx "PUBKEY_SSH_FIRST_USER=\"$(cut -d' ' -f1,2 "$T/in/station-key.pub")\"" "$D/config"
   ! grep -q '^FIRST_USER_PASS' "$D/config" || fail "image has a password user"
   assert_file "$D/stage2/SKIP_IMAGES"
@@ -232,6 +232,24 @@ test_pigen_wrapper_uses_bundle_and_pins_ref() {
   echo x >> "$B/station.conf"; tar -C "$T/b" -cf "$T/bad.tar" bundle
   PIGEN_REF=v-test PIGEN_URL="$G" run_fail "$W" --bundle "$T/bad.tar" --prepare-only
   assert_contains "$OUT" "checksums do not match"
+}
+
+# The Pi account (iot-admin) and the station service account (iot-fleet) are
+# named in several files; each side must agree, and the two must differ.
+test_account_names_agree() {
+  local pi svc
+  pi="$(sed -n 's/^MGR=//p' "$HP")"
+  [ "$pi" = iot-admin ] || fail "host-prep account: $pi"
+  grep -qx "DEVICE_USER=$pi" "$REPO/lib/tunnel.sh" || fail "tunnel user differs from $pi"
+  grep -qx "FIRST_USER_NAME=\"$pi\"" "$REPO/image/pi-gen/config.template" || fail "image user differs from $pi"
+  svc="$(sed -n 's/^SVC=\([^ ]*\) .*/\1/p' "$REPO/station/install.sh")"
+  [ "$svc" = iot-fleet ] || fail "station account: $svc"
+  grep -q "SVC=$svc\$" "$REPO/station/renew-certs.sh" || fail "renew-certs account differs from $svc"
+  grep -q "IOTCTL_SERVICE_USER:-$svc}" "$REPO/station/iotctl" || fail "iotctl account differs from $svc"
+  grep -qx "User=$svc" "$REPO/lib/stationlib.py" || fail "systemd account differs from $svc"
+  grep -q "ALL=($svc)" "$REPO/lib/stationlib.py" || fail "sudoers account differs from $svc"
+  [ "$pi" != "$svc" ] || fail "Pi and station accounts share a name"
+  ! grep -rnI -q "iot-manage[r]" "$REPO" --exclude-dir=.git || fail "the old account name is still present"
 }
 
 run_tests

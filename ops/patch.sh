@@ -5,7 +5,7 @@
 #
 # Transport: SSH through an AWS IoT secure tunnel (MQTT/TLS via the
 # aws.greengrass.SecureTunneling component). The device host key is pinned at
-# enrollment, and only the station key (held by iot-manager, never by people) can log in.
+# enrollment, and only the station key (held by iot-fleet, never by people) can log in.
 # Each command opens one tunnel and closes it on exit.
 # Patching is separate from Greengrass: a Greengrass rollback never reverts it.
 #

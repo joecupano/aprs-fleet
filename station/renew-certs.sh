@@ -19,7 +19,7 @@
 #   Roles Anywhere      /var/lib/iot-fleet/rolesanywhere/current/{cert,key}.pem, signed
 #   client              by the Roles Anywhere CA, 365 days (CRED_MODE=rolesanywhere).
 #                       A new key every time. The new pair is tried against AWS
-#                       (sts get-caller-identity as iot-manager) before `current` is
+#                       (sts get-caller-identity as iot-fleet) before `current` is
 #                       switched to it in one step; the previous pair is kept.
 # CA keys (root-only): /etc/iot-fleet/private/{station-ca,rolesanywhere-ca}.key
 #
@@ -29,7 +29,7 @@ set -euo pipefail
 umask 077
 ROOT="${STATION_ROOT:-}"              # tests: fake filesystem root
 SKIP_SYSTEM="${APRS_SKIP_SYSTEM:-0}"  # tests: no root, chown, runuser or systemctl
-STATE=/var/lib/iot-fleet ETC=/etc/iot-fleet LOGDIR=/var/log/iot-fleet SVC=iot-manager
+STATE=/var/lib/iot-fleet ETC=/etc/iot-fleet LOGDIR=/var/log/iot-fleet SVC=iot-fleet
 PRIV="$ROOT$ETC/private" MQ="$ROOT$ETC/mqtt" RA="$ROOT$STATE/rolesanywhere"
 RENEW_DAYS="${RENEW_DAYS:-30}" WARN_DAYS="${WARN_DAYS:-21}"
 BROKER_DAYS=825 RA_DAYS=365
@@ -89,7 +89,7 @@ renew_broker() {
 }
 
 # ------------------------------------------------------------------ Roles Anywhere
-ra_try() {   # ra_try <dir>: can iot-manager get AWS credentials with the pair in <dir>?
+ra_try() {   # ra_try <dir>: can iot-fleet get AWS credentials with the pair in <dir>?
   local d="$1" cfg="$ROOT$STATE/.aws/config"
   [ -s "$cfg" ] || return 0                  # AWS not configured yet (RA_* pending)
   sed "s#$STATE/rolesanywhere/current/#$STATE/rolesanywhere/certs/$(basename "$d")/#g" "$cfg" > "$d/aws-config"
