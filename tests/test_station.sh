@@ -16,7 +16,7 @@ test_install_creates_accounts_state_and_configs() {
   station_env
   run_ok "$REPO/station/install.sh" --env "$SENV"
   grep -qx 'groupadd iot-management' "$APRS_SYSRUN_LOG"
-  grep -qx 'useradd --system --home-dir /var/lib/iot-fleet --no-create-home --shell /usr/sbin/nologin --user-group iot-manager' "$APRS_SYSRUN_LOG"
+  grep -qx 'useradd --system --home-dir /var/lib/iot-fleet --no-create-home --shell /usr/sbin/nologin --user-group iot-fleet' "$APRS_SYSRUN_LOG"
   grep -qx 'systemctl enable --now mosquitto.service dnsmasq.service chrony.service iot-enrolld.service' "$APRS_SYSRUN_LOG"
   grep -qx 'systemctl enable --now iot-fleet-renew-certs.timer' "$APRS_SYSRUN_LOG"
   # code installed read-only, tests excluded; state private
@@ -24,7 +24,7 @@ test_install_creates_accounts_state_and_configs() {
   assert_no_file "$(sf /opt/iot-fleet/tests)"
   assert_eq "$(stat -c %a "$(sf /var/lib/iot-fleet)")" 700
   assert_eq "$(stat -c %a "$(sf /var/log/iot-fleet/audit.log)")" 640
-  # CA key root-only, outside iot-manager's state; public CA published
+  # CA key root-only, outside iot-fleet's state; public CA published
   assert_eq "$(stat -c %a "$(sf /etc/iot-fleet/private)")" 700
   assert_eq "$(stat -c %a "$(sf /etc/iot-fleet/private/station-ca.key)")" 600
   assert_no_file "$(sf /var/lib/iot-fleet/ca)"
@@ -33,13 +33,13 @@ test_install_creates_accounts_state_and_configs() {
   openssl x509 -in "$(sf /etc/iot-fleet/mqtt/server.crt)" -noout -ext subjectAltName | grep -q 'DNS:iot-mgmt.example.net'
   grep -q '^iot-enrolld:\$7\$101\$' "$(sf /etc/iot-fleet/mqtt/passwd)"
   ! grep -q "$(cat "$(sf /var/lib/iot-fleet/mqtt/enrolld.secret)")" "$(sf /etc/iot-fleet/mqtt/passwd)" || fail "secret in password file"
-  # sudo: the group may run only iotctl, as iot-manager
-  grep -qx '%iot-management ALL=(iot-manager) /opt/iot-fleet/station/iotctl' "$(sf /etc/sudoers.d/iot-fleet)"
-  grep -qx 'iot-manager ALL=(root) NOPASSWD: /usr/bin/systemctl reload mosquitto.service' "$(sf /etc/sudoers.d/iot-fleet)"
-  grep -qx 'iot-manager ALL=(root) NOPASSWD: /opt/iot-fleet/station/renew-certs.sh renew, /opt/iot-fleet/station/renew-certs.sh renew --force' "$(sf /etc/sudoers.d/iot-fleet)"
+  # sudo: the group may run only iotctl, as iot-fleet
+  grep -qx '%iot-management ALL=(iot-fleet) /opt/iot-fleet/station/iotctl' "$(sf /etc/sudoers.d/iot-fleet)"
+  grep -qx 'iot-fleet ALL=(root) NOPASSWD: /usr/bin/systemctl reload mosquitto.service' "$(sf /etc/sudoers.d/iot-fleet)"
+  grep -qx 'iot-fleet ALL=(root) NOPASSWD: /opt/iot-fleet/station/renew-certs.sh renew, /opt/iot-fleet/station/renew-certs.sh renew --force' "$(sf /etc/sudoers.d/iot-fleet)"
   grep -qx 'ExecStart=/opt/iot-fleet/station/renew-certs.sh renew' "$(sf /etc/systemd/system/iot-fleet-renew-certs.service)"
   grep -qx 'OnCalendar=daily' "$(sf /etc/systemd/system/iot-fleet-renew-certs.timer)"
-  grep -q 'exec sudo -u iot-manager /opt/iot-fleet/station/iotctl' "$(sf /usr/local/bin/iotctl)"
+  grep -q 'exec sudo -u iot-fleet /opt/iot-fleet/station/iotctl' "$(sf /usr/local/bin/iotctl)"
   # AWS: instance profile, no keys
   ! grep -qi 'aws_access_key_id\|aws_secret' "$(sf /var/lib/iot-fleet/.aws/config)" || fail "keys in aws config"
   grep -q 'include /etc/nginx/streams-enabled/\*.conf;' "$(sf /etc/nginx/nginx.conf)"
@@ -122,7 +122,7 @@ case "$*" in
 esac
 EOF
   printf '#!/bin/sh\nexit 0\n' > "$T/bin/logger"; chmod +x "$T/bin/"*
-  export FAKE_SVC_USER=iot-manager IOTCTL_SERVICE_USER=iot-manager IOTCTL_FLEET="$REPO" IOTCTL_STATE="$T/istate" \
+  export FAKE_SVC_USER=iot-fleet IOTCTL_SERVICE_USER=iot-fleet IOTCTL_FLEET="$REPO" IOTCTL_STATE="$T/istate" \
     IOTCTL_ENV="$SENV" IOTCTL_AUDIT_LOG="$T/audit.log" IOTCTL_TEST_PATH="$T/bin:$REPO/tests/fakes"
   export PATH="$T/bin:$PATH"; : > "$T/audit.log"
 }

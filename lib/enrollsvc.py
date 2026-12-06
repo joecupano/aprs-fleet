@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Station enrollment service: one-time tokens, approval queue, MQTT listener.
 
-Runs as the station service account (iot-manager); people reach it only
+Runs as the station service account (iot-fleet); people reach it only
 through `iotctl token ...` and `iotctl enroll ...`.
 
 Flow

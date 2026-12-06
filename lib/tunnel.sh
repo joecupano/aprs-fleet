@@ -7,7 +7,7 @@
 # Trust chain for every connection:
 #   - AWS IoT secure tunnel, opened by an authenticated operator, bound to one thing
 #   - the device's SSH host key, pinned at enrollment (known_hosts, HostKeyAlias=<thing>)
-#   - the station's iot-manager key: the only key the Pi accepts, only from
+#   - the station's iot-fleet key: the only key the Pi accepts, only from
 #     localhost (the tunnel). People never hold it; iotctl uses it for them.
 #
 # Source and require lib/common.sh first. Workstation needs `localproxy`
@@ -15,7 +15,7 @@
 # APRS_LOCALPROXY to its path.
 
 TUNNEL_MINUTES="${TUNNEL_MINUTES:-30}"
-DEVICE_USER=iot-manager
+DEVICE_USER=iot-admin
 
 ssh_dir()          { state_dir ssh; }
 device_key_path()  { printf '%s/id_ed25519' "$(ssh_dir)"; }
@@ -108,7 +108,7 @@ ssh_opts() {
 }
 
 # tunnel_exec <helper> <args...>  runs one root helper on the device as
-# iot-manager with sudo. Only these helpers may be run this way:
+# iot-admin with sudo. Only these helpers may be run this way:
 #   aprs-patch (patch workflow), iot-rotate-device (certificate rotation)
 # Arguments are validated so the remote shell receives plain words only.
 # Remote stdin is the file named by TUNNEL_INPUT (default /dev/null).
@@ -135,7 +135,7 @@ tunnel_exec() {
 }
 tunnel_ops() { tunnel_exec aprs-patch "$@"; }
 
-# Interactive admin session as iot-manager. The station key is used on the
+# Interactive admin session as iot-admin. The station key is used on the
 # person's behalf; no agent or port forwarding, no escape character.
 tunnel_shell() {
   local opts; mapfile -t opts < <(ssh_opts)

@@ -160,7 +160,7 @@ Every connection in the fleet starts with one side proving its identity to the o
 | Management station (EC2) | AWS | the EC2 instance profile: AWS hands the instance temporary credentials through its metadata service (IMDSv2) | `APRSFleetStationRole` | step 8 (`ec2`) |
 | Management station (on-premises VM) | AWS | its own certificate, signed by its own Roles Anywhere CA; AWS trusts that CA as a trust anchor | `APRSFleetStationRole` | the CA in S5; the trust anchor in step 8 (`rolesanywhere`), run in S6 |
 | Management station | Pis, during enrollment | its MQTT server certificate, signed by the *station CA*. Pis trust that CA because it is built into the image | — | S5; the image in [DEVICE-SETUP.md](DEVICE-SETUP.md) |
-| Management station | Pis, for SSH | the `iot-manager` SSH key, whose public half is built into the image | — | S5; the image in [DEVICE-SETUP.md](DEVICE-SETUP.md) |
+| Management station | Pis, for SSH | the `iot-fleet` SSH key, whose public half is built into the image | — | S5; the image in [DEVICE-SETUP.md](DEVICE-SETUP.md) |
 | Pi | management station, during enrollment | its one-time enrollment token | — | [DEVICE-SETUP.md](DEVICE-SETUP.md) |
 | Pi | AWS | its device certificate, issued by AWS IoT from the Pi's CSR when an administrator approves it | the IoT policy `APRSCoreDevicePolicy`, and `GreengrassV2TokenExchangeRole` through the role alias (1-hour credentials) | steps 5 and 6; the certificate in [DEVICE-SETUP.md](DEVICE-SETUP.md) |
 | AWS | Pi | AWS's own server certificates. The Pi trusts Amazon Root CA 1, built into the image | — | the image |
@@ -171,12 +171,12 @@ The station CA and the Roles Anywhere CA are two separate CAs, both on the manag
 
 | Identity | Where | Holds | Used for |
 |---|---|---|---|
-| Person (for example `alice`) | management station, own account | nothing secret | `iotctl` through `sudo -u iot-manager`; every command is logged with the name |
-| `iot-manager` (management station service account) | `/var/lib/iot-fleet` (0700) | device SSH key, broker login, Roles Anywhere client key (if used), enrollment state | all AWS calls (short-lived role credentials) and all device sessions |
+| Person (for example `alice`) | management station, own account | nothing secret | `iotctl` through `sudo -u iot-fleet`; every command is logged with the name |
+| `iot-fleet` (management station service account) | `/var/lib/iot-fleet` (0700) | device SSH key, broker login, Roles Anywhere client key (if used), enrollment state | all AWS calls (short-lived role credentials) and all device sessions |
 | root (management station) | `/etc/iot-fleet/private` (0700) | the station CA key and the Roles Anywhere CA key | signing the management station's own certificates, daily if due ([certificate renewal](DEVICE-MANAGEMENT.md#certificates-on-the-management-station)) |
 | `APRSFleetStationRole` | AWS IAM | — | least-privilege fleet operations (`build/policies/station.json`) |
 | Device certificate | Pi `/etc/greengrass/device.key` | private key generated on the Pi | AWS IoT Core, Greengrass, the device role (own S3 prefix) |
-| `iot-manager` (Pi) | Pi | the management station's public key only | SSH from localhost (secure tunnel), `sudo` |
+| `iot-admin` (Pi) | Pi | the management station's public key only | SSH from localhost (secure tunnel), `sudo` |
 | Enrollment token | SD card boot partition, then Pi private state | one-time secret; the management station keeps only hashes | the first MQTT/TLS login to the management station |
 
 #### Security notes
@@ -215,8 +215,8 @@ The station CA and the Roles Anywhere CA are two separate CAs, both on the manag
 
 **Accounts**
 
-- **On the Pi,** `iot-manager` is the only login account: key-only, the management station's key only, and from localhost only, which means only through a secure tunnel. The baseline locks every other login-capable account and reports a new one as drift.
-- **On the management station,** people log in with their own accounts, and membership of the `iot-management` group lets them run `iotctl`. Every operational secret belongs to the `iot-manager` service account (`/var/lib/iot-fleet`, mode 0700). The two CA keys, which can create new identities, are root-only (`/etc/iot-fleet/private`).
+- **On the Pi,** `iot-admin` is the only login account: key-only, the management station's key only, and from localhost only, which means only through a secure tunnel. The baseline locks every other login-capable account and reports a new one as drift.
+- **On the management station,** people log in with their own accounts, and membership of the `iot-management` group lets them run `iotctl`. Every operational secret belongs to the `iot-fleet` service account (`/var/lib/iot-fleet`, mode 0700). The two CA keys, which can create new identities, are root-only (`/etc/iot-fleet/private`).
 
 **Software on the Pi**
 
@@ -501,7 +501,7 @@ Step 8 was deferred until now because it needs the CA that S5 created. Only the 
    ```bash
    sudo station/install.sh --env station.env
    ```
-   This run writes the AWS configuration for the `iot-manager` service account and finishes without the warning.
+   This run writes the AWS configuration for the `iot-fleet` service account and finishes without the warning.
 
 ### S7. Add administrators and record the IoT endpoints (management station)
 

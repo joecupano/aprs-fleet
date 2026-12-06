@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # iotctl: the only way people administer the fleet. Run as /usr/local/bin/iotctl,
-# which executes this as the iot-manager service account through sudo. Only
+# which executes this as the iot-fleet service account through sudo. Only
 # members of the iot-management group may do that (sudoers); every command is
 # written to /var/log/iot-fleet/audit.log and syslog with the person's account.
 #
@@ -25,7 +25,7 @@ FLEET="${IOTCTL_FLEET:-$(cd "$(dirname "$0")/.." && pwd)}"
 STATE="${IOTCTL_STATE:-/var/lib/iot-fleet}"
 ENVF="${IOTCTL_ENV:-/etc/iot-fleet/station.env}"
 AUDIT="${IOTCTL_AUDIT_LOG:-/var/log/iot-fleet/audit.log}"
-SVC_USER="${IOTCTL_SERVICE_USER:-iot-manager}"
+SVC_USER="${IOTCTL_SERVICE_USER:-iot-fleet}"
 GROUP=iot-management
 
 die() { echo "iotctl: $*" >&2; exit 1; }

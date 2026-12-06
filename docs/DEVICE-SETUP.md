@@ -4,7 +4,7 @@ This document walks you through turning a Raspberry Pi into an enrolled fleet re
 
 You build the image once per management station, and again when the Pi baseline or Greengrass changes. You repeat the per-card steps for every new Pi.
 
-**Images are built entirely on the administrator workstation.** The management station builds nothing and runs no image commands. It only publishes its *public* identity, which every image must contain so that Pis can recognise the station: the station CA certificate, the `iot-manager` SSH public key and its address. `station/install.sh` writes these to `/etc/iot-fleet/public/` (readable by anyone, no secrets), and the workstation copies them with `scp`. The image scripts refuse to run on the management station.
+**Images are built entirely on the administrator workstation.** The management station builds nothing and runs no image commands. It only publishes its *public* identity, which every image must contain so that Pis can recognise the station: the station CA certificate, the `iot-fleet` SSH public key and its address. `station/install.sh` writes these to `/etc/iot-fleet/public/` (readable by anyone, no secrets), and the workstation copies them with `scp`. The image scripts refuse to run on the management station.
 
 ## What you need
 
@@ -71,7 +71,7 @@ Build the image from the bundle one of two ways. Both apply the same bundle, so 
        --station-key station-key.pub --greengrass greengrass \
      && rm -f /etc/ssh/ssh_host_* && truncate -s0 /etc/machine-id && poweroff'
    ```
-   - `host-prep.sh apply` creates `iot-manager`, installs the firewall and Greengrass nucleus lite, and enables first-boot enrollment. It also **locks and expires every other login account, including the one Raspberry Pi Imager created, and removes it from `sudo`**. From then on your account can't use `sudo` or log in again, which is why the cleanup has to run in the same command.
+   - `host-prep.sh apply` creates `iot-admin`, installs the firewall and Greengrass nucleus lite, and enables first-boot enrollment. It also **locks and expires every other login account, including the one Raspberry Pi Imager created, and removes it from `sudo`**. From then on your account can't use `sudo` or log in again, which is why the cleanup has to run in the same command.
    - Your SSH session drops when the Pi powers off. Don't boot the card again, or it gets a new identity and you have to rebuild it.
    - If `apply` fails partway, your account may already be locked. Reflash the build card and start again.
 3. **Workstation:** put the build Pi's card in the reader and copy it to an image file. Raspberry Pi Imager can write cards but can't read them, so use `dd`:
@@ -92,7 +92,7 @@ PIGEN_REF=<pi-gen tag or commit> image/build-pi-gen.sh --bundle aprs-image-bundl
 ```
 
 - **Version:** the pi-gen ref is required and has no default. For 64-bit images, use a release from pi-gen's arm64 line.
-- **Accounts:** `iot-manager` is the image's only user. It has no password (`FIRST_USER_PASS` unset, `PUBKEY_ONLY_SSH=1`), and its only key is the management station's.
+- **Accounts:** `iot-admin` is the image's only user. It has no password (`FIRST_USER_PASS` unset, `PUBKEY_ONLY_SSH=1`), and its only key is the management station's.
 - **Records:** the build writes `build/image/<image>.manifest` and `/etc/iot-fleet/image-release` with the pi-gen commit, the `host-prep.sh` SHA-256 and the bundle checksum.
 - **Reproducibility:** packages come from the live archives at build time. Point `APT_PROXY` at a snapshot mirror for bit-for-bit reproducibility.
 
@@ -100,7 +100,7 @@ An rpi-image-gen build works the same way: run `host-prep.sh apply --image …` 
 
 #### What the image contains
 
-- A single account, `iot-manager`, which accepts only the management station's SSH key, and only from localhost (through a secure tunnel).
+- A single account, `iot-admin`, which accepts only the management station's SSH key, and only from localhost (through a secure tunnel).
 - A firewall that drops all inbound traffic and allows outbound traffic only to the management station.
 - Greengrass nucleus lite, from the pinned `.deb`.
 - Two trust anchors: the station CA (for enrollment) and Amazon Root CA 1 (for AWS).

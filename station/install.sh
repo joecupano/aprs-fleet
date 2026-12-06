@@ -5,9 +5,9 @@
 #
 # Creates
 #   group   iot-management   people allowed to administer the fleet
-#   user    iot-manager      service account; owns every secret; no login
+#   user    iot-fleet      service account; owns every secret; no login
 #   /opt/iot-fleet           this tooling, root-owned, read-only to everyone else
-#   /var/lib/iot-fleet       state + secrets (iot-manager, 0700): device SSH key,
+#   /var/lib/iot-fleet       state + secrets (iot-fleet, 0700): device SSH key,
 #                            Roles Anywhere client key, enrollment tokens/queue, releases ...
 #   /var/log/iot-fleet/audit.log   per-person audit trail (iotctl)
 #   /etc/iot-fleet           station.env, MQTT broker files, station-ca.pem and
@@ -16,10 +16,10 @@
 #                            station-ca.pem, station-key.pub, station.conf,
 #                            host-prep.sha256 (fetched by workstation/image.sh)
 #   /etc/iot-fleet/private   the two CA keys (root only, 0700)
-#   /usr/local/bin/iotctl    what people run: sudo -u iot-manager .../iotctl
+#   /usr/local/bin/iotctl    what people run: sudo -u iot-fleet .../iotctl
 # Configures mosquitto (enrollment, MQTT/TLS), nginx stream (TLS pass-through
 # to AWS for the Pis), dnsmasq (DNS for the Pis), chrony (NTP for the Pis),
-# iot-enrolld, and AWS credentials for iot-manager: EC2 instance profile or
+# iot-enrolld, and AWS credentials for iot-fleet: EC2 instance profile or
 # IAM Roles Anywhere. No AWS access keys are stored, ever.
 #
 # Certificates are issued and renewed by station/renew-certs.sh, here and daily by
@@ -33,7 +33,7 @@ SRC="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="${STATION_ROOT:-}"              # tests: fake filesystem root
 SKIP_SYSTEM="${APRS_SKIP_SYSTEM:-0}"  # tests: log system commands instead of running them
 FLEET=/opt/iot-fleet STATE=/var/lib/iot-fleet ETC=/etc/iot-fleet LOGDIR=/var/log/iot-fleet
-SVC=iot-manager GROUP=iot-management
+SVC=iot-fleet GROUP=iot-management
 die() { echo "ERROR: $*" >&2; exit 1; }
 log() { echo "==> $*" >&2; }
 warn() { echo "WARNING: $*" >&2; }
@@ -100,12 +100,12 @@ install -m 0640 "$envfile" "$ROOT$ETC/station.env"
 own -R "$SVC:$SVC" "$ROOT$STATE"; own "$SVC:$GROUP" "$ROOT$LOGDIR" "$ROOT$LOGDIR/audit.log"
 own "root:$SVC" "$ROOT$ETC/station.env"; own "$SVC:mosquitto" "$ROOT$ETC/mqtt"
 
-# ---- CA keys: root only. iot-manager never reads them; renew-certs.sh (root) signs.
+# ---- CA keys: root only. iot-fleet never reads them; renew-certs.sh (root) signs.
 PRIV="$ROOT$ETC/private" RA="$ROOT$STATE/rolesanywhere"
 no_link() { local p; for p in "$@"; do [ ! -L "$p" ] || die "$p is a symbolic link; refusing to continue"; done; }
 no_link "$PRIV" "$ROOT$STATE/ca" "$ROOT$STATE/ca/ca.key" "$RA" "$RA/ca.key" "$RA/cert.pem" "$RA/key.pem" "$RA/certs"
 install -d -m 0700 "$PRIV"; own root:root "$PRIV"
-# Migrate an older install, which kept the CA keys in iot-manager's state directory.
+# Migrate an older install, which kept the CA keys in iot-fleet's state directory.
 if [ -s "$ROOT$STATE/ca/ca.key" ] && [ ! -e "$PRIV/station-ca.key" ]; then
   install -m 0644 "$ROOT$STATE/ca/ca.pem" "$ROOT$ETC/station-ca.pem"
   mv "$ROOT$STATE/ca/ca.key" "$PRIV/station-ca.key"
@@ -135,8 +135,8 @@ if [ ! -s "$PRIV/station-ca.key" ]; then
 fi
 chmod 0600 "$PRIV/station-ca.key"; chmod 0644 "$ROOT$ETC/station-ca.pem"; own root:root "$PRIV/station-ca.key"
 
-# ---- device access key (iot-manager on every Pi trusts only this key)
-[ -s "$ROOT$STATE/ssh/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C "iot-manager@station" -f "$ROOT$STATE/ssh/id_ed25519"
+# ---- device access key (iot-admin on every Pi trusts only this key)
+[ -s "$ROOT$STATE/ssh/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C "iot-fleet@station" -f "$ROOT$STATE/ssh/id_ed25519"
 
 # ---- broker login for iot-enrolld (hash only in the password file)
 if [ ! -s "$ROOT$STATE/mqtt/enrolld.secret" ]; then
@@ -217,7 +217,7 @@ if [ -f "$nginx_conf" ] && ! grep -q 'streams-enabled' "$nginx_conf"; then
 fi
 cat > "$ROOT/usr/local/bin/iotctl" <<EOF
 #!/bin/sh
-# IoT fleet administration. Runs as the iot-manager service account; every
+# IoT fleet administration. Runs as the iot-fleet service account; every
 # command is logged with your account name. Requires membership in $GROUP.
 exec sudo -u $SVC $FLEET/station/iotctl "\$@"
 EOF

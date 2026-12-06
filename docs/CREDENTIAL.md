@@ -20,7 +20,7 @@ flowchart LR
   subgraph Station["Management station"]
     SCA["Station CA<br/>(root only)"] -->|signs| BRK["Broker cert<br/>serverAuth, 825 d"]
     RCA["Roles Anywhere CA<br/>(root only)"] -->|signs| RAC["RA client cert<br/>clientAuth, 365 d"]
-    SSHK["iot-manager SSH key<br/>ed25519"]
+    SSHK["iot-fleet SSH key<br/>ed25519"]
   end
   subgraph Pi["Raspberry Pi"]
     DK["Device key<br/>EC P-256, made on the Pi"]
@@ -46,7 +46,7 @@ flowchart LR
 | Station CA certificate | each Pi, `/etc/iot-fleet/station-ca.pem` | built into the image from the station's `/etc/iot-fleet/public/` ([DEVICE-SETUP.md](DEVICE-SETUP.md#build-the-image)) | `workstation/image.sh bundle` checks it is a single PEM certificate. Image builders should compare the fingerprint `bundle` prints with the station's |
 | Amazon Root CA 1 | each Pi, Greengrass `rootCaPath` | downloaded when Greengrass is pinned | SHA-256 fingerprint hard-coded in `workstation/image.sh`, file hash recorded in `artifacts.lock`, re-checked by `host-prep.sh check` |
 | Roles Anywhere CA certificate | AWS, trust anchor `aprs-fleet-station` | `8_create_station-role.sh rolesanywhere ca.pem` | the script checks it is a CA certificate. `install.sh` and step 8 both print its SHA-256 fingerprint so you can compare them |
-| Station SSH public key | each Pi, `~iot-manager/.ssh/authorized_keys` | built into the image | exactly one line, `from="127.0.0.1,::1"` plus no-forwarding options, enforced by `host-prep.sh check` |
+| Station SSH public key | each Pi, `~iot-admin/.ssh/authorized_keys` | built into the image | exactly one line, `from="127.0.0.1,::1"` plus no-forwarding options, enforced by `host-prep.sh check` |
 | Pi SSH host keys | station, `/var/lib/iot-fleet/ssh/known_hosts` with `HostKeyAlias=<thing>` | taken from the enrollment request when the Pi is approved | `StrictHostKeyChecking=yes` and a fixed `UserKnownHostsFile`; no trust on first use |
 
 ## Credential inventory
@@ -56,9 +56,9 @@ flowchart LR
 | Station CA | EC P-256 | self | 10 years | `basicConstraints=critical,CA:TRUE`, SKI/AKI (OpenSSL `v3_ca` defaults; no `keyUsage`, no `pathlen`) | `/etc/iot-fleet/private/station-ca.key`, root, 0600 |
 | Enrollment broker | EC P-256, new key each renewal | Station CA | 825 days | SAN = `STATION_HOST` (DNS or IP) + `STATION_PI_IP`; `extendedKeyUsage=serverAuth`; `basicConstraints=CA:FALSE`; random 128-bit serial | `/etc/iot-fleet/mqtt/server.key`, `root:mosquitto` 0640 |
 | Roles Anywhere CA | EC P-256 | self | 10 years | `basicConstraints=critical,CA:TRUE`; `keyUsage=critical,keyCertSign,cRLSign` | `/etc/iot-fleet/private/rolesanywhere-ca.key`, root, 0600 |
-| Roles Anywhere client | EC P-256, new key each renewal | Roles Anywhere CA | 365 days | `basicConstraints=critical,CA:FALSE`; `keyUsage=critical,digitalSignature`; `extendedKeyUsage=clientAuth`; random 128-bit serial | `/var/lib/iot-fleet/rolesanywhere/current/key.pem`, `iot-manager` 0600 |
+| Roles Anywhere client | EC P-256, new key each renewal | Roles Anywhere CA | 365 days | `basicConstraints=critical,CA:FALSE`; `keyUsage=critical,digitalSignature`; `extendedKeyUsage=clientAuth`; random 128-bit serial | `/var/lib/iot-fleet/rolesanywhere/current/key.pem`, `iot-fleet` 0600 |
 | Device certificate | EC P-256, generated on the Pi | AWS IoT (`CreateCertificateFromCsr`) | set by AWS IoT; `iotctl rotate inventory` reports `notAfter` | as issued by AWS IoT; CSR subject `CN=<thing>` | Pi, `/etc/greengrass/device.key`, 0600 |
-| Station SSH key | ed25519 | — | no expiry | — | `/var/lib/iot-fleet/ssh/id_ed25519`, `iot-manager` |
+| Station SSH key | ed25519 | — | no expiry | — | `/var/lib/iot-fleet/ssh/id_ed25519`, `iot-fleet` |
 | Pi SSH host key | ed25519, generated on the Pi | — | no expiry | — | Pi, `/etc/ssh/ssh_host_ed25519_key` |
 
 In `CRED_MODE=ec2` there is no Roles Anywhere CA or client certificate. The station gets role credentials from the instance profile through IMDSv2.
@@ -103,7 +103,7 @@ The Pi's device key is created on the Pi. The station's job is to decide, with a
 | Station CA | first `install.sh` | not renewed within its 10 years. Replacing it means building new images; enrolled Pis don't use it ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#management-station-key-or-ca-change)) | rebuild images and stop using the old ones. `install.sh` refuses to create a new CA if the key is lost but the certificate exists |
 | Broker certificate | `install.sh` | **automatic**: the daily root timer renews it with a new key when fewer than 30 days remain, or when the SAN would change; then mosquitto restarts | no CRL; Pis trust the CA, not the leaf |
 | Roles Anywhere CA | first `install.sh` (`rolesanywhere`) | not renewed within its 10 years | disable or replace the trust anchor in AWS (step 8) |
-| Roles Anywhere client | `install.sh` | **automatic**: a new key and certificate when fewer than 30 days remain. The new pair is tested against AWS (`sts get-caller-identity` as `iot-manager`) before an atomic switch of `current`. The previous pair is kept for rollback | no CRL configured; withdraw by disabling the trust anchor or the profile |
+| Roles Anywhere client | `install.sh` | **automatic**: a new key and certificate when fewer than 30 days remain. The new pair is tested against AWS (`sts get-caller-identity` as `iot-fleet`) before an atomic switch of `current`. The previous pair is kept for rollback | no CRL configured; withdraw by disabling the trust anchor or the profile |
 | Device certificate | enrollment approval | `iotctl rotate`: new key on the Pi, new certificate, overlap while both are ACTIVE, automatic restore on the Pi if Greengrass doesn't reconnect, then `finalize` sets the old certificate INACTIVE (reversible) and shreds the old key. The new CSR must not reuse the current key | `iotctl rotate revoke` sets it **REVOKED** (irreversible); `iotctl retire` revokes and unbinds everything |
 | Station SSH key | first `install.sh` | manual two-step baseline change through `iotctl patch` ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#management-station-key-or-ca-change)) | remove it from the baseline |
 | Pi host key | first boot | regenerated only by reflashing | unpinned by `iotctl retire` |
@@ -112,7 +112,7 @@ All station renewals and failures are written to `/var/log/iot-fleet/audit.log` 
 
 ## Key custody
 
-- **Online CA keys, separated by Unix permissions.** Both station CA keys live on the station in `/etc/iot-fleet/private` (root, 0700). The `iot-manager` service account, which runs every `iotctl` command and holds all other secrets, **cannot read them**. Signing happens only in `renew-certs.sh`, as root, through the timer or one exact sudo rule.
+- **Online CA keys, separated by Unix permissions.** Both station CA keys live on the station in `/etc/iot-fleet/private` (root, 0700). The `iot-fleet` service account, which runs every `iotctl` command and holds all other secrets, **cannot read them**. Signing happens only in `renew-certs.sh`, as root, through the timer or one exact sudo rule.
 - **No HSM or TPM.** Keys are software keys on disk. Back up `/etc/iot-fleet/private` encrypted ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#backup-and-recovery)). Without the station CA key, new images can't match the existing CA; without the Roles Anywhere CA key, AWS trust has to be set up again.
 - **Device keys never leave the Pi**, including during rotation: the pending key stays in `/var/lib/iot-fleet-device/rotation/` (0700) until it is activated or destroyed.
 - **People hold no keys.** Administrators act through `iotctl`. People's AWS access is short-lived Identity Center sessions with MFA. After the setup, nobody keeps `AdministratorAccess` on the fleet account: it's granted only through approved, time-limited TEAM requests. Operators get `APRSFleetReadOnly`, and a small group gets `APRSFleetBreakGlass`, which can only stop things. Assignment changes, Organization policy changes, elevated sessions and root activity send alert emails ([FIRST-TIME-SETUP.md, Part 4](FIRST-TIME-SETUP.md#part-4-lock-down-administrator-access)).

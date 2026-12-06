@@ -10,7 +10,7 @@
 #   PIGEN_REF       required: an explicit pi-gen tag or commit (arm64 line for 64-bit)
 #   PIGEN_URL       pi-gen repository (default https://github.com/RPi-Distro/pi-gen.git)
 #   --bundle        image bundle: host-prep.sh, station.conf, station CA,
-#                   station iot-manager public key, pinned Greengrass nucleus lite
+#                   station iot-fleet public key, pinned Greengrass nucleus lite
 #   --prepare-only  set up checkout, stage and config, write the manifest; no build
 #
 # The image contains no secret and no per-device identity. After flashing each

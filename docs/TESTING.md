@@ -56,8 +56,8 @@ Run this only when an AWS sandbox account, a sandbox management station and two 
 | 6 | **Management station gateway:** from outside `PI_NETWORKS`, connect to management station 443/8883/53 | Refused. From a Pi network, a non-allow-listed SNI is closed |
 | 7 | Deploy r1 to Ring0 and run `verify-canary r1 <A>` | Passes, with all four components running. CloudWatch logs and an S3 object for A exist |
 | 8 | **Cross-device:** with A's certificate, subscribe to `$aws/things/<B>/tunnels/notify` and publish `$aws/things/<B>/jobs/x`. With A's TES credentials, write `aprs/thing=<B>/x` and the artifact bucket | All denied |
-| 9 | `iotctl tunnel ssh <A>`: `id`, `sudo -n true`, try `ssh-add -l`, try `~C` | Session as `iot-manager` with working sudo. No agent, no escape. Audit shows `actor=alice` and the tunnel is tagged `actor=alice` |
-| 10 | On A, `getent passwd` shells; try password SSH to A from the LAN | Only `iot-manager` is login-capable. LAN SSH is refused (firewall and localhost-only sshd) |
+| 9 | `iotctl tunnel ssh <A>`: `id`, `sudo -n true`, try `ssh-add -l`, try `~C` | Session as `iot-admin` with working sudo. No agent, no escape. Audit shows `actor=alice` and the tunnel is tagged `actor=alice` |
+| 10 | On A, `getent passwd` shells; try password SSH to A from the LAN | Only `iot-admin` is login-capable. LAN SSH is refused (firewall and localhost-only sshd) |
 | 11 | **Failed rollout:** release r2 with a Receiver whose `Run` exits 1, deploy to Ring0 | Rolls back. `verify-canary r2` fails, so Ring1 promotion is refused |
 | 12 | Redeploy r1 to Ring0 | Both back on r1 |
 | 13 | **Patch A:** `detect`, `scan`, `apply`, `reboot`, `verify` | `scan` changes nothing. After reboot the firewall is reloaded, the tunnel works, Greengrass is HEALTHY and uploads resume |
@@ -98,7 +98,7 @@ These are implemented to the documentation available, but only a sandbox can pro
    - the `pattern` ACLs isolate tokens from each other
 5. **IoT policy variables:** `${iot:Connection.Thing.ThingName}` resolves for all of the nucleus's connections with the `EXCLUSIVE_THING` association. `${credentials-iot:ThingName}` is present in token-service credentials.
 6. **Management station role:** the `iot:TunnelDestinationService` condition on `iot:OpenTunnel`, and the resource ARN formats in `station.json` for Greengrass deployments and core devices, are accepted by IAM.
-7. **pi-gen:** `FIRST_USER_NAME=iot-manager` with `PUBKEY_ONLY_SSH`, and no `FIRST_USER_PASS`, behaves as expected at the chosen `PIGEN_REF`. `host-prep.sh apply --image` passes its final check in the chroot.
+7. **pi-gen:** `FIRST_USER_NAME=iot-admin` with `PUBKEY_ONLY_SSH`, and no `FIRST_USER_PASS`, behaves as expected at the chosen `PIGEN_REF`. `host-prep.sh apply --image` passes its final check in the chroot.
 8. **Access controls (`org/setup-org.sh`, step 9, TEAM):**
    - the organization trail covers the fleet account for EventBridge: a member account's EventBridge receives `AWS API Call via CloudTrail` events with only the organization trail logging, and `describe-trails` in the member lists it with `IsOrganizationTrail` true (step 9 relies on both)
    - `create-trail --is-organization-trail` works after `enable-aws-service-access` for CloudTrail, with the bucket policy's `AWSLogs/<org id>/` prefix

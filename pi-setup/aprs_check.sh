@@ -1,6 +1,6 @@
 #!/bin/bash
 # Checks to run ON THE PI, in a session opened from the station with:
-#   iotctl tunnel ssh <thing>        (you are iot-manager; sudo works without a password)
+#   iotctl tunnel ssh <thing>        (you are iot-admin; sudo works without a password)
 sudo systemctl status iot-firstboot greengrass-lite.target --no-pager   # enrollment / Greengrass state
 sudo journalctl -u iot-firstboot -n 30 --no-pager                      # first-boot enrollment log
 sudo journalctl -u 'ggl.*' --since -30min --no-pager | tail -50        # Greengrass nucleus lite + components
