@@ -37,7 +37,7 @@ iotctl data   aprs-pi-1a2b3c4d                 # S3 objects and today's CSV
 iotctl tunnel ssh aprs-pi-1a2b3c4d             # opens a secure tunnel and an SSH session as iot-admin
 ```
 
-The Pi accepts SSH only from localhost, so the only way in is through an AWS IoT secure tunnel opened by the management station. The session checks the Pi's host key, pinned at enrollment. `iot-admin` has `sudo`. `pi-setup/aprs_check.sh` holds checks you can run in the session.
+The Pi accepts SSH only from localhost, so the only way in is through an AWS IoT secure tunnel opened by the management station. The session checks the Pi's host key, pinned at enrollment. `iot-admin` has `sudo`. `pi/aprs_check.sh` holds checks you can run in the session.
 
 ### Enrollment tokens
 
@@ -51,11 +51,11 @@ iotctl token purge                             # mark tokens past their expiry d
 
 ### Patch the OS and baseline
 
-Greengrass deployments don't touch the operating system. OS packages and the host baseline (`device/host-prep.sh`) reach enrolled Pis only through `iotctl patch`:
+Greengrass deployments don't touch the operating system. OS packages and the host baseline (`pi/host-prep.sh`) reach enrolled Pis only through `iotctl patch`:
 
 | Change | Path |
 |---|---|
-| OS packages, rtl-sdr/direwolf/boto3, udev/modprobe, firewall, sshd, first-boot agent, rotation helper | edit `device/host-prep.sh` (bump `HOST_PREP_VERSION`) → `iotctl patch scan` on a canary → `apply` → `verify` → production |
+| OS packages, rtl-sdr/direwolf/boto3, udev/modprobe, firewall, sshd, first-boot agent, rotation helper | edit `pi/host-prep.sh` (bump `HOST_PREP_VERSION`) → `iotctl patch scan` on a canary → `apply` → `verify` → production |
 | Greengrass nucleus lite | not patched: it comes from the `.deb` pinned in the image by `workstation/image.sh pin-greengrass` on the workstation (`workstation/image/greengrass/artifacts.lock`). **Upgrading nucleus lite on enrolled devices is not automated yet**: the patch workflow carries `host-prep.sh` and exact apt versions, not the `.deb`. Until it does, reflash with a new image and re-enroll |
 
 The patch workflow, one Pi at a time:
@@ -86,7 +86,7 @@ Greengrass deployments never revert package or baseline changes.
    - Open a session with `iotctl tunnel ssh <thing>` and check `/var/log/apt/history.log`.
    - Downgrade the package with `sudo apt-get install <pkg>=<old-version>`, then `sudo systemctl restart greengrass-lite.target`.
    - Run `iotctl patch verify` or `iotctl release verify-canary` again.
-2. **A baseline change broke the device:** apply a plan built from the reverted `device/host-prep.sh`. The previous baseline is kept in the earlier plan directory.
+2. **A baseline change broke the device:** apply a plan built from the reverted `pi/host-prep.sh`. The previous baseline is kept in the earlier plan directory.
 3. **The device does not come back, or the tunnel no longer connects:** the Pi has no console login with a password, by design.
    - Reflash it from the image and give it a new token.
    - Retire the old identity first: `iotctl retire <thing> --apply --confirm <thing> --skip-drain`.
@@ -165,7 +165,7 @@ sudo mgt-station/install.sh --env station.env
 
 Re-running `install.sh` is safe: it copies the code, re-renders the configuration from `station.env`, and keeps the CAs, keys, tokens, endpoints and state. Test changes on the workstation first ([TESTING.md](TESTING.md)).
 
-If the update changes `device/host-prep.sh`, build new images from the same commit: the workstation's `workstation/image.sh bundle` refuses a checkout whose `host-prep.sh` differs from the station's ([DEVICE-SETUP.md](DEVICE-SETUP.md#1-pin-greengrass-and-create-the-image-bundle-workstation)).
+If the update changes `pi/host-prep.sh`, build new images from the same commit: the workstation's `workstation/image.sh bundle` refuses a checkout whose `host-prep.sh` differs from the station's ([DEVICE-SETUP.md](DEVICE-SETUP.md#1-pin-greengrass-and-create-the-image-bundle-workstation)).
 
 The checkout's `station.env` is the master copy. `install.sh` copies it over `/etc/iot-fleet/station.env` on every run, so edit the checkout's copy, never the one in `/etc`.
 

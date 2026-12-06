@@ -18,7 +18,7 @@ Manifests:
     Lifecycle:
       Install:
         # Unprivileged prerequisite check only. Packages, udev/modprobe rules and
-        # the log directory come from the host baseline (device/host-prep.sh),
+        # the log directory come from the host baseline (pi/host-prep.sh),
         # managed by the image and the patch workflow, never by this component.
         RequiresPrivilege: false
         Script: |

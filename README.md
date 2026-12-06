@@ -72,7 +72,7 @@ aprs-fleet/
 │   ├── 1_install_aws-cli.sh … 9_create_access-controls.sh
 │   │                                #   AWS setup in the fleet account, in order (your SSO login)
 │   ├── setup-org.sh                 #   Organization setup in the management account: permission sets, SCP, org trail, alerts
-│   ├── image.sh                     #   Greengrass pin, image bundle (station's public identity + device/host-prep.sh)
+│   ├── image.sh                     #   Greengrass pin, image bundle (station's public identity + pi/host-prep.sh)
 │   ├── write-token.sh, write-tokens.sh   # enrollment tokens onto SD cards
 │   ├── image/                       #   greengrass/artifacts.lock (pinned nucleus lite), optional pi-gen build
 │   ├── lib/                         #   access.sh, tokencard.sh; copies of common.sh, fleetlib.py, policy.sh
@@ -87,10 +87,11 @@ aprs-fleet/
 │   │                                #   MQTT listener), stationlib.py (station config), iot.sh, release.sh, tunnel.sh
 │   ├── components/                  #   Greengrass components it publishes (Receiver 1.1.0, Uploader 1.1.0)
 │   ├── deployments/ring.template.json
-│   ├── device/host-prep.sh          #   copy of the Pi baseline, for patching and the image bundle check
+│   ├── pi/host-prep.sh              #   copy of the Pi baseline, for patching and the image bundle check
 │   └── bin/                         #   prebuilt localproxy and aws_signing_helper (Ubuntu 24.04 x86-64)
-├── device/host-prep.sh              # PI: the baseline (account, firewall, sshd, first-boot agent, helpers), built into images
-├── pi-setup/aprs_check.sh           # PI: checks to run in an `iotctl tunnel ssh` session
+├── pi/                              # PI (nothing here runs on the workstation or the station)
+│   ├── host-prep.sh                 #   the baseline (account, firewall, sshd, first-boot agent, helpers), built into images
+│   └── aprs_check.sh                #   commands to paste into an `iotctl tunnel ssh` session
 ├── tests/                           # tests/run.sh: everything, with fake AWS/ssh/localproxy
 └── docs/
 ```
@@ -102,6 +103,6 @@ aprs-fleet/
 | `common.sh` | `mgt-station/lib/`, `workstation/lib/` |
 | `fleetlib.py` | `mgt-station/lib/`, `workstation/lib/` |
 | `policy.sh` | `mgt-station/ops/policy.sh`, `workstation/lib/policy.sh` |
-| `host-prep.sh` | `device/` (the original), `mgt-station/device/` |
+| `host-prep.sh` | `pi/` (the original), `mgt-station/pi/` |
 
 On the management station: code in `/opt/iot-fleet` (read-only), state and secrets in `/var/lib/iot-fleet` (iot-fleet only), configuration in `/etc/iot-fleet`, CA keys in `/etc/iot-fleet/private` (root only), public identity for Pi images in `/etc/iot-fleet/public` (fetched by the workstation; the station builds no images), audit log in `/var/log/iot-fleet/audit.log`.

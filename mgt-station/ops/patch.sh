@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Operator-approved OS updates for Raspberry Pi OS receivers: host packages AND
-# the host baseline (device/host-prep.sh: rtl-sdr/direwolf/boto3 packages,
+# the host baseline (pi/host-prep.sh: rtl-sdr/direwolf/boto3 packages,
 # udev/modprobe rules, log directory, users).
 #
 # Transport: SSH through an AWS IoT secure tunnel (MQTT/TLS via the
@@ -31,7 +31,7 @@ source "$APRS_ROOT/lib/tunnel.sh"
 usage() { sed -n '2,24s/^# \{0,1\}//p' "$0"; exit 2; }
 
 PATCH_TARGETS="${PATCH_TARGETS:-raspios:12:aarch64}"
-HOST_PREP="$APRS_ROOT/device/host-prep.sh"
+HOST_PREP="$APRS_ROOT/pi/host-prep.sh"
 PKG_RE='^[a-z0-9][a-z0-9+.-]*=[A-Za-z0-9.+~:-]+$'
 
 patch_dir() { local d; d="$(state_dir patches)/$1"; mkdir -p "$d"; printf '%s' "$d"; }

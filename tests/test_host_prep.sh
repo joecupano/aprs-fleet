@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Pi host baseline (device/host-prep.sh): single iot-admin account, station-only
+# Pi host baseline (pi/host-prep.sh): single iot-admin account, station-only
 # firewall, localhost-only sshd, pinned Greengrass nucleus lite, first-boot agent
 # units, the patch helper, and the pi-gen image stage. Fake filesystem root.
 source "$(dirname "$0")/lib.sh"
-HP="$REPO/device/host-prep.sh"
+HP="$REPO/pi/host-prep.sh"
 
 host_env() {
   export APRS_SKIP_SYSTEM=1 APRS_HOST_ROOT="$T/root" APT_LOG="$T/apt.log" APRS_SYSRUN_LOG="$T/sysrun.log"

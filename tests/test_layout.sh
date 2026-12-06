@@ -2,7 +2,7 @@
 # Repository layout: each top-level folder holds what runs in one place.
 #   workstation/   the administrator workstation (runs from the checkout)
 #   mgt-station/   the management station (copied to /opt/iot-fleet by install.sh)
-#   device/        the Pi baseline
+#   pi/            the Pi: host baseline (built into images) and session checks
 # Shared files are copied, not shared; the copies must stay identical.
 source "$(dirname "$0")/lib.sh"
 
@@ -11,7 +11,7 @@ COPIES=(
   "mgt-station/lib/common.sh|workstation/lib/common.sh"
   "mgt-station/lib/fleetlib.py|workstation/lib/fleetlib.py"
   "mgt-station/ops/policy.sh|workstation/lib/policy.sh"
-  "device/host-prep.sh|mgt-station/device/host-prep.sh"
+  "pi/host-prep.sh|mgt-station/pi/host-prep.sh"
 )
 
 test_copies_are_identical() {
@@ -26,7 +26,7 @@ test_copies_are_identical() {
 
 test_old_top_level_folders_are_gone() {
   local d
-  for d in station ops lib bin components deployments org image; do
+  for d in station ops lib bin components deployments org image device pi-setup; do
     [ ! -e "$REPO/$d" ] || fail "$d/ is back at the top level"
   done
   ! ls "$REPO"/[0-9]_*.sh >/dev/null 2>&1 || fail "numbered scripts at the top level"
@@ -42,11 +42,11 @@ test_mgt_station_works_on_its_own() {
   run_ok "$T/ms/install.sh" --env "$REPO/tests/fixtures/station.env"
   local F="$T/sroot/opt/iot-fleet"
   assert_file "$F/iotctl"; assert_file "$F/renew-certs.sh"; assert_file "$F/ops/release.sh"
-  assert_file "$F/lib/common.sh"; assert_file "$F/device/host-prep.sh"; assert_file "$F/bin/localproxy"
+  assert_file "$F/lib/common.sh"; assert_file "$F/pi/host-prep.sh"; assert_file "$F/bin/localproxy"
   assert_no_file "$F/workstation"; assert_no_file "$F/tests"; assert_no_file "$F/mgt-station"
   grep -q "exec sudo -u iot-fleet /opt/iot-fleet/iotctl" "$T/sroot/usr/local/bin/iotctl"
   # the published baseline checksum is the Pi's
-  assert_eq "$(cut -c1-64 "$T/sroot/etc/iot-fleet/public/host-prep.sha256")" "$(sha256sum "$REPO/device/host-prep.sh" | cut -c1-64)"
+  assert_eq "$(cut -c1-64 "$T/sroot/etc/iot-fleet/public/host-prep.sha256")" "$(sha256sum "$REPO/pi/host-prep.sh" | cut -c1-64)"
   # a stale file from an older layout is removed on re-install
   mkdir -p "$F/station"; touch "$F/station/iotctl"
   run_ok "$T/ms/install.sh" --env "$REPO/tests/fixtures/station.env"
@@ -57,9 +57,9 @@ test_mgt_station_works_on_its_own() {
   run_ok "$T/ms/ops/release.sh" render APRS-Ring0 r1
 }
 
-# workstation/ needs only itself and device/ (the Pi baseline it puts in images).
-test_workstation_works_with_only_device() {
-  mkdir -p "$T/repo"; cp -r "$REPO/workstation" "$REPO/device" "$T/repo/"
+# workstation/ needs only itself and pi/ (the Pi baseline it puts in images).
+test_workstation_works_with_only_pi() {
+  mkdir -p "$T/repo"; cp -r "$REPO/workstation" "$REPO/pi" "$T/repo/"
   run_ok "$T/repo/workstation/lib/policy.sh" render --out "$T/pol"
   assert_file "$T/pol/thing.json"; assert_file "$T/pol/fleet-scp.json"
   # step 8: a relative CA path is read from where you ran it, not workstation/

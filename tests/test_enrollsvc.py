@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Enrollment protocol tests: station service (mgt-station/lib/enrollsvc.py) and the Pi's
-first-boot agent (embedded in device/host-prep.sh), wired together in-process
+first-boot agent (embedded in pi/host-prep.sh), wired together in-process
 instead of over MQTT/TLS. Synthetic identities only; no network, no AWS."""
 import importlib.util
 import json
@@ -178,7 +178,7 @@ class FirstBootEndToEnd(Base):
         open(f"{d}/etc/os-release", "w").write('ID=debian\nVERSION_ID="12"\n')
         open(f"{d}/etc/rpi-issue", "w").write("Raspberry Pi reference\n")
         os.environ["IOT_DEVICE_ROOT"] = d
-        src = sh("bash", f"{REPO}/device/host-prep.sh", "show-file", "iot-firstboot")
+        src = sh("bash", f"{REPO}/pi/host-prep.sh", "show-file", "iot-firstboot")
         open(f"{self.t}/iot_firstboot.py", "wb").write(src)
         spec = importlib.util.spec_from_file_location("iot_firstboot", f"{self.t}/iot_firstboot.py")
         self.a = importlib.util.module_from_spec(spec)
