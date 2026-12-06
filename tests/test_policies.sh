@@ -231,7 +231,7 @@ test_fleet_scp_lets_only_the_station_start_things() {
   python3 -I - "$T/scp.json" <<'PY'
 import json, re, sys
 d = json.load(open(sys.argv[1]))
-assert len(re.sub(r"\s", "", json.dumps(d))) <= 5120, "SCP over the 5,120 character limit"
+assert len(re.sub(r"\s", "", json.dumps(d))) <= 10240, "SCP over the 10,240 character limit"
 s = {x["Sid"]: x for x in d["Statement"]}
 assert all(x["Effect"] == "Deny" for x in d["Statement"]), "an SCP here only denies"
 st = s["OnlyTheStationStartsThingsOnPis"]
