@@ -10,7 +10,7 @@
 #   - the station's iot-fleet key: the only key the Pi accepts, only from
 #     localhost (the tunnel). People never hold it; iotctl uses it for them.
 #
-# Source and require lib/common.sh first. Workstation needs `localproxy`
+# Source and require lib/common.sh first. The management station needs `localproxy`
 # (https://github.com/aws-samples/aws-iot-securetunneling-localproxy), or set
 # APRS_LOCALPROXY to its path.
 
