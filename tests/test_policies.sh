@@ -238,7 +238,11 @@ st = s["OnlyTheStationStartsThingsOnPis"]
 assert st["Condition"] == {"ArnNotLike": {"aws:PrincipalArn": "arn:aws:iam::111122223333:role/APRSFleetStationRole"}}
 assert {"greengrass:CreateDeployment", "greengrass:CreateComponentVersion", "iot:OpenTunnel",
         "iot:CreateCertificateFromCsr", "iot:AttachPolicy", "iot:AttachThingPrincipal",
-        "iot:AddThingToThingGroup", "iot:CreateJob"} == set(st["Action"]), st["Action"]
+        "iot:AddThingToThingGroup", "iot:CreateJob"} <= set(st["Action"]), st["Action"]
+# every other way to get a working device certificate or into a tunnel
+assert {"iot:AttachPrincipalPolicy", "iot:CreateKeysAndCertificate", "iot:RegisterCertificate",
+        "iot:RegisterCertificateWithoutCA", "iot:RegisterThing", "iot:StartThingRegistrationTask",
+        "iot:CreateProvisioningTemplate", "iot:RotateTunnelAccessToken"} <= set(st["Action"]), st["Action"]
 # break-glass must keep working for people while the station is down
 denied = {a for x in d["Statement"] for a in (x["Action"] if isinstance(x["Action"], list) else [x["Action"]])}
 for a in ("iot:UpdateCertificate", "greengrass:CancelDeployment", "iot:CancelJob", "iot:CloseTunnel",

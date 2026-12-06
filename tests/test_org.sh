@@ -165,6 +165,18 @@ test_missing_groups_stop_before_any_change() {
   assert_no_mutation
 }
 
+test_fleet_account_option_avoids_the_aprs_profile() {
+  first_run_rules
+  # like the real env.sh: ACCOUNT_ID is looked up only when not already set
+  sed 's/^export ACCOUNT_ID=.*/export ACCOUNT_ID=${ACCOUNT_ID:-$(aws sts get-caller-identity --query Account --output text)}/' \
+    "$APRS_ENV_FILE" > "$T/env.sh"
+  run_ok env APRS_ENV_FILE="$T/env.sh" IDC_REGION=us-east-1 "$ORG" --alert-email "$EMAIL" --fleet-account 111122223333
+  assert_contains "$OUT" "fleet account 111122223333"
+  ! grep -v -- '--profile aprs-org' "$FAKE_AWS_LOG" | grep -q . || fail "used the aprs profile"
+  run_fail "$ORG" --alert-email "$EMAIL" --fleet-account 12345
+  assert_contains "$OUT" "12-digit"
+}
+
 test_requires_email_and_a_separate_profile() {
   run_fail "$ORG"; assert_contains "$OUT" "--alert-email"
   run_fail env AWS_PROFILE=aprs-org "$ORG" --alert-email "$EMAIL"

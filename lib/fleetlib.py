@@ -574,9 +574,16 @@ def alert_topic_policy(topic):
 #      Break-glass actions (cancel, deactivate, close, disable) stay possible.
 #   2. only an AdministratorAccess session (granted through TEAM) may change the
 #      fleet account's trail and access alerts.
+# Every path to running code on a Pi, giving a device a working certificate, or
+# entering a tunnel. The station's own policy uses only the first eight; the
+# rest (other ways to create certificates, attach policies or provision
+# things, and taking over an open tunnel) nobody needs.
 SCP_STATION_ONLY = ["greengrass:CreateDeployment", "greengrass:CreateComponentVersion", "iot:CreateJob",
                     "iot:OpenTunnel", "iot:CreateCertificateFromCsr", "iot:AttachPolicy",
-                    "iot:AttachThingPrincipal", "iot:AddThingToThingGroup"]
+                    "iot:AttachThingPrincipal", "iot:AddThingToThingGroup",
+                    "iot:AttachPrincipalPolicy", "iot:CreateKeysAndCertificate", "iot:RegisterCertificate",
+                    "iot:RegisterCertificateWithoutCA", "iot:RegisterThing", "iot:StartThingRegistrationTask",
+                    "iot:CreateProvisioningTemplate", "iot:RotateTunnelAccessToken"]
 
 
 def fleet_scp():

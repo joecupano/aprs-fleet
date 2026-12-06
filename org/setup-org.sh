@@ -2,11 +2,13 @@
 #
 # Organization-level access controls (one-time, management account)
 #
-#   org/setup-org.sh --alert-email <address> [--profile aprs-org]
+#   org/setup-org.sh --alert-email <address> [--profile aprs-org] [--fleet-account <id>]
 #
 # Run on the administrator workstation after step 3 and before step 4, signed
 # in to BOTH profiles: aprs (the fleet member account; env.sh) and aprs-org
 # (the Organization's management account; ./2_configure_credentials.sh --org).
+# After Part 4 you may hold no fleet-account access: pass --fleet-account <id>
+# instead, and the aprs profile isn't used.
 # Every change below is made in the management account:
 #
 #   Permission sets (IAM Identity Center), assigned to their GROUP on the fleet
@@ -44,6 +46,9 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --alert-email) email="${2:-}"; shift 2 ;;
     --profile) ORG_PROFILE="${2:-}"; shift 2 ;;
+    --fleet-account)
+      [[ "${2:-}" =~ ^[0-9]{12}$ ]] || die "--fleet-account needs a 12-digit account id"
+      export ACCOUNT_ID="$2"; shift 2 ;;   # env.sh keeps a preset ACCOUNT_ID
     *) usage ;;
   esac
 done

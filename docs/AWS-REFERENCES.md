@@ -22,7 +22,6 @@ Used by bootstrap steps 1 and 2 (`aws configure sso`, `aws sso login`). The admi
 - [`aws configure sso`](https://docs.aws.amazon.com/cli/latest/reference/configure/sso.html)
 - [`aws sso login`](https://docs.aws.amazon.com/cli/latest/reference/sso/login.html)
 - [Installing or updating AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
-- [AWS CloudShell](https://docs.aws.amazon.com/cloudshell/latest/userguide/welcome.html)
 - [IAM security best practices (temporary credentials over long-term keys)](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html)
 - [`aws sts get-caller-identity`](https://docs.aws.amazon.com/cli/latest/reference/sts/get-caller-identity.html)
 
