@@ -45,7 +45,7 @@ flowchart LR
 |---|---|---|---|
 | Station CA certificate | each Pi, `/etc/iot-fleet/station-ca.pem` | built into the image from the station's `/etc/iot-fleet/public/` ([DEVICE-SETUP.md](DEVICE-SETUP.md#build-the-image)) | `workstation/image.sh bundle` checks it is a single PEM certificate. Image builders should compare the fingerprint `bundle` prints with the station's |
 | Amazon Root CA 1 | each Pi, Greengrass `rootCaPath` | downloaded when Greengrass is pinned | SHA-256 fingerprint hard-coded in `workstation/image.sh`, file hash recorded in `artifacts.lock`, re-checked by `host-prep.sh check` |
-| Roles Anywhere CA certificate | AWS, trust anchor `aprs-fleet-station` | `8_create_station-role.sh rolesanywhere ca.pem` | the script checks it is a CA certificate. `install.sh` and step 8 both print its SHA-256 fingerprint so you can compare them |
+| Roles Anywhere CA certificate | AWS, trust anchor `aprs-fleet-station` | `workstation/8_create_station-role.sh rolesanywhere ca.pem` | the script checks it is a CA certificate. `install.sh` and step 8 both print its SHA-256 fingerprint so you can compare them |
 | Station SSH public key | each Pi, `~iot-admin/.ssh/authorized_keys` | built into the image | exactly one line, `from="127.0.0.1,::1"` plus no-forwarding options, enforced by `host-prep.sh check` |
 | Pi SSH host keys | station, `/var/lib/iot-fleet/ssh/known_hosts` with `HostKeyAlias=<thing>` | taken from the enrollment request when the Pi is approved | `StrictHostKeyChecking=yes` and a fixed `UserKnownHostsFile`; no trust on first use |
 

@@ -25,15 +25,15 @@ Each row finishes before the next starts.
 |---|---|---|
 | Part 1 | workstation | install tools, clone the repository |
 | Part 2, step 2 prerequisites | AWS console (management account) | root MFA, the fleet and TEAM member accounts, IAM Identity Center, MFA for every sign-in, the groups, administrator permission sets |
-| Part 2, steps 1–3 | workstation | AWS CLI, the `aprs` (fleet account) and `aprs-org` (management account) profiles, `env.sh` |
-| Part 2, `org/setup-org.sh` | workstation (management account) | permission sets for people, the fleet's service control policy, the organization trail, management-account alerts; confirm the alert emails |
+| Part 2, steps 1–3 | workstation | AWS CLI, the `aprs` (fleet account) and `aprs-org` (management account) profiles, `workstation/env.sh` |
+| Part 2, `workstation/setup-org.sh` | workstation (management account) | permission sets for people, the fleet's service control policy, the organization trail, management-account alerts; confirm the alert emails |
 | Part 2, steps 4–7 | workstation (fleet account) | create the fleet's AWS resources |
 | Part 2, step 8 | workstation (fleet account) | **EC2 management station only**, now. For an on-premises VM it runs in S6 |
 | Part 2, step 9 | workstation (fleet account) | fleet-account alerts; confirm the alert emails |
 | S1 | management station host, workstation | install Ubuntu Server 24.04, set up SSH from the workstation |
-| S3 | management station | clone the repository; install the AWS CLI |
+| S3 | management station | clone the repository |
 | S4 | management station | create `station.env` |
-| S5 | management station | `sudo station/install.sh --env station.env` |
+| S5 | management station | `sudo mgt-station/install.sh --env station.env` |
 | S6 | workstation, then management station | Roles Anywhere only: step 8 with the management station's CA, add the `RA_*` lines, run `install.sh` again |
 | S7 | management station | add administrators, `iotctl endpoints` |
 | Part 4 | TEAM account, AWS console | deploy TEAM, set who may request and who approves, test it, then remove the standing `AdministratorAccess` assignment |
@@ -76,7 +76,7 @@ Grouped by what it is for. Install only the groups you need.
 | For | Install | Notes |
 |---|---|---|
 | Everything (base tools) | `sudo apt install -y git curl unzip openssl python3 openssh-client` | Most are already on Ubuntu. Used by the AWS setup scripts and `tests/run.sh` |
-| AWS setup | AWS CLI v2: `./1_install_aws-cli.sh`, run from the checkout in [Part 2, step 1](#step-1-1_install_aws-clish) | The script downloads the official installer from AWS. Do not use the Ubuntu `awscli` package, which is version 1 |
+| AWS setup | AWS CLI v2: `workstation/1_install_aws-cli.sh`, run from the checkout in [Part 2, step 1](#step-1-workstation1_install_aws-clish) | The script downloads the official installer from AWS. Do not use the Ubuntu `awscli` package, which is version 1 |
 | pi-gen image build (optional) | `sudo apt install -y docker.io qemu-user-static binfmt-support`, then `sudo usermod -aG docker $USER` and log out and back in | `qemu-user-static` lets an `x86_64` workstation build the 64-bit ARM image. Not needed on an `aarch64` workstation |
 | Writing SD cards | [Raspberry Pi Imager](https://www.raspberrypi.com/software/) (`sudo snap install rpi-imager`) and an SD-card reader | For the build Pi and for each receiver's card |
 
@@ -84,7 +84,7 @@ Grouped by what it is for. Install only the groups you need.
 
 ### Get the repository
 
-Clone the repository on the workstation. The management station gets its own checkout later, in S3.
+Clone the repository on the workstation. The management station gets its own checkout later, in S3. Everything you run on the workstation is in `workstation/`; the management station never runs or installs those files.
 
 ```bash
 git clone <repo-url> aprs-fleet && cd aprs-fleet
@@ -99,17 +99,17 @@ Only these items. The enrollment tokens are the only secrets, and they travel on
 
 | Item | Direction | Why |
 |---|---|---|
-| AWS names from `env.sh` (region, account ID, bucket names, role names) | workstation → management station | typed into `station.env` (S4) |
+| AWS names from `workstation/env.sh` (region, account ID, bucket names, role names) | workstation → management station | typed into `station.env` (S4) |
 | `rolesanywhere-ca.pem` | management station → workstation | Roles Anywhere only. This is a CA *certificate*: a public file that lets AWS check the management station's identity. Its private key never leaves the management station (S6) |
 | `RA_TRUST_ANCHOR_ARN`, `RA_PROFILE_ARN`, `RA_ROLE_ARN` | workstation → management station | Roles Anywhere only. These are AWS resource names, not passwords (S6) |
 | the management station's public identity: `/etc/iot-fleet/public/` (`station-ca.pem`, `station-key.pub`, `station.conf`, `host-prep.sha256`) | management station → workstation | copied by `workstation/image.sh bundle` as input to the image build, which happens entirely on the workstation ([DEVICE-SETUP.md](DEVICE-SETUP.md)). All public: no private keys |
-| enrollment tokens | management station → workstation | **secret**, one per SD card. Copied from the `iotctl token create` output and pasted into `workstation/write-token.sh` or `write-tokens.sh` ([DEVICE-SETUP.md](DEVICE-SETUP.md)) |
+| enrollment tokens | management station → workstation | **secret**, one per SD card. Copied from the `iotctl token create` output and pasted into `workstation/write-token.sh` or `workstation/write-tokens.sh` ([DEVICE-SETUP.md](DEVICE-SETUP.md)) |
 
 ---
 
 ## Part 2: AWS Services Setup
 
-The AWS setup, also called the bootstrap, is nine scripts, `1_…sh` to `9_…sh`, plus one organization-level script, `org/setup-org.sh`. Together they create everything the fleet needs: storage buckets, permissions, the device policy, the deployment groups, access for people, a guardrail policy and alerts. You run them **once**, from the administrator workstation, signed in as an AWS administrator. Afterwards nobody keeps administrator access to the fleet ([Part 4](#part-4-lock-down-administrator-access)). The management station and the Pis get their own short-lived credentials. People get read-only or emergency-stop access, and request administrator access through TEAM when a change is planned.
+The AWS setup, also called the bootstrap, is nine scripts, `1_…sh` to `9_…sh`, plus one organization-level script, `workstation/setup-org.sh`. Together they create everything the fleet needs: storage buckets, permissions, the device policy, the deployment groups, access for people, a guardrail policy and alerts. You run them **once**, from the administrator workstation, signed in as an AWS administrator. Afterwards nobody keeps administrator access to the fleet ([Part 4](#part-4-lock-down-administrator-access)). The management station and the Pis get their own short-lived credentials. People get read-only or emergency-stop access, and request administrator access through TEAM when a change is planned.
 
 **The fleet lives in its own AWS account.** You use an AWS Organization with three accounts:
 
@@ -156,7 +156,7 @@ Every connection in the fleet starts with one side proving its identity to the o
 |---|---|---|---|---|
 | You, the administrator doing this setup | AWS (fleet account) | Identity Center sign-in with MFA; 4-hour sessions during the setup | the `AdministratorAccess` permission set, through the `APRSFleetAdmins` group: standing during the setup, then only through approved TEAM requests (Part 4) | step 2 prerequisites |
 | You, for Organization-level changes | AWS (management account) | Identity Center sign-in with MFA | the `APRSOrgAdministrator` permission set, through the `APRSOrgAdmins` group | step 2 prerequisites |
-| Operators and break-glass users | AWS console (fleet account) | Identity Center sign-in with MFA | `APRSFleetReadOnly` (8-hour sessions) or `APRSFleetBreakGlass` (1-hour sessions), through their groups | `org/setup-org.sh` |
+| Operators and break-glass users | AWS console (fleet account) | Identity Center sign-in with MFA | `APRSFleetReadOnly` (8-hour sessions) or `APRSFleetBreakGlass` (1-hour sessions), through their groups | `workstation/setup-org.sh` |
 | Management station (EC2) | AWS | the EC2 instance profile: AWS hands the instance temporary credentials through its metadata service (IMDSv2) | `APRSFleetStationRole` | step 8 (`ec2`) |
 | Management station (on-premises VM) | AWS | its own certificate, signed by its own Roles Anywhere CA; AWS trusts that CA as a trust anchor | `APRSFleetStationRole` | the CA in S5; the trust anchor in step 8 (`rolesanywhere`), run in S6 |
 | Management station | Pis, during enrollment | its MQTT server certificate, signed by the *station CA*. Pis trust that CA because it is built into the image | — | S5; the image in [DEVICE-SETUP.md](DEVICE-SETUP.md) |
@@ -174,7 +174,7 @@ The station CA and the Roles Anywhere CA are two separate CAs, both on the manag
 | Person (for example `alice`) | management station, own account | nothing secret | `iotctl` through `sudo -u iot-fleet`; every command is logged with the name |
 | `iot-fleet` (management station service account) | `/var/lib/iot-fleet` (0700) | device SSH key, broker login, Roles Anywhere client key (if used), enrollment state | all AWS calls (short-lived role credentials) and all device sessions |
 | root (management station) | `/etc/iot-fleet/private` (0700) | the station CA key and the Roles Anywhere CA key | signing the management station's own certificates, daily if due ([certificate renewal](DEVICE-MANAGEMENT.md#certificates-on-the-management-station)) |
-| `APRSFleetStationRole` | AWS IAM | — | least-privilege fleet operations (`build/policies/station.json`) |
+| `APRSFleetStationRole` | AWS IAM | — | least-privilege fleet operations (`workstation/build/policies/station.json`) |
 | Device certificate | Pi `/etc/greengrass/device.key` | private key generated on the Pi | AWS IoT Core, Greengrass, the device role (own S3 prefix) |
 | `iot-admin` (Pi) | Pi | the management station's public key only | SSH from localhost (secure tunnel), `sudo` |
 | Enrollment token | SD card boot partition, then Pi private state | one-time secret; the management station keeps only hashes | the first MQTT/TLS login to the management station |
@@ -188,7 +188,7 @@ The station CA and the Roles Anywhere CA are two separate CAs, both on the manag
 - **No standing administrator access to the fleet.** After the setup, `AdministratorAccess` on the fleet account is granted only through TEAM: requested for a stated time, approved by someone in `APRSFleetApprovers`, and removed automatically ([Part 4](#part-4-lock-down-administrator-access)). Operators get `APRSFleetReadOnly`; a small group gets `APRSFleetBreakGlass`, which can only stop things. Neither can deploy, issue certificates, open tunnels or change IAM. Every administrator or break-glass session, every Identity Center or Organization policy change, and any root user activity sends an alert email.
 - **Only the management station starts things on the Pis.** The service control policy `APRSFleetGuardrails` on the fleet account denies deploying, publishing components, issuing device certificates, attaching IoT policies, changing rings, creating jobs and opening tunnels to everyone except `APRSFleetStationRole`, **including administrators**. A stolen administrator session can't push software to the fleet. It also keeps the fleet account's alerts and trail out of reach of anything but an administrator session, and the account can't leave the Organization.
 
-**Least privilege: what each step allows.** Each permission is as narrow as the job needs. You can read every policy offline with `ops/policy.sh render`.
+**Least privilege: what each step allows.** Each permission is as narrow as the job needs. You can read every policy offline with `workstation/lib/policy.sh render`.
 
 | Resource | Allows only | Step |
 |---|---|---|
@@ -196,9 +196,9 @@ The station CA and the Roles Anywhere CA are two separate CAs, both on the manag
 | `GreengrassV2TokenExchangeRole` (devices' AWS role) | read fleet component artifacts; upload under the device's own `aprs/thing=<thing>/` prefix; write its own Greengrass log streams | 5 |
 | `APRSCoreDevicePolicy` (IoT policy on each device certificate) | connect, publish and subscribe only as the thing the certificate belongs to; receive only its own tunnel notifications; use only the fleet role alias | 6 |
 | `APRSFleetStationRole` (management station's AWS role) | fleet operations, with no IAM access, no policy authoring, and SSH tunnels to `aprs-pi-*` things only | 8 |
-| `APRSFleetReadOnly` (people: operators) | viewing fleet things, rings, certificates, deployments, core devices, fleet logs, the APRS data and CloudTrail; no changes | `org/setup-org.sh` |
-| `APRSFleetBreakGlass` (people: emergencies) | deactivating or revoking certificates, cancelling deployments, closing tunnels, disabling the station's AWS access; nothing that starts or grants anything | `org/setup-org.sh` |
-| `APRSFleetGuardrails` (SCP on the fleet account) | denies, to everyone but `APRSFleetStationRole`: deployments, component versions, device certificates, IoT policy and ring changes, jobs and tunnels. Denies changes to the fleet's alerts and trail except from `AdministratorAccess`, and leaving the Organization. Stop actions stay allowed | `org/setup-org.sh` |
+| `APRSFleetReadOnly` (people: operators) | viewing fleet things, rings, certificates, deployments, core devices, fleet logs, the APRS data and CloudTrail; no changes | `workstation/setup-org.sh` |
+| `APRSFleetBreakGlass` (people: emergencies) | deactivating or revoking certificates, cancelling deployments, closing tunnels, disabling the station's AWS access; nothing that starts or grants anything | `workstation/setup-org.sh` |
+| `APRSFleetGuardrails` (SCP on the fleet account) | denies, to everyone but `APRSFleetStationRole`: deployments, component versions, device certificates, IoT policy and ring changes, jobs and tunnels. Denies changes to the fleet's alerts and trail except from `AdministratorAccess`, and leaving the Organization. Stop actions stay allowed | `workstation/setup-org.sh` |
 
 **Device identity and enrollment**
 
@@ -228,32 +228,32 @@ The station CA and the Roles Anywhere CA are two separate CAs, both on the manag
 - **What you need:** the workstation's base tools, the checkout, and a browser for the AWS sign-in in step 2. Nothing here touches a Pi.
 - **Who:** someone who can sign in to the Organization's management account as an administrator, or who can set that up (step 2 explains how). After [Part 4](#part-4-lock-down-administrator-access), nobody keeps administrator access to the fleet account.
 
-**Run `org/setup-org.sh` between step 3 and step 4.** It needs `env.sh` (step 3) to know the fleet account, and step 4 onwards then run under its guardrails.
+**Run `workstation/setup-org.sh` between step 3 and step 4.** It needs `workstation/env.sh` (step 3) to know the fleet account, and step 4 onwards then run under its guardrails.
 
 **Order depends on where the management station runs.** Do steps 1 to 7 first in both cases. Step 8 then differs:
-- **Management station on EC2:** run `./8_create_station-role.sh ec2` now, then continue to [Part 3](#part-3-management-station-setup).
+- **Management station on EC2:** run `workstation/8_create_station-role.sh ec2` now, then continue to [Part 3](#part-3-management-station-setup).
 - **Management station on an on-premises VM (Roles Anywhere):** do **not** run step 8 yet. It needs the management station's Roles Anywhere CA certificate, which the management station creates when it is installed. Continue with Part 3; step 8 runs in S6.
 
 **Step 9 doesn't depend on the management station.** Run it after step 7 (or 8), before Part 3, so the alerts are working while you build the station.
 
-Only steps 1 and 2 are interactive; `org/setup-org.sh` and step 9 take the alert email address as an argument. Steps 3 to 9 ask nothing: they read `env.sh` and your `aprs` SSO session, and they can be re-run safely. Each stops at the first error. Some print little on success, so check AWS or re-run to confirm.
+Only steps 1 and 2 are interactive; `workstation/setup-org.sh` and step 9 take the alert email address as an argument. Steps 3 to 9 ask nothing: they read `workstation/env.sh` and your `aprs` SSO session, and they can be re-run safely. Each stops at the first error. Some print little on success, so check AWS or re-run to confirm.
 
-### Step 1: `./1_install_aws-cli.sh`
+### Step 1: `workstation/1_install_aws-cli.sh`
 
 - **Does:** downloads the official AWS CLI v2 installer for your CPU (x86_64 or aarch64) into a temporary folder, installs or updates it under `/usr/local`, prints `aws --version`, and deletes the temporary files. If `curl` or `unzip` is missing, it installs them with `apt-get` first.
 - **Asks:** your `sudo` password (for the install, and for `apt-get` if a tool is missing). Nothing else.
 - **Changes in AWS:** nothing. It does not need AWS credentials.
 
-### Step 2: `./2_configure_credentials.sh`, then `./2_configure_credentials.sh --org`
+### Step 2: `workstation/2_configure_credentials.sh`, then `workstation/2_configure_credentials.sh --org`
 
-- **Does:** runs `aws configure sso --profile aprs` to create a CLI profile named `aprs` that uses IAM Identity Center and signs in to the **fleet account**. It opens your browser for you to approve the login, then runs `aws sts get-caller-identity` to prove the credentials work. If the `aprs` profile already exists, it only logs in again (`aws sso login`). With `--org` it does the same for a second profile, `aprs-org`, which signs in to the **management account**. Only `org/setup-org.sh` uses `aprs-org`.
+- **Does:** runs `aws configure sso --profile aprs` to create a CLI profile named `aprs` that uses IAM Identity Center and signs in to the **fleet account**. It opens your browser for you to approve the login, then runs `aws sts get-caller-identity` to prove the credentials work. If the `aprs` profile already exists, it only logs in again (`aws sso login`). With `--org` it does the same for a second profile, `aprs-org`, which signs in to the **management account**. Only `workstation/setup-org.sh` uses `aprs-org`.
 - **Changes in AWS:** nothing. It only writes `~/.aws/config` and a short-lived token cache on your workstation.
 
 **Prerequisite: the accounts and IAM Identity Center must already be set up.** This script only signs in to an existing Identity Center. It does not create one, and it fails at the first prompt without a start URL. Do the one-time console setup below first, in the account that will be the Organization's management account, signed in as its root user or an existing IAM administrator. This is the only part of the setup that needs those credentials.
 
 These items are done in the console, before any script, because they're about accounts and people: sign-in, MFA and group membership. They aren't fleet resources, and later steps depend on them. These steps assume a fresh start: an AWS account with no fleet resources in it, which becomes the management account.
 
-1. **Secure the root user.** Signed in as root, open **IAM → Security credentials**, assign an MFA device (a hardware key if you have one), and delete any access keys listed. Store the root credentials offline. The root user can't be restricted or locked out, so after this setup it's for emergencies only, and any use of it sends an alert (`org/setup-org.sh`).
+1. **Secure the root user.** Signed in as root, open **IAM → Security credentials**, assign an MFA device (a hardware key if you have one), and delete any access keys listed. Store the root credentials offline. The root user can't be restricted or locked out, so after this setup it's for emergencies only, and any use of it sends an alert (`workstation/setup-org.sh`).
 2. **Create the Organization and the two member accounts.** Open the [AWS Organizations console](https://console.aws.amazon.com/organizations/v2/home) and choose **Create an organization** (all features). This account becomes the **management account**. Then choose **Add an AWS account → Create an AWS account** twice:
    - the **fleet account**, for example `aprs-fleet`
    - the **TEAM account**, for example `aprs-team`
@@ -263,26 +263,26 @@ These items are done in the console, before any script, because they're about ac
    - Choose the **organization instance**. Do not choose an account instance. Account instances cannot grant access to AWS accounts, so there would be nothing to sign in to. This is from the AWS documentation, so check it if the console offers other options.
    - **Choose the region carefully.** Identity Center lives in one region. It can't be moved, only deleted and recreated. Pick the region you want people to sign in through. It can differ from the region you deploy the fleet into.
 4. **Require MFA at every sign-in.** Go to **Settings → Authentication → Multi-factor authentication → Configure**. Prompt users for MFA **every time they sign in**, and require users without a registered MFA device to register one at sign-in.
-5. **Create the groups.** Go to **Groups → Create group**, and create these with exactly these names (`org/setup-org.sh` looks up the first four by name):
+5. **Create the groups.** Go to **Groups → Create group**, and create these with exactly these names (`workstation/setup-org.sh` looks up the first four by name):
 
    | Group | Who belongs | Gets |
    |---|---|---|
    | `APRSFleetAdmins` | the person or people doing this setup and making later planned changes | `AdministratorAccess` on the fleet account: standing during the setup, afterwards only through TEAM |
    | `APRSFleetApprovers` | people who approve administrator requests. Not the same people as `APRSFleetAdmins`, so nobody approves their own request | approval of TEAM requests for the fleet account (Part 4) |
-   | `APRSFleetOperators` | people who watch the fleet in the console | `APRSFleetReadOnly` on the fleet account (`org/setup-org.sh`) |
-   | `APRSFleetBreakGlass` | a small group, ideally not the same people as the operators | `APRSFleetBreakGlass` on the fleet account (`org/setup-org.sh`), for emergencies only |
+   | `APRSFleetOperators` | people who watch the fleet in the console | `APRSFleetReadOnly` on the fleet account (`workstation/setup-org.sh`) |
+   | `APRSFleetBreakGlass` | a small group, ideally not the same people as the operators | `APRSFleetBreakGlass` on the fleet account (`workstation/setup-org.sh`), for emergencies only |
    | `APRSOrgAdmins` | one or two people trusted with the Organization itself | `APRSOrgAdministrator` on the management account |
    | `TEAMAdmins`, `TEAMAuditors` | who configures TEAM, and who reviews its logs | TEAM's own roles; you give these names when you deploy TEAM (Part 4) |
 
 6. **Create users.** Go to **Users → Add user** and enter a username, email address and name for yourself (and anyone else), and add each user to their groups. AWS emails each person an invitation. Accept yours, set a password, and register an MFA device when asked.
 7. **Create the two administrator permission sets.** Go to **Permission sets → Create permission set**, choose **Predefined permission set**, and select **AdministratorAccess**:
    - Keep the name `AdministratorAccess`, and set the session duration to **4 hours**: long enough for the setup without a new login. Part 4 lowers it to 1 hour. This is the set TEAM grants on the fleet account.
-   - Create it again with the name **`APRSOrgAdministrator`** and a **1-hour** session. This one is for the management account only. TEAM can't manage a permission set that is provisioned to the management account, so the fleet's `AdministratorAccess` must never be assigned there (`org/setup-org.sh` warns if it is).
+   - Create it again with the name **`APRSOrgAdministrator`** and a **1-hour** session. This one is for the management account only. TEAM can't manage a permission set that is provisioned to the management account, so the fleet's `AdministratorAccess` must never be assigned there (`workstation/setup-org.sh` warns if it is).
 8. **Assign them to groups, not to users.** Go to **AWS accounts**:
    - select the **fleet account**, choose **Assign users or groups**, select the **group** `APRSFleetAdmins`, then **AdministratorAccess**, and submit
    - select the **management account**, and assign **`APRSOrgAdministrator`** to the group `APRSOrgAdmins` (add yourself to `APRSOrgAdmins` for the setup)
 
-   Because these are assigned to groups, Part 4 removes the fleet assignment in one step, and `org/setup-org.sh` warns if it finds `AdministratorAccess` assigned directly to a user.
+   Because these are assigned to groups, Part 4 removes the fleet assignment in one step, and `workstation/setup-org.sh` warns if it finds `AdministratorAccess` assigned directly to a user.
 9. **Check it.** Open your **AWS access portal URL** (see below) in a browser, sign in as your user, and confirm that the fleet account with `AdministratorAccess`, and the management account with `APRSOrgAdministrator`, are listed.
 
 **Where to find the answers to the script's prompts:**
@@ -294,12 +294,12 @@ These items are done in the console, before any script, because they're about ac
 | SSO region | the region where you enabled IAM Identity Center | shown at the top right of the IAM Identity Center console, and under **Settings** |
 | SSO registration scopes | press Enter to accept the default | none needed |
 | *(browser opens)* | sign in as your user and approve the request. Then choose the **fleet account** and `AdministratorAccess` for `aprs`, or the **management account** and `APRSOrgAdministrator` for `aprs-org` | your invitation email set the password and MFA |
-| CLI default client Region | the region to deploy the fleet into, for example `us-east-1`. This is separate from the SSO region. Keep it the same as `AWS_REGION` in `env.sh` (step 3, default `us-east-1`) | you choose it |
+| CLI default client Region | the region to deploy the fleet into, for example `us-east-1`. This is separate from the SSO region. Keep it the same as `AWS_REGION` in `workstation/env.sh` (step 3, default `us-east-1`) | you choose it |
 | CLI default output format | `json` | you choose it |
 
 ```bash
-./2_configure_credentials.sh          # aprs: the fleet account
-./2_configure_credentials.sh --org    # aprs-org: the management account
+workstation/2_configure_credentials.sh          # aprs: the fleet account
+workstation/2_configure_credentials.sh --org    # aprs-org: the management account
 ```
 
 The session lasts as long as the permission set's session duration. When a later command fails with `Token has expired`, run `aws sso login --profile aprs` (or `--profile aprs-org`).
@@ -307,8 +307,8 @@ The session lasts as long as the permission set's session duration. When a later
 **Running on a VM, VDI, or over SSH (no local browser):** The normal flow opens a browser and waits for a `localhost` callback that the browser can't deliver when the CLI is running on a remote machine. Add `--use-device-code` to the script:
 
 ```bash
-./2_configure_credentials.sh --use-device-code
-./2_configure_credentials.sh --org --use-device-code
+workstation/2_configure_credentials.sh --use-device-code
+workstation/2_configure_credentials.sh --org --use-device-code
 ```
 
 The script passes `--use-device-code` to `aws configure sso` (or to `aws sso login` if the profile already exists), which uses the RFC 8628 device authorization flow. The CLI prints a URL and a short code. Open the URL in a browser on any machine, enter the code and approve, and the CLI on your workstation completes. No `localhost` callback is involved.
@@ -319,17 +319,17 @@ For subsequent re-logins on a VM/VDI/SSH session:
 aws sso login --profile aprs --use-device-code
 ```
 
-### Step 3: `./3_create_folder-n-environment.sh`
+### Step 3: `workstation/3_create_folder-n-environment.sh`
 
-- **Does:** creates the working folders (`iam/`, `iot/`, `releases/`, `build/`, and `ssh/` with mode 0700) and writes `env.sh`, which holds the resource names every later script uses: the `aprs` profile, the region (default `us-east-1`), your account ID (looked up with `aws sts get-caller-identity`), the two bucket names (`aprs-sigint-data-<account>` and `aprs-gg-artifacts-<account>`), the token-exchange role and alias names, and the device policy name. An existing `env.sh` is kept unless you pass `--force`.
-- **Asks:** nothing. To use a region other than `us-east-1`, run `export AWS_REGION=<region>` before this script, or edit `env.sh`.
+- **Does:** creates the working folders in `workstation/` (`iam/`, `iot/`, `releases/`, `build/`, and `ssh/` with mode 0700) and writes `workstation/env.sh`, which holds the resource names every later script uses: the `aprs` profile, the region (default `us-east-1`), your account ID (looked up with `aws sts get-caller-identity`), the two bucket names (`aprs-sigint-data-<account>` and `aprs-gg-artifacts-<account>`), the token-exchange role and alias names, and the device policy name. An existing `workstation/env.sh` is kept unless you pass `--force`.
+- **Asks:** nothing. To use a region other than `us-east-1`, run `export AWS_REGION=<region>` before this script, or edit `workstation/env.sh`.
 - **Changes in AWS:** nothing (read-only identity and Organization lookups).
 - **Refuses** if the `aprs` profile signs in to the Organization's management account, or to an account that isn't in an Organization. Re-run step 2 and choose the fleet account. Steps 3 and 9 both check this.
-- **Note:** `env.sh` is not committed to Git, because it contains your account ID.
+- **Note:** `workstation/env.sh` is not committed to Git, because it contains your account ID.
 
-### Organization controls: `org/setup-org.sh --alert-email <address>`
+### Organization controls: `workstation/setup-org.sh --alert-email <address>`
 
-Run it now, after step 3 and before step 4. It needs both profiles signed in: `aprs` (the fleet account, through `env.sh`) and `aprs-org` (the management account). Every change it makes is in the **management account**; it only reads `env.sh` to learn the fleet account. Don't `export AWS_PROFILE=aprs-org`: it refuses, because `env.sh` must resolve the fleet account through `aprs`.
+Run it now, after step 3 and before step 4. It needs both profiles signed in: `aprs` (the fleet account, through `workstation/env.sh`) and `aprs-org` (the management account). Every change it makes is in the **management account**; it only reads `workstation/env.sh` to learn the fleet account. Don't `export AWS_PROFILE=aprs-org`: it refuses, because `workstation/env.sh` must resolve the fleet account through `aprs`.
 
 - **Checks first, and stops before changing anything if one fails:** `aprs-org` is the Organization's management account; the fleet account is an active member of it and isn't the management account; IAM Identity Center has the groups `APRSFleetAdmins`, `APRSFleetApprovers`, `APRSFleetOperators` and `APRSFleetBreakGlass`.
 - **Permission sets** in IAM Identity Center, each assigned to its group **on the fleet account**:
@@ -339,8 +339,8 @@ Run it now, after step 3 and before step 4. It needs both profiles signed in: `a
   | `APRSFleetReadOnly` | `APRSFleetOperators` | 8 hours | viewing fleet things, rings, certificates, deployments, core devices, the `/aws/greengrass/*` logs, the APRS data (`aprs/` in the data bucket) and CloudTrail event history |
   | `APRSFleetBreakGlass` | `APRSFleetBreakGlass` | 1 hour | setting certificates INACTIVE or REVOKED, cancelling deployments, closing tunnels, disabling the station's Roles Anywhere trust anchor or detaching its EC2 instance profile |
 
-  Neither can deploy, publish components, issue certificates, open tunnels, or change IAM or policies. One limit: IAM can't restrict `iot:UpdateCertificate` to INACTIVE or REVOKED, so break-glass could also reactivate an INACTIVE certificate. Every break-glass session sends an alert. The policies are generated from `env.sh` into `build/policies/access-readonly.json` and `access-breakglass.json`. You can read them offline with `ops/policy.sh render`.
-- **Service control policy `APRSFleetGuardrails`**, attached to the fleet account only (it turns on SCPs in the Organization first if they're off). Generated into `build/policies/fleet-scp.json`:
+  Neither can deploy, publish components, issue certificates, open tunnels, or change IAM or policies. One limit: IAM can't restrict `iot:UpdateCertificate` to INACTIVE or REVOKED, so break-glass could also reactivate an INACTIVE certificate. Every break-glass session sends an alert. The policies are generated from `workstation/env.sh` into `workstation/build/policies/access-readonly.json` and `access-breakglass.json`. You can read them offline with `mgt-station/ops/policy.sh render`.
+- **Service control policy `APRSFleetGuardrails`**, attached to the fleet account only (it turns on SCPs in the Organization first if they're off). Generated into `workstation/build/policies/fleet-scp.json`:
   - **only `APRSFleetStationRole`** may create deployments or component versions, issue certificates from a CSR, attach IoT policies or thing principals, add things to rings, create jobs, or open tunnels. Administrators can't either, which is the point: the only way to deploy to, enroll or tunnel into the Pis is through `iotctl` on the management station. The other ways to get a working device certificate (creating or registering certificates, the older policy-attach call, bulk and fleet provisioning) and taking over an open tunnel are denied to everyone; the station doesn't use them.
   - It doesn't cover what an administrator legitimately changes in steps 5 and 6: the device role, its role alias and the device IoT policy. An administrator session can still widen what Pis may do in AWS, but not run code on them.
   - **only an `AdministratorAccess` session** may stop or change `aprs-account-trail`, the `aprs-access-*` rules or the `aprs-access-alerts` topic in the fleet account.
@@ -363,42 +363,42 @@ Run it now, after step 3 and before step 4. It needs both profiles signed in: `a
 - **Options:** `--profile <name>` if your management-account profile isn't `aprs-org`. `--fleet-account <id>` names the fleet account directly, so the `aprs` profile isn't used: needed when you re-run it after Part 4 without fleet-account access. It reads the Identity Center region from that profile; set `IDC_REGION=<region>` to override.
 - **Re-running:** safe. Existing objects are kept and the policies are applied again. Re-running sends Identity Center and Organization alerts, because the policies are written again. That's expected, and it's a useful test that alerts arrive.
 
-### Step 4: `./4_create_s3-buckets-n-policy.sh`
+### Step 4: `workstation/4_create_s3-buckets-n-policy.sh`
 
 - **Does:** creates the two S3 buckets (or keeps them if they exist) and applies the same settings to both: all public access blocked, default encryption (SSE-S3, AES-256), versioning on, and a bucket policy that refuses non-HTTPS requests. The artifact bucket also denies writes from the device role. The data bucket gets a lifecycle rule: CSVs under `aprs/` move to Glacier Instant Retrieval after 90 days and are kept, and overwritten versions expire after 30 days. It then reads every setting back and fails if any is missing.
-- **Asks:** nothing. `./4_create_s3-buckets-n-policy.sh --verify` only checks the settings and changes nothing.
+- **Asks:** nothing. `workstation/4_create_s3-buckets-n-policy.sh --verify` only checks the settings and changes nothing.
 - **Creates in AWS:** two S3 buckets, their bucket policies and lifecycle rule.
 
-### Step 5: `./5_create-token-exchange-role-n-alias.sh`
+### Step 5: `workstation/5_create-token-exchange-role-n-alias.sh`
 
 - **Does:** creates the IAM role `GreengrassV2TokenExchangeRole`, which the Pis use to obtain short-lived AWS credentials from their certificates. Its inline policy `APRSFleetTESScoped` is the complete list of what device software can do in AWS: read fleet component artifacts only, upload only under its own `aprs/thing=<thing>/` prefix, and write only its own Greengrass log streams. It then creates the IoT role alias `GreengrassV2TokenExchangeRoleAlias` (credentials last 1 hour), which is the name devices use to ask for that role.
 - **Asks:** nothing.
 - **Creates in AWS:** one IAM role with one inline policy, and one IoT role alias.
 
-### Step 6: `./6_create_iot-core-device-policy.sh`
+### Step 6: `workstation/6_create_iot-core-device-policy.sh`
 
 - **Does:** creates the IoT policy `APRSCoreDevicePolicy`, which is attached to each Pi's own certificate when it enrolls. Every permission is bound to the thing that certificate is attached to, so a Pi can connect, publish and subscribe only as itself, receive only its own secure-tunnel notifications, and use only the fleet role alias. If the policy exists and differs, it adds a new default version and prunes the oldest non-default version when the limit of 5 is reached.
 - **Asks:** nothing.
 - **Creates in AWS:** one IoT policy. It is attached to nothing yet.
 
-### Step 7: `./7_create_iot-deployment-groups.sh`
+### Step 7: `workstation/7_create_iot-deployment-groups.sh`
 
 - **Does:** creates the two IoT thing groups used as deployment rings: `APRS-Ring0` (canary) and `APRS-Ring1` (production). A Pi belongs to exactly one ring. Existing groups are left unchanged.
 - **Asks:** nothing.
 - **Creates in AWS:** two empty thing groups.
 
-### Step 8: `./8_create_station-role.sh ec2` or `./8_create_station-role.sh rolesanywhere ca.pem`
+### Step 8: `workstation/8_create_station-role.sh ec2` or `workstation/8_create_station-role.sh rolesanywhere ca.pem`
 
-- **Does:** creates the IAM role `APRSFleetStationRole` with the least-privilege policy `build/policies/station.json` (no IAM access, no policy authoring, and SSH tunnels to `aprs-pi-*` only). It then lets the management station obtain short-lived credentials for that role. Which form you run depends on where the management station lives:
+- **Does:** creates the IAM role `APRSFleetStationRole` with the least-privilege policy `workstation/build/policies/station.json` (no IAM access, no policy authoring, and SSH tunnels to `aprs-pi-*` only). It then lets the management station obtain short-lived credentials for that role. Which form you run depends on where the management station lives:
   - **`ec2`:** creates the instance profile `APRSFleetStationProfile`. Afterwards, attach it to the management station's EC2 instance, with IMDSv2 required (the script prints a reminder).
   - **`rolesanywhere ca.pem`:** for an on-premises VM. `ca.pem` stands for the path to the management station's CA certificate file; type the real path, without angle brackets (bash treats `<` as a redirect). The script checks that the file is a CA certificate, creates the IAM Roles Anywhere trust anchor `aprs-fleet-station` from it, and creates the profile `aprs-fleet-station`. It then prints three lines, `RA_TRUST_ANCHOR_ARN`, `RA_PROFILE_ARN` and `RA_ROLE_ARN`, which you put into `station.env` on the management station. **Run this only in S6**, after the management station is installed, because the CA certificate comes from the management station.
 - **Asks:** nothing. It takes the CA certificate path as an argument, not as a prompt.
 - **Creates in AWS:** one IAM role with one inline policy, plus either an instance profile or a trust anchor and profile. No access keys are created.
 
-### Step 9: `./9_create_access-controls.sh --alert-email <address>`
+### Step 9: `workstation/9_create_access-controls.sh --alert-email <address>`
 
-- **Does:** sets up, in the **fleet account**, the alerts that make any elevated session there visible. Who may sign in, and with what, was set by `org/setup-org.sh`.
-  - **CloudTrail:** EventBridge only sees API calls while a trail records them. The organization trail from `org/setup-org.sh` covers the fleet account, and the script uses it. Without it, an existing logging multi-region trail is used, or the script creates `aprs-account-trail`, writing to a new private, encrypted bucket `aprs-cloudtrail-<account>`, with log file validation.
+- **Does:** sets up, in the **fleet account**, the alerts that make any elevated session there visible. Who may sign in, and with what, was set by `workstation/setup-org.sh`.
+  - **CloudTrail:** EventBridge only sees API calls while a trail records them. The organization trail from `workstation/setup-org.sh` covers the fleet account, and the script uses it. Without it, an existing logging multi-region trail is used, or the script creates `aprs-account-trail`, writing to a new private, encrypted bucket `aprs-cloudtrail-<account>`, with log file validation.
   - **Alerts:** an SNS topic `aprs-access-alerts` with an email subscription, and two EventBridge rules:
 
     | Rule | Fires on |
@@ -414,7 +414,7 @@ Run it now, after step 3 and before step 4. It needs both profiles signed in: `a
 
 ### Check the result
 
-Run `ops/policy.sh render` to write every policy this part uses, including the two permission-set policies and the service control policy, to `build/policies/` and read them offline. It needs no AWS access. `./4_create_s3-buckets-n-policy.sh --verify` re-checks the bucket settings in AWS without changing anything.
+Run `workstation/lib/policy.sh render` to write every policy this part uses, including the two permission-set policies and the service control policy, to `workstation/build/policies/` and read them offline. It needs no AWS access. `workstation/4_create_s3-buckets-n-policy.sh --verify` re-checks the bucket settings in AWS without changing anything.
 
 ---
 
@@ -429,11 +429,10 @@ Do these steps in order. Each one says which machine it runs on: the **workstati
   - outbound HTTPS to AWS
   - reachable by the Pis, at first boot and afterwards, on TCP 443, 8443, 8883 and 8884 and UDP 53 and 123. Restrict these to the Pi networks (`PI_NETWORKS`) in your firewall or security group
   - reachable from the workstation by SSH
-- **Software you install** in S3 (all prebuilt, nothing compiled here):
-  - AWS CLI v2, from `./1_install_aws-cli.sh`
-  - AWS IoT [`localproxy`](https://github.com/aws-samples/aws-iot-securetunneling-localproxy) in `/usr/local/bin`, installed automatically by `install.sh` from `bin/localproxy` in the repository (prebuilt for Ubuntu 24.04 x86-64)
-  - for an on-premises VM only: [`aws_signing_helper`](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html) in `/usr/local/bin`, installed automatically by `install.sh` from `bin/aws_signing_helper` in the repository (prebuilt for Ubuntu 24.04 x86-64)
-- **Software `install.sh` installs for you:** mosquitto, nginx (stream module), dnsmasq, chrony and python3-paho-mqtt.
+- **Software `install.sh` installs from the repository** (all prebuilt, nothing compiled here):
+  - AWS IoT [`localproxy`](https://github.com/aws-samples/aws-iot-securetunneling-localproxy) in `/usr/local/bin`, installed automatically by `install.sh` from `mgt-station/bin/localproxy` in the repository (prebuilt for Ubuntu 24.04 x86-64)
+  - for an on-premises VM only: [`aws_signing_helper`](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html) in `/usr/local/bin`, installed automatically by `install.sh` from `mgt-station/bin/aws_signing_helper` in the repository (prebuilt for Ubuntu 24.04 x86-64)
+- **Software `install.sh` installs for you:** AWS CLI v2 (the official installer, if `aws` is missing), mosquitto, nginx (stream module), dnsmasq, chrony and python3-paho-mqtt.
 
 ### S1. Prepare the host and SSH access (management station host, then workstation)
 
@@ -448,21 +447,19 @@ You set up the management station from the workstation over SSH.
    ssh <you>@<management-station>             # should now log in without a password
    ```
 
-### S3. Install the prerequisite tools (management station)
+### S3. Get the repository (management station)
 
-1. **Get this repository** onto the management station (`git clone <repo-url> aprs-fleet`, then `cd aprs-fleet`). Every later command on the management station runs from this checkout.
-2. **AWS CLI v2** (prebuilt): `./1_install_aws-cli.sh`, as your normal user (it uses `sudo`). It needs only `curl` and `unzip`.
-Check before going on: `aws --version` prints a result.
+**Get this repository** onto the management station (`git clone <repo-url> aprs-fleet`, then `cd aprs-fleet`). Every later command on the management station runs from this checkout. Install nothing else by hand: `install.sh` (S5) installs AWS CLI v2 and the other tools. Don't run the scripts in `workstation/` here.
 
 ### S4. Create `station.env` (management station)
 
-In the checkout: `cp station/station.env.example station.env`, then edit it. The example's values (account `111122223333`, `iot-mgmt.example.net`, `192.0.2.x`) are placeholders and must all be replaced. The file holds no secrets. `install.sh` refuses it if it contains AWS access keys or a `PI_NETWORKS` of `0.0.0.0/0`.
+In the checkout: `cp mgt-station/station.env.example station.env`, then edit it. The example's values (account `111122223333`, `iot-mgmt.example.net`, `192.0.2.x`) are placeholders and must all be replaced. The file holds no secrets. `install.sh` refuses it if it contains AWS access keys or a `PI_NETWORKS` of `0.0.0.0/0`.
 
 Keep this file in the checkout: it is the master copy. `install.sh` copies it to `/etc/iot-fleet/station.env` on every run, so make later changes here and re-run `install.sh`.
 
 | Setting | Value | Where to get it |
 |---|---|---|
-| `AWS_REGION`, `ACCOUNT_ID`, `DATA_BUCKET`, `ART_BUCKET`, `TES_ROLE`, `TES_ALIAS`, `DEVICE_POLICY` | the same values as in `env.sh` | `env.sh` on the administrator's workstation (written by step 3). Copy those lines; do not copy `env.sh` itself, which also holds your SSO profile |
+| `AWS_REGION`, `ACCOUNT_ID`, `DATA_BUCKET`, `ART_BUCKET`, `TES_ROLE`, `TES_ALIAS`, `DEVICE_POLICY` | the same values as in `workstation/env.sh` | `workstation/env.sh` on the administrator's workstation (written by step 3). Copy those lines; do not copy `workstation/env.sh` itself, which also holds your SSO profile |
 | `STATION_HOST` | how the Pis will reach the management station: its IP address (preferred) or DNS name | your network. An IP avoids a brief DNS lookup on a Pi's first boot (see [Network at first boot](DEVICE-SETUP.md#network-at-first-boot)) |
 | `STATION_PI_IP` | the management station's own address on the Pi network. DNS, NTP and the TLS pass-through listen here | your network (`ip addr` on the management station) |
 | `PI_NETWORKS` | the networks the Pis connect from, as comma-separated CIDRs, never `0.0.0.0/0` | your network |
@@ -476,7 +473,7 @@ The IoT endpoints are not set here. `iotctl endpoints` looks them up and records
 ### S5. Run the installer (management station)
 
 ```bash
-sudo station/install.sh --env station.env
+sudo mgt-station/install.sh --env station.env
 ```
 
 - **`CRED_MODE=ec2`:** this run is complete. Make sure the instance profile from step 8 is attached to the instance, then go to S7.
@@ -494,12 +491,12 @@ Step 8 was deferred until now because it needs the CA that S5 created. Only the 
 
    ```bash
    scp <you>@<management-station>:/etc/iot-fleet/rolesanywhere-ca.pem ca.pem
-   ./8_create_station-role.sh rolesanywhere ca.pem     # prints RA_TRUST_ANCHOR_ARN, RA_PROFILE_ARN, RA_ROLE_ARN
+   workstation/8_create_station-role.sh rolesanywhere ca.pem     # prints RA_TRUST_ANCHOR_ARN, RA_PROFILE_ARN, RA_ROLE_ARN
    ```
 2. **Management station:** add the three printed `RA_*` lines to `station.env`, then run the installer again:
 
    ```bash
-   sudo station/install.sh --env station.env
+   sudo mgt-station/install.sh --env station.env
    ```
    This run writes the AWS configuration for the `iot-fleet` service account and finishes without the warning.
 
@@ -528,7 +525,7 @@ Follow TEAM's own guide, in order: [Prerequisites](https://aws-samples.github.io
 - **Deploy into the TEAM account** (`aprs-team`), never the management account or the fleet account. TEAM's prerequisites register it as the delegated administrator for IAM Identity Center, CloudTrail Lake and account management, and create an organization event data store in it. These registrations are made from the management account, with your `APRSOrgAdministrator` access. Registering a delegated administrator through Organizations raises an `aprs-access-organization` alert; whether every registration path is logged as that event is on the [live-validation list](TESTING.md#behavior-that-needs-live-validation).
 - **Groups:** give `TEAMAdmins` and `TEAMAuditors` from the step 2 prerequisites when TEAM's deployment asks for its admin and auditor groups.
 - **CLI profiles:** TEAM's deployment uses its own profiles for the management account and the TEAM account. `aprs-org` works for the management account. Add one for the TEAM account the same way (`aws configure sso`), choosing the TEAM account.
-- Afterwards, `org/setup-org.sh` reports the TEAM account as Identity Center's delegated administrator when you re-run it.
+- Afterwards, `workstation/setup-org.sh` reports the TEAM account as Identity Center's delegated administrator when you re-run it.
 
 ### Set who may request and who approves
 
@@ -561,12 +558,12 @@ From now on, the bootstrap scripts on the workstation fail with an access error 
 
 ### The management account
 
-TEAM can't grant access to the management account, so `APRSOrgAdministrator` stays a standing assignment for the small `APRSOrgAdmins` group. It's needed only for Organization-level changes: running `org/setup-org.sh` again, editing the service control policy, TEAM's deployment and updates, and new accounts. Keep that group to one or two people, keep its sessions at 1 hour, and keep fleet work out of it. It isn't assigned on the fleet account, but because Identity Center lives in the management account, its holders *could* assign themselves fleet access, bypassing TEAM's approval. They can't hide it: the assignment sends an `aprs-access-identity-center` alert, the session in the fleet account sends an `aprs-access-elevated-session` alert, and the organization trail records both. Every `APRSOrgAdministrator` session and Organization policy change sends an alert too. The root user isn't part of any routine procedure.
+TEAM can't grant access to the management account, so `APRSOrgAdministrator` stays a standing assignment for the small `APRSOrgAdmins` group. It's needed only for Organization-level changes: running `workstation/setup-org.sh` again, editing the service control policy, TEAM's deployment and updates, and new accounts. Keep that group to one or two people, keep its sessions at 1 hour, and keep fleet work out of it. It isn't assigned on the fleet account, but because Identity Center lives in the management account, its holders *could* assign themselves fleet access, bypassing TEAM's approval. They can't hide it: the assignment sends an `aprs-access-identity-center` alert, the session in the fleet account sends an `aprs-access-elevated-session` alert, and the organization trail records both. Every `APRSOrgAdministrator` session and Organization policy change sends an alert too. The root user isn't part of any routine procedure.
 
 ### When you need administrator access again
 
 - **Fleet account** (steps 4–9 again when an update changes a policy; step 8 for a new or replaced Roles Anywhere CA, or a second management station; undoing a break-glass action): request `AdministratorAccess` in TEAM, get it approved, then on the workstation run `aws sso login --profile aprs` (add `--use-device-code` without a local browser) and make the change. End the request in TEAM when you're done.
-- **Organization** (`org/setup-org.sh`, the service control policy, TEAM itself): a member of `APRSOrgAdmins`, with `aws sso login --profile aprs-org`. Re-run the script as `org/setup-org.sh --alert-email <address> --fleet-account <fleet account id>`, because you hold no fleet-account access.
+- **Organization** (`workstation/setup-org.sh`, the service control policy, TEAM itself): a member of `APRSOrgAdmins`, with `aws sso login --profile aprs-org`. Re-run the script as `workstation/setup-org.sh --alert-email <address> --fleet-account <fleet account id>`, because you hold no fleet-account access.
 
 Even with `AdministratorAccess`, the service control policy stops anyone but the management station from deploying or issuing device certificates. Fleet operations always go through `iotctl`.
 
@@ -600,11 +597,11 @@ The management station is ready. In this order:
 | `install.sh` warns that Roles Anywhere ARNs are not set | Expected on the first run with `CRED_MODE=rolesanywhere`. Continue with S6 |
 | `iotctl: … is not a member of iot-management` | `id` shows your groups. Log out and in after being added |
 | `iotctl: refusing to run with stored AWS keys` | Remove the key files from `/var/lib/iot-fleet/.aws`. The management station uses its instance profile or Roles Anywhere |
-| Step 3 or 9: `is the Organization's management account` | The `aprs` profile signs in to the management account. Re-run `./2_configure_credentials.sh` (delete the `aprs` profile from `~/.aws/config` first) and choose the fleet account, then re-run `./3_create_folder-n-environment.sh`. `env.sh` looks the account up each time it's sourced, so it needn't be regenerated |
-| Step 3 or 9: `is not in an AWS Organization` | Create the Organization and the fleet member account first ([step 2 prerequisites](#step-2-2_configure_credentialssh-then-2_configure_credentialssh---org)) |
-| `org/setup-org.sh`: `Identity Center group(s) missing` | Create the groups with exactly those names in the IAM Identity Center console ([step 2 prerequisites](#step-2-2_configure_credentialssh-then-2_configure_credentialssh---org)), then re-run |
-| `org/setup-org.sh`: `cannot use the aprs-org profile` or `not the management account` | Run `./2_configure_credentials.sh --org` and choose the management account with `APRSOrgAdministrator` |
-| `org/setup-org.sh`: `cannot tell the IAM Identity Center region` | Run it as `IDC_REGION=<region> org/setup-org.sh --alert-email <address>` |
-| No alert emails arrive | Confirm the subscription email for each region and account (SNS sends one per topic). Re-running `org/setup-org.sh` should produce an Identity Center alert to test with |
+| Step 3 or 9: `is the Organization's management account` | The `aprs` profile signs in to the management account. Re-run `workstation/2_configure_credentials.sh` (delete the `aprs` profile from `~/.aws/config` first) and choose the fleet account, then re-run `workstation/3_create_folder-n-environment.sh`. `workstation/env.sh` looks the account up each time it's sourced, so it needn't be regenerated |
+| Step 3 or 9: `is not in an AWS Organization` | Create the Organization and the fleet member account first ([step 2 prerequisites](#step-2-workstation2_configure_credentialssh-then-workstation2_configure_credentialssh---org)) |
+| `workstation/setup-org.sh`: `Identity Center group(s) missing` | Create the groups with exactly those names in the IAM Identity Center console ([step 2 prerequisites](#step-2-workstation2_configure_credentialssh-then-workstation2_configure_credentialssh---org)), then re-run |
+| `workstation/setup-org.sh`: `cannot use the aprs-org profile` or `not the management account` | Run `workstation/2_configure_credentials.sh --org` and choose the management account with `APRSOrgAdministrator` |
+| `workstation/setup-org.sh`: `cannot tell the IAM Identity Center region` | Run it as `IDC_REGION=<region> workstation/setup-org.sh --alert-email <address>` |
+| No alert emails arrive | Confirm the subscription email for each region and account (SNS sends one per topic). Re-running `workstation/setup-org.sh` should produce an Identity Center alert to test with |
 | A bootstrap script fails with `AccessDenied` or `ForbiddenException` after Part 4 | Expected without an active TEAM request. See [When you need administrator access again](#when-you-need-administrator-access-again) |
 | An administrator's deployment, certificate or tunnel call fails with an explicit deny from a service control policy | Expected: `APRSFleetGuardrails` lets only the management station do these. Use `iotctl` |

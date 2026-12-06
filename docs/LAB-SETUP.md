@@ -12,21 +12,21 @@ Use this document to wipe a lab or test installation and start again from [FIRST
 | Management station | a new VM. Destroy the old one's disk: it holds the CA keys and the SSH key that old Pi images trust | [Management station](#management-station) |
 | Pis and SD cards | reflashing every card with a new image | [Pis and SD cards](#pis-and-sd-cards) |
 | AWS, fleet resources | deleting everything steps 4–9 and the management station created, wherever they live | [Remove the fleet's AWS resources](#remove-the-fleets-aws-resources) |
-| AWS, Organization level | undoing `org/setup-org.sh`, and TEAM's uninstall | [Organization-level resources](#organization-level-resources) |
+| AWS, Organization level | undoing `workstation/setup-org.sh`, and TEAM's uninstall | [Organization-level resources](#organization-level-resources) |
 
 Do the AWS part **before** you retire the old workstation if you can: it already has a signed-in profile for the old account. Otherwise, configure a profile for it on the new workstation first ([Sign in to the old account](#sign-in-to-the-old-account)).
 
 ## Which situation you're in
 
-**A. Moving from the old single-account layout** (before `org/setup-org.sh` existed). The fleet's resources live in one AWS account, the one IAM Identity Center is enabled in. That account becomes the Organization's **management account**, so every fleet resource in it must go. Do:
+**A. Moving from the old single-account layout** (before `workstation/setup-org.sh` existed). The fleet's resources live in one AWS account, the one IAM Identity Center is enabled in. That account becomes the Organization's **management account**, so every fleet resource in it must go. Do:
 1. [Remove the fleet's AWS resources](#remove-the-fleets-aws-resources) in that account, including the access controls if you ran an earlier step 9.
 2. [Prepare the old account as the management account](#prepare-the-old-account-as-the-management-account).
-3. Continue with the [step 2 prerequisites](FIRST-TIME-SETUP.md#step-2-2_configure_credentialssh-then-2_configure_credentialssh---org): create the fleet and TEAM member accounts, then the rest.
+3. Continue with the [step 2 prerequisites](FIRST-TIME-SETUP.md#step-2-workstation2_configure_credentialssh-then-workstation2_configure_credentialssh---org): create the fleet and TEAM member accounts, then the rest.
 
 **B. Resetting the current multi-account layout.** Keep the Organization, Identity Center and the member accounts. Do:
 1. [Remove the fleet's AWS resources](#remove-the-fleets-aws-resources) in the **fleet account**. Clean it in place rather than closing it ([why](#closing-the-fleet-account-instead)).
-2. Optionally undo the [Organization-level resources](#organization-level-resources). Re-running `org/setup-org.sh` is safe, so you only need to remove them if you're changing their design or tearing everything down.
-3. Continue with [step 3](FIRST-TIME-SETUP.md#step-3-3_create_folder-n-environmentsh).
+2. Optionally undo the [Organization-level resources](#organization-level-resources). Re-running `workstation/setup-org.sh` is safe, so you only need to remove them if you're changing their design or tearing everything down.
+3. Continue with [step 3](FIRST-TIME-SETUP.md#step-3-workstation3_create_folder-n-environmentsh).
 
 The project's first versions (the numbered scripts up to `22_…sh`) also created fleet provisioning, claim certificate and Systems Manager resources. The steps below remove those too. Skip any command whose resource doesn't exist.
 
@@ -263,8 +263,8 @@ Run the [inventory](#take-an-inventory-first) again. Every command should print 
 
 Situation A only. Once the fleet's resources are gone, the old account holds Identity Center and, usually, an Organization. In the IAM Identity Center console:
 
-1. **Old permission sets.** If an earlier step 9 created `APRSFleetReadOnly` and `APRSFleetBreakGlass`, go to **AWS accounts**, select this account, and remove their assignments. Then delete both sets under **Permission sets**. `org/setup-org.sh` creates them again, on the fleet account.
-2. **Keep or reset Identity Center.** Keeping it is simplest: users, MFA devices, groups and the access portal URL all stay. To reset it completely, delete the IAM Identity Center configuration (in its **Settings**). That deletes every user, group, permission set and assignment, and a new instance gets a new access portal URL. You then do the [step 2 prerequisites](FIRST-TIME-SETUP.md#step-2-2_configure_credentialssh-then-2_configure_credentialssh---org) from the start, signed in as root.
+1. **Old permission sets.** If an earlier step 9 created `APRSFleetReadOnly` and `APRSFleetBreakGlass`, go to **AWS accounts**, select this account, and remove their assignments. Then delete both sets under **Permission sets**. `workstation/setup-org.sh` creates them again, on the fleet account.
+2. **Keep or reset Identity Center.** Keeping it is simplest: users, MFA devices, groups and the access portal URL all stay. To reset it completely, delete the IAM Identity Center configuration (in its **Settings**). That deletes every user, group, permission set and assignment, and a new instance gets a new access portal URL. You then do the [step 2 prerequisites](FIRST-TIME-SETUP.md#step-2-workstation2_configure_credentialssh-then-workstation2_configure_credentialssh---org) from the start, signed in as root.
 3. **`AdministratorAccess` on this account.** The old setup assigned it here, which TEAM can't work with (it can't manage a permission set provisioned to the management account). Don't remove it yet: create `APRSOrgAdministrator`, assign it to `APRSOrgAdmins` on this account (step 2 prerequisites, items 7 and 8), and sign in with it. Only then remove the `AdministratorAccess` assignment here. If you remove it first, only the root user can get back in.
 4. **IAM users and access keys.** Check **IAM → Users** for users or access keys made along the way, and delete what isn't needed. The project uses none.
 
@@ -272,7 +272,7 @@ Then continue with the step 2 prerequisites: create the Organization if there is
 
 ## Organization-level resources
 
-Situation B, and only to remove these for good. Use the `aprs-org` profile (the management account, with `APRSOrgAdministrator`). Re-running `org/setup-org.sh` repairs them, so you don't need to delete them before a normal reset.
+Situation B, and only to remove these for good. Use the `aprs-org` profile (the management account, with `APRSOrgAdministrator`). Re-running `workstation/setup-org.sh` repairs them, so you don't need to delete them before a normal reset.
 
 | Resource | How to remove it |
 |---|---|
@@ -313,7 +313,7 @@ ssh-keygen -R <management-station>
 ssh-keygen -R <build-pi>
 ```
 
-`git clean -X` removes only ignored files. Committed files, including the Greengrass pin `image/greengrass/artifacts.lock`, stay. Delete old image files (`aprs-base.img`, `aprs-image-bundle.tar`) too: they contain the old management station's CA certificate and SSH key.
+`git clean -X` removes only ignored files. Committed files, including the Greengrass pin `workstation/image/greengrass/artifacts.lock`, stay. Delete old image files (`aprs-base.img`, `aprs-image-bundle.tar`) too: they contain the old management station's CA certificate and SSH key.
 
 ## Management station
 

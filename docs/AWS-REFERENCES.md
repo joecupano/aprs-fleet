@@ -25,7 +25,7 @@ Used by bootstrap steps 1 and 2 (`aws configure sso`, `aws sso login`). The admi
 - [IAM security best practices (temporary credentials over long-term keys)](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html)
 - [`aws sts get-caller-identity`](https://docs.aws.amazon.com/cli/latest/reference/sts/get-caller-identity.html)
 
-### 1.1a Accounts, people and guardrails (step 2 prerequisites, `org/setup-org.sh`, step 9, Part 4)
+### 1.1a Accounts, people and guardrails (step 2 prerequisites, `workstation/setup-org.sh`, step 9, Part 4)
 
 Used to put the fleet in its own member account, guard it with a service control policy, replace standing administrator access with read-only and break-glass permission sets and approved TEAM requests, and alert on Identity Center and Organization changes, elevated sessions and root activity.
 

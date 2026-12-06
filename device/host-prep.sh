@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Host baseline for APRS receivers: everything the Pi needs from the OS, in one
 # file (one sha256), so component recipes never run as root.
+# Identical copies: device/host-prep.sh (built into Pi images by workstation/)
+# and mgt-station/device/host-prep.sh (the station's copy, for patching and the
+# image bundle check). tests/test_layout.sh checks they match.
 #
 #   sudo bash host-prep.sh check
 #       NON-MUTATING. One line per difference from the baseline; exit 1 on drift.
@@ -26,7 +29,7 @@
 #       --image   image-build chroot: no live-system actions
 #   bash host-prep.sh show-file NAME     print an embedded file (tests, review)
 #
-# Applied at image build (default: on a build Pi; optional: image/pi-gen) and
+# Applied at image build (default: on a build Pi; optional: workstation/image/pi-gen) and
 # afterwards ONLY through the patch workflow (iotctl patch), canary first.
 # Installed copy: /usr/local/sbin/aprs-host-prep
 set -euo pipefail

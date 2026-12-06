@@ -1,8 +1,6 @@
-# Downloaded installer (pinned by image/greengrass/artifacts.lock, which IS committed;
-# workstation/image.sh keeps the downloaded .deb under build/)
-device/artifacts/
-
-# Generated locally; may contain account IDs, ARNs or device identities
+# Generated locally; may contain account IDs, ARNs or device identities.
+# The steps write these under workstation/ (and workstation/image.sh keeps the
+# downloaded Greengrass .deb in workstation/build/; artifacts.lock IS committed).
 env.sh
 # ...but the synthetic test fixture is committed
 !tests/fixtures/env.sh
@@ -16,19 +14,14 @@ patches/
 retirements/
 releases/*.history
 releases/*.canary-ok
-releases/deploy.sh
 *.csr
 *.pem.crt
 *.key
 *.pem
 
-# AWS CLI installer leftovers from 1_install_aws-cli.sh
-awscliv2.zip
-aws/
-
 # Station configuration copied locally (contains account IDs)
 /station.env
-/station/station.env
+/mgt-station/station.env
 
 # Python bytecode
 __pycache__/

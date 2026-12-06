@@ -4,7 +4,7 @@ This document walks you through turning a Raspberry Pi into an enrolled fleet re
 
 You build the image once per management station, and again when the Pi baseline or Greengrass changes. You repeat the per-card steps for every new Pi.
 
-**Images are built entirely on the administrator workstation.** The management station builds nothing and runs no image commands. It only publishes its *public* identity, which every image must contain so that Pis can recognise the station: the station CA certificate, the `iot-fleet` SSH public key and its address. `station/install.sh` writes these to `/etc/iot-fleet/public/` (readable by anyone, no secrets), and the workstation copies them with `scp`. The image scripts refuse to run on the management station.
+**Images are built entirely on the administrator workstation.** The management station builds nothing and runs no image commands. It only publishes its *public* identity, which every image must contain so that Pis can recognise the station: the station CA certificate, the `iot-fleet` SSH public key and its address. `mgt-station/install.sh` writes these to `/etc/iot-fleet/public/` (readable by anyone, no secrets), and the workstation copies them with `scp`. The image scripts refuse to run on the management station.
 
 ## What you need
 
@@ -47,11 +47,11 @@ In the workstation's checkout:
 
 ```bash
 workstation/image.sh pin-greengrass 2.2.0 <deb-url> <sha256-from-the-release-page>   # once per Greengrass version
-git add image/greengrass/artifacts.lock && git commit -m "Pin Greengrass nucleus lite 2.2.0"
+git add workstation/image/greengrass/artifacts.lock && git commit -m "Pin Greengrass nucleus lite 2.2.0"
 workstation/image.sh bundle --station <you>@<management-station>                       # writes aprs-image-bundle.tar
 ```
 
-- **`pin-greengrass`** downloads the Greengrass nucleus lite `.deb`, checks it against the SHA-256 from the release page, checks Amazon Root CA 1, and writes `image/greengrass/artifacts.lock`. Commit the lock file: it is the pin, so every image built from that commit gets exactly that version. The `.deb` itself is cached under `build/` and not committed. On another checkout, `bundle` downloads it again and checks it against the lock.
+- **`pin-greengrass`** downloads the Greengrass nucleus lite `.deb`, checks it against the SHA-256 from the release page, checks Amazon Root CA 1, and writes `workstation/image/greengrass/artifacts.lock`. Commit the lock file: it is the pin, so every image built from that commit gets exactly that version. The `.deb` itself is cached under `build/` and not committed. On another checkout, `bundle` downloads it again and checks it against the lock.
 - **`bundle`** copies the management station's public files from `/etc/iot-fleet/public/` with `scp`, checks them, and packs `aprs-image-bundle.tar`. It holds this checkout's `host-prep.sh` (the Pi baseline), the station's `station.conf`, CA certificate and SSH public key, and the pinned Greengrass files. It contains **no secrets**.
 - **Same baseline as the station.** The management station also publishes the SHA-256 of its `host-prep.sh`. `bundle` refuses to continue if this checkout's copy differs, because new Pis would then start on a different baseline from the one `iotctl patch` maintains. Check out the commit the station runs, or update the station first. `--allow-baseline-mismatch` overrides the check; such Pis show as baseline `outdated` until patched.
 - **No SSH access to the station from here?** Copy the four files in `/etc/iot-fleet/public/` some other way and use `workstation/image.sh bundle --from <dir>`.
@@ -88,7 +88,7 @@ Build the image from the bundle one of two ways. Both apply the same bundle, so 
 #### Optional: reproducible build with pi-gen
 
 ```bash
-PIGEN_REF=<pi-gen tag or commit> image/build-pi-gen.sh --bundle aprs-image-bundle.tar   # needs git + Docker
+PIGEN_REF=<pi-gen tag or commit> workstation/image/build-pi-gen.sh --bundle aprs-image-bundle.tar   # needs git + Docker
 ```
 
 - **Version:** the pi-gen ref is required and has no default. For 64-bit images, use a release from pi-gen's arm64 line.
@@ -96,7 +96,7 @@ PIGEN_REF=<pi-gen tag or commit> image/build-pi-gen.sh --bundle aprs-image-bundl
 - **Records:** the build writes `build/image/<image>.manifest` and `/etc/iot-fleet/image-release` with the pi-gen commit, the `host-prep.sh` SHA-256 and the bundle checksum.
 - **Reproducibility:** packages come from the live archives at build time. Point `APT_PROXY` at a snapshot mirror for bit-for-bit reproducibility.
 
-An rpi-image-gen build works the same way: run `host-prep.sh apply --image …` from the bundle in the chroot, then remove the host keys and empty the machine-id, as `image/pi-gen/stage-aprs/00-host-prep/00-run.sh` does. A ready-made layer is not included.
+An rpi-image-gen build works the same way: run `host-prep.sh apply --image …` from the bundle in the chroot, then remove the host keys and empty the machine-id, as `workstation/image/pi-gen/stage-aprs/00-host-prep/00-run.sh` does. A ready-made layer is not included.
 
 #### What the image contains
 
@@ -109,7 +109,7 @@ An rpi-image-gen build works the same way: run `host-prep.sh apply --image …` 
 #### When to build a new image
 
 - The Pi baseline (`device/host-prep.sh`) or the pinned Greengrass version changes. Enrolled Pis get baseline changes through `iotctl patch` instead; see [DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#patch-the-os-and-baseline).
-- The management station's SSH key, CA or address changes. Re-run `station/install.sh` on the station so it republishes `/etc/iot-fleet/public/`, then create a new bundle. See [DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#management-station-key-or-ca-change).
+- The management station's SSH key, CA or address changes. Re-run `mgt-station/install.sh` on the station so it republishes `/etc/iot-fleet/public/`, then create a new bundle. See [DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#management-station-key-or-ca-change).
 
 ---
 
@@ -187,7 +187,7 @@ After enrollment, a Pi talks only to the management station. The one exception i
 | Symptom | Check |
 |---|---|
 | `bundle` says `host-prep.sh` differs from the management station's | The workstation checkout and the station run different commits. `git log -1` on both; check out the station's commit, or update the station first ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#update-the-management-stations-code)) |
-| `bundle` says a station file is missing | The station was installed before it published `/etc/iot-fleet/public/`. Re-run `sudo station/install.sh --env station.env` on it |
+| `bundle` says a station file is missing | The station was installed before it published `/etc/iot-fleet/public/`. Re-run `sudo mgt-station/install.sh --env station.env` on it |
 | A token script says the card is not a Raspberry Pi boot partition | The card isn't mounted, or you passed the wrong path. Ubuntu mounts it at `/media/$USER/bootfs`; on WSL2, mount the drive letter first |
 | Pi never appears in `iotctl enroll queue` | Is the token on the boot partition (`iot-enroll.token`) and not expired (`iotctl token list`)? Can the Pi reach the management station on 8884? Check `journalctl -u iot-enrolld` and the mosquitto log on the management station |
 | Request shows `conflict` | Two tokens claimed one thing, or a device changed its CSR. Reject the wrong one with `iotctl enroll reject <token> --reason …` |
