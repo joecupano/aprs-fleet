@@ -27,7 +27,7 @@ This runs, without AWS, network or Pi:
 | `tests/test_host_prep.sh` | Pi baseline, image stage |
 | `tests/test_image.sh` | image inputs on the workstation: the station's published public identity, Greengrass pin, bundle checks (baseline match, bad station files), pi-gen hand-off, refusal on the management station |
 | `tests/test_access.sh` | step 9: fleet-account trail (organization trail reused), alert topics and rules; refuses the management account or an account outside an Organization |
-| `tests/test_org.sh` | `org/setup-org.sh`: every call through the `aprs-org` profile; account checks (management account, active fleet member); permission sets assigned to groups on the fleet account (never users, never the administrator set, never the management account); the SCP created from the rendered file and attached to the fleet account only; organization trail; management-account alerts; stops before any change if a console group is missing |
+| `tests/test_org.sh` | `org/setup-org.sh`: every call through the `aprs-org` profile (and none through `aprs` with `--fleet-account`); account checks (management account, active fleet member); permission sets assigned to groups on the fleet account (never users, never the administrator set, never the management account); the SCP created from the rendered file and attached to the fleet account only; organization trail; management-account alerts; stops before any change if a console group is missing |
 | `tests/test_station.sh` | management station install, `iotctl` identity and audit |
 | `tests/test_certs.sh` | management station certificates: renewal, the try-before-switch step, root-only CA keys, migration from the older layout |
 | `tests/test_lifecycle.sh` | patch, rotate, retire over a faked tunnel |
@@ -105,6 +105,7 @@ These are implemented to the documentation available, but only a sandbox can pro
    - each alert fires in the region it's created for: Identity Center changes (Identity Center region), Organizations changes (`us-east-1`), `AssumeRoleWithSAML` for administrator or break-glass sessions, and root activity and console sign-ins (`us-east-1`)
    - Identity Center changes TEAM makes as delegated administrator are recorded in the TEAM account, not the management account, so `aprs-access-identity-center` doesn't see them. The fleet account's `aprs-access-elevated-session` alert is what catches a TEAM-granted session. Confirm, and decide whether TEAM's own notifications are enough for requests and approvals
    - the SCP: `aws:PrincipalArn` with `ArnNotLike` matches `APRSFleetStationRole` for both credential modes (instance profile and Roles Anywhere sessions), and the `AWSReservedSSO_AdministratorAccess_*` pattern matches Identity Center's role path
+   - registering TEAM's account as delegated administrator (Identity Center, CloudTrail Lake, account management) shows up as `RegisterDelegatedAdministrator` events that `aprs-access-organization` matches
    - TEAM, as delegated administrator, can assign and remove `AdministratorAccess` on the fleet account (it must not be provisioned to the management account)
    - the `wildcard` role-ARN pattern matches the actual `AWSReservedSSO_…` role ARN, including its region path segment
    - the alert email template renders as intended

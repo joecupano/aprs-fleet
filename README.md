@@ -49,7 +49,7 @@ flowchart LR
 
 | I want to… | Read |
 |---|---|
-| Set everything up for the first time: my workstation, the AWS account and the management station | [docs/FIRST-TIME-SETUP.md](docs/FIRST-TIME-SETUP.md) |
+| Set everything up for the first time: my workstation, the AWS accounts and the management station | [docs/FIRST-TIME-SETUP.md](docs/FIRST-TIME-SETUP.md) |
 | Get just the setup steps for the workstation, the management station and the Pi image, without the explanations | [docs/QUICK-START.md](docs/QUICK-START.md) |
 | Understand the security model: keys, certificates, AWS roles and who trusts whom | [docs/FIRST-TIME-SETUP.md, Security model](docs/FIRST-TIME-SETUP.md#security-model) |
 | See exactly how the project uses PKI: CAs, certificate profiles, trust anchors, enrollment binding, renewal and revocation (for readers who know PKI) | [docs/CREDENTIAL.md](docs/CREDENTIAL.md) |
@@ -79,7 +79,7 @@ aprs-fleet/
 ├── workstation/              # run on the administrator workstation: image.sh (Greengrass pin, image bundle),
 │                             # write-token.sh, write-tokens.sh (tokens onto SD cards)
 ├── device/host-prep.sh       # the Pi baseline: account, firewall, sshd, first-boot agent, helpers
-├── image/                    # greengrass/artifacts.lock (pinned nucleus lite), optional pi-gen build
+├── image/                    # greengrass/artifacts.lock (pinned nucleus lite, written by pin-greengrass), optional pi-gen build
 ├── components/               # Greengrass components (Receiver 1.1.0, Uploader 1.1.0)
 ├── deployments/ring.template.json
 ├── pi-setup/aprs_check.sh    # checks to run on a Pi through `iotctl tunnel ssh`
