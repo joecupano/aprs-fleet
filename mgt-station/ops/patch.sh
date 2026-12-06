@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Operator-approved OS updates for Raspberry Pi OS receivers: host packages AND
-# the host baseline (pi/host-prep.sh: rtl-sdr/direwolf/boto3 packages,
+# the host baseline (edge/host-prep.sh: rtl-sdr/direwolf/boto3 packages,
 # udev/modprobe rules, log directory, users).
 #
 # Transport: SSH through an AWS IoT secure tunnel (MQTT/TLS via the
@@ -25,20 +25,20 @@ set -euo pipefail
 # shellcheck source=../lib/common.sh
 source "$(cd "$(dirname "$0")/.." && pwd)/lib/common.sh"
 # shellcheck source=../lib/iot.sh
-source "$APRS_ROOT/lib/iot.sh"
+source "$FLEET_ROOT/lib/iot.sh"
 # shellcheck source=../lib/tunnel.sh
-source "$APRS_ROOT/lib/tunnel.sh"
+source "$FLEET_ROOT/lib/tunnel.sh"
 usage() { sed -n '2,24s/^# \{0,1\}//p' "$0"; exit 2; }
 
 PATCH_TARGETS="${PATCH_TARGETS:-raspios:12:aarch64}"
-HOST_PREP="$APRS_ROOT/pi/host-prep.sh"
+HOST_PREP="$FLEET_ROOT/edge/host-prep.sh"
 PKG_RE='^[a-z0-9][a-z0-9+.-]*=[A-Za-z0-9.+~:-]+$'
 
 patch_dir() { local d; d="$(state_dir patches)/$1"; mkdir -p "$d"; printf '%s' "$d"; }
 
 plan_dir() {
   [[ "${1:-}" =~ ^[0-9a-f]{12}$ ]] || die "invalid plan id '${1:-}'"
-  local d="$APRS_STATE_DIR/patches/$1"
+  local d="$FLEET_STATE_DIR/patches/$1"
   [ -f "$d/plan.env" ] || die "plan $1 not found"
   [ "$(sha256_file "$d/host-prep.sh")" = "$(sed -n 's/^HOST_PREP_SHA256=//p' "$d/plan.env")" ] \
     || die "plan $1: host-prep.sh copy does not match its recorded sha256"
@@ -133,9 +133,9 @@ cmd_apply() {
   plan_packages "$dir" >/dev/null       # validate in this shell (dies on a bad line)
   local pkgs; mapfile -t pkgs < <(plan_packages "$dir")
   load_env; resolve_target "$thing"
-  if [ "$RING" = "$APRS_PROD_RING" ]; then
-    grep -q "verified[[:space:]]$APRS_CANARY_RING" "$dir/log.tsv" 2>/dev/null \
-      || die "plan $plan has no verified canary ($APRS_CANARY_RING) device; patch and verify a canary first"
+  if [ "$RING" = "$FLEET_PROD_RING" ]; then
+    grep -q "verified[[:space:]]$FLEET_CANARY_RING" "$dir/log.tsv" 2>/dev/null \
+      || die "plan $plan has no verified canary ($FLEET_CANARY_RING) device; patch and verify a canary first"
   fi
   echo "Plan $plan for $thing ($RING): host baseline $(sed -n 's/^HOST_PREP_SHA256=//p' "$dir/plan.env" | cut -c1-12), packages:"
   printf '  %s\n' "${pkgs[@]:-(none)}"

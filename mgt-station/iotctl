@@ -47,7 +47,7 @@ audit() {
 quote() { local a out=""; for a in "$@"; do out+=" $(printf '%q' "$a")"; done; printf '%s' "${out# }"; }
 
 # ---- clean, fixed environment for everything below
-export APRS_ACTOR="$ACTOR" APRS_STATE_DIR="$STATE" APRS_ENV_FILE="$ENVF"
+export FLEET_ACTOR="$ACTOR" FLEET_STATE_DIR="$STATE" FLEET_ENV_FILE="$ENVF"
 export HOME="$STATE" AWS_CONFIG_FILE="$STATE/.aws/config" AWS_SHARED_CREDENTIALS_FILE=/dev/null
 export AWS_PROFILE=iot-fleet AWS_SDK_LOAD_CONFIG=1
 export PATH="/usr/local/bin:/usr/bin:/bin"

@@ -21,9 +21,9 @@ set -euo pipefail
 # shellcheck source=../lib/common.sh
 source "$(cd "$(dirname "$0")/.." && pwd)/lib/common.sh"
 # shellcheck source=../lib/iot.sh
-source "$APRS_ROOT/lib/iot.sh"
+source "$FLEET_ROOT/lib/iot.sh"
 # shellcheck source=../lib/tunnel.sh
-source "$APRS_ROOT/lib/tunnel.sh"
+source "$FLEET_ROOT/lib/tunnel.sh"
 usage() { sed -n '2,20s/^# \{0,1\}//p' "$0"; exit 2; }
 
 thing="${1:-}"; shift || usage
@@ -106,12 +106,12 @@ if [ "$exists" = 1 ]; then
   for i in 1 2 3 4 5 6; do
     aws iot delete-thing --thing-name "$thing" 2>/dev/null && break
     [ "$i" = 6 ] && die "delete-thing failed; re-run this command to finish"
-    sleep "$APRS_POLL_SLEEP"
+    sleep "$FLEET_POLL_SLEEP"
   done
   log "deleted thing"
 fi
 prev=""; [ -f "$record" ] && prev="$(cat "$record")"
 cat > "$record" <<EOF
-{"thing":"$thing","retiredAt":"$(now_iso)","retiredBy":"$APRS_ACTOR","revokedCertificates":[$(printf '"%s",' "${revoked[@]:-}" | sed 's/,$//; s/^""$//')],"s3Prefix":"s3://$DATA_BUCKET/aprs/thing=$thing/","previous":${prev:-null}}
+{"thing":"$thing","retiredAt":"$(now_iso)","retiredBy":"$FLEET_ACTOR","revokedCertificates":[$(printf '"%s",' "${revoked[@]:-}" | sed 's/,$//; s/^""$//')],"s3Prefix":"s3://$DATA_BUCKET/aprs/thing=$thing/","previous":${prev:-null}}
 EOF
 log "Retired $thing. Sanitize the hardware before reuse (docs/DEVICE-MANAGEMENT.md 'Retire a device')."

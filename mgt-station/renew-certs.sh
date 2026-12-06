@@ -28,7 +28,7 @@
 set -euo pipefail
 umask 077
 ROOT="${STATION_ROOT:-}"              # tests: fake filesystem root
-SKIP_SYSTEM="${APRS_SKIP_SYSTEM:-0}"  # tests: no root, chown, runuser or systemctl
+SKIP_SYSTEM="${FLEET_SKIP_SYSTEM:-0}"  # tests: no root, chown, runuser or systemctl
 STATE=/var/lib/iot-fleet ETC=/etc/iot-fleet LOGDIR=/var/log/iot-fleet SVC=iot-fleet
 PRIV="$ROOT$ETC/private" MQ="$ROOT$ETC/mqtt" RA="$ROOT$STATE/rolesanywhere"
 RENEW_DAYS="${RENEW_DAYS:-30}" WARN_DAYS="${WARN_DAYS:-21}"
@@ -37,7 +37,7 @@ BROKER_DAYS=825 RA_DAYS=365
 die()  { echo "renew-certs: ERROR: $*" >&2; exit 1; }
 log()  { echo "renew-certs: $*" >&2; }
 own()  { [ "$SKIP_SYSTEM" = 1 ] || chown "$@"; }
-sysrun() { if [ "$SKIP_SYSTEM" = 1 ]; then echo "$*" >> "${APRS_SYSRUN_LOG:-/dev/null}"; else "$@"; fi; }
+sysrun() { if [ "$SKIP_SYSTEM" = 1 ]; then echo "$*" >> "${FLEET_SYSRUN_LOG:-/dev/null}"; else "$@"; fi; }
 as_svc() {
   if [ "$SKIP_SYSTEM" = 1 ]; then "$@"
   else runuser -u "$SVC" -- env -i HOME="$STATE" PATH=/usr/local/bin:/usr/bin:/bin "$@"; fi

@@ -57,7 +57,7 @@ Used to put the fleet in its own member account, guard it with a service control
 
 ### 1.2 Management station credentials: EC2 instance profile
 
-Used by step 8 with `ec2` and `CRED_MODE=ec2`. The management station receives `APRSFleetStationRole` through the instance profile, and no access keys are created.
+Used by step 8 with `ec2` and `CRED_MODE=ec2`. The management station receives `IoTFleetStationRole` through the instance profile, and no access keys are created.
 
 - [IAM roles for Amazon EC2](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/iam-roles-for-amazon-ec2.html)
 - [Using instance profiles](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_switch-role-ec2_instance-profiles.html)
@@ -112,7 +112,7 @@ Used by enrollment (`create-certificate-from-csr`), rotation and retirement. Eac
 
 ### 1.5 Device authorization: IoT policies and thing policy variables
 
-Used by step 6 (`APRSCoreDevicePolicy`). The policy is bound to each device's own thing, so a device can act only as itself.
+Used by step 6 (`IoTFleetCoreDevicePolicy`). The policy is bound to each device's own thing, so a device can act only as itself.
 
 - [AWS IoT Core policies](https://docs.aws.amazon.com/iot/latest/developerguide/iot-policies.html)
 - [AWS IoT Core policy variables (`iot:Connection.Thing.ThingName` and others)](https://docs.aws.amazon.com/iot/latest/developerguide/iot-policy-variables.html)

@@ -2,37 +2,37 @@
 #
 # Organization-level access controls (one-time, management account)
 #
-#   workstation/setup-org.sh --alert-email <address> [--profile aprs-org] [--fleet-account <id>]
+#   workstation/setup-org.sh --alert-email <address> [--profile fleet-org] [--fleet-account <id>]
 #
 # Run on the administrator workstation after step 3 and before step 4, signed
-# in to BOTH profiles: aprs (the fleet member account; env.sh) and aprs-org
+# in to BOTH profiles: fleet (the fleet member account; env.sh) and fleet-org
 # (the Organization's management account; workstation/2_configure_credentials.sh --org).
 # After Part 4 you may hold no fleet-account access: pass --fleet-account <id>
-# instead, and the aprs profile isn't used.
+# instead, and the fleet profile isn't used.
 # Every change below is made in the management account:
 #
 #   Permission sets (IAM Identity Center), assigned to their GROUP on the fleet
 #   account:
-#     APRSFleetReadOnly   -> APRSFleetOperators   look at the fleet (8 h sessions)
-#     APRSFleetBreakGlass -> APRSFleetBreakGlass  only STOP things while the station
+#     IoTFleetReadOnly   -> IoTFleetOperators   look at the fleet (8 h sessions)
+#     IoTFleetBreakGlass -> IoTFleetBreakGlass  only STOP things while the station
 #                                                 is down (1 h sessions)
 #     Inline policies: build/policies/access-{readonly,breakglass}.json.
-#   Service control policy APRSFleetGuardrails, attached to the fleet account:
-#     only APRSFleetStationRole may deploy, publish components, issue
+#   Service control policy IoTFleetGuardrails, attached to the fleet account:
+#     only IoTFleetStationRole may deploy, publish components, issue
 #     certificates, attach IoT policies, change rings, create jobs or open
 #     tunnels; only AdministratorAccess may change the fleet's alerts and trail;
 #     the account can't leave the Organization. Stop actions stay allowed.
-#   CloudTrail: organization trail aprs-org-trail (bucket
-#     aprs-org-cloudtrail-<management account>), unless one already logs.
-#   Alerts: SNS topic aprs-access-alerts (email) and EventBridge rules for
+#   CloudTrail: organization trail iot-fleet-org-trail (bucket
+#     iot-fleet-org-cloudtrail-<management account>), unless one already logs.
+#   Alerts: SNS topic iot-fleet-access-alerts (email) and EventBridge rules for
 #     Identity Center changes, Organizations policy and delegated-administrator
-#     changes, APRSOrgAdministrator sessions and root user activity in the
+#     changes, IoTFleetOrgAdministrator sessions and root user activity in the
 #     management account. Created in us-east-1, the Identity Center region and
 #     AWS_REGION.
 #
 # Needs, from the console first (docs/FIRST-TIME-SETUP.md, Step 2 prerequisites):
-# the fleet member account and the groups APRSFleetAdmins, APRSFleetOperators,
-# APRSFleetBreakGlass and APRSFleetApprovers. TEAM is deployed later (Part 4).
+# the fleet member account and the groups IoTFleetAdmins, IoTFleetOperators,
+# IoTFleetBreakGlass and IoTFleetApprovers. TEAM is deployed later (Part 4).
 # Safe to re-run: existing objects are kept and policies re-applied. A re-run
 # itself raises Identity Center and Organizations alerts.
 set -euo pipefail
@@ -41,7 +41,7 @@ source lib/common.sh
 source lib/access.sh
 usage() { sed -n '3,5s/^# \{0,1\}//p' "$0"; exit 2; }
 
-email="" ORG_PROFILE="${ORG_PROFILE:-aprs-org}"
+email="" ORG_PROFILE="${ORG_PROFILE:-fleet-org}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --alert-email) email="${2:-}"; shift 2 ;;
@@ -55,17 +55,17 @@ done
 [[ "$email" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] \
   || die "--alert-email <address> is required: where security alerts are sent"
 [ -n "$ORG_PROFILE" ] || usage
-[ "${AWS_PROFILE:-aprs}" != "$ORG_PROFILE" ] \
-  || die "AWS_PROFILE is $ORG_PROFILE: unset it (env.sh must resolve the fleet account through the aprs profile)"
+[ "${AWS_PROFILE:-fleet}" != "$ORG_PROFILE" ] \
+  || die "AWS_PROFILE is $ORG_PROFILE: unset it (env.sh must resolve the fleet account through the fleet profile)"
 
 bootstrap_env   # fleet values: ACCOUNT_ID is the fleet account
 require_vars AWS_REGION ACCOUNT_ID DATA_BUCKET DEVICE_POLICY
 FLEET="$ACCOUNT_ID"
 
-GROUP_ADMINS=APRSFleetAdmins GROUP_OPS=APRSFleetOperators GROUP_BG=APRSFleetBreakGlass GROUP_APPROVERS=APRSFleetApprovers
-SET_RO=APRSFleetReadOnly SET_BG=APRSFleetBreakGlass SCP_NAME=APRSFleetGuardrails
-TRAIL=aprs-org-trail
-P="$APRS_STATE_DIR/build/policies" A="$APRS_STATE_DIR/build/org-alerts"
+GROUP_ADMINS=IoTFleetAdmins GROUP_OPS=IoTFleetOperators GROUP_BG=IoTFleetBreakGlass GROUP_APPROVERS=IoTFleetApprovers
+SET_RO=IoTFleetReadOnly SET_BG=IoTFleetBreakGlass SCP_NAME=IoTFleetGuardrails
+TRAIL=iot-fleet-org-trail
+P="$FLEET_STATE_DIR/build/policies" A="$FLEET_STATE_DIR/build/org-alerts"
 KINDS=(identity-center organization elevated-session root)
 
 # ---- render the fleet-account documents first (no AWS)
@@ -83,13 +83,13 @@ MGMT="$(org sts get-caller-identity --query Account --output text)" \
   || die "cannot use the $ORG_PROFILE profile: run workstation/2_configure_credentials.sh --org (or aws sso login --profile $ORG_PROFILE)"
 read -r ORG_ID MASTER <<<"$(org organizations describe-organization --query 'Organization.[Id,MasterAccountId]' --output text)"
 [ "$MGMT" = "$MASTER" ] || die "the $ORG_PROFILE profile is signed in to $MGMT, not the management account $MASTER"
-[ "$FLEET" != "$MGMT" ] || die "the aprs profile resolves to the management account; it must be the fleet member account"
+[ "$FLEET" != "$MGMT" ] || die "the fleet profile resolves to the management account; it must be the fleet member account"
 [ "$(org organizations describe-account --account-id "$FLEET" --query Account.Status --output text 2>/dev/null)" = ACTIVE ] \
   || die "the fleet account $FLEET is not an active member of organization $ORG_ID"
 log "organization $ORG_ID: management account $MGMT, fleet account $FLEET"
 
 # management-account documents
-TRAIL_BUCKET="aprs-org-cloudtrail-${MGMT}"
+TRAIL_BUCKET="iot-fleet-org-cloudtrail-${MGMT}"
 ACCOUNT_ID="$MGMT" fleetpy render-policy trail-bucket --bucket "$TRAIL_BUCKET" --trail "$TRAIL" --org-id "$ORG_ID" \
   --out "$P/org-trail-bucket.json"
 for k in "${KINDS[@]}"; do ACCOUNT_ID="$MGMT" fleetpy render-alert "$k" --out "$A/$k.json"; done
@@ -128,7 +128,7 @@ wait_status() {   # wait_status <describe-subcommand> <id-option> <request-id> <
   for i in $(seq 1 60); do
     st="$(sso sso-admin "$1" --instance-arn "$INSTANCE" "$2" "$3" --query "$4" --output text)"
     case "$st" in SUCCEEDED) return 0 ;; FAILED) die "$1 $3 failed" ;; esac
-    sleep "$APRS_POLL_SLEEP"
+    sleep "$FLEET_POLL_SLEEP"
   done
   die "$1 $3 still $st"
 }
@@ -161,15 +161,15 @@ ensure_set() {   # ensure_set <name> <ISO duration> <description> <policy file> 
     log "assigned $name to its group on the fleet account"
   fi
 }
-ensure_set "$SET_RO" PT8H "APRS fleet: read-only views (IoT, Greengrass, fleet logs, APRS data, CloudTrail)" \
+ensure_set "$SET_RO" PT8H "IoT fleet: read-only views (IoT, Greengrass, fleet logs, APRS data, CloudTrail)" \
   "$P/access-readonly.json" "$G_OPS"
-ensure_set "$SET_BG" PT1H "APRS fleet: emergency stop only (certificates, deployments, tunnels, station access)" \
+ensure_set "$SET_BG" PT1H "IoT fleet: emergency stop only (certificates, deployments, tunnels, station access)" \
   "$P/access-breakglass.json" "$G_BG"
 
 # Report how AdministratorAccess is assigned. On the fleet account Part 4
 # replaces the standing assignment with TEAM. It must not be provisioned to the
 # management account: TEAM, as delegated administrator, can't manage a
-# permission set that is (the management account uses APRSOrgAdministrator).
+# permission set that is (the management account uses IoTFleetOrgAdministrator).
 admin="$(pset_arn AdministratorAccess)"
 if [ -n "$admin" ]; then
   rows="$(sso sso-admin list-account-assignments --instance-arn "$INSTANCE" --account-id "$FLEET" \
@@ -182,7 +182,7 @@ if [ -n "$admin" ]; then
   fi
   if [ -n "$(sso sso-admin list-account-assignments --instance-arn "$INSTANCE" --account-id "$MGMT" \
                --permission-set-arn "$admin" --query 'AccountAssignments[].PrincipalId' --output text | grep -v '^None$')" ]; then
-    warn "AdministratorAccess is assigned on the management account. TEAM can't manage a permission set provisioned there: use a separate APRSOrgAdministrator set for the management account and remove this assignment (docs/FIRST-TIME-SETUP.md, Step 2 prerequisites)"
+    warn "AdministratorAccess is assigned on the management account. TEAM can't manage a permission set provisioned there: use a separate IoTFleetOrgAdministrator set for the management account and remove this assignment (docs/FIRST-TIME-SETUP.md, Step 2 prerequisites)"
   fi
 fi
 
@@ -197,7 +197,7 @@ SCP_ID="$(org organizations list-policies --filter SERVICE_CONTROL_POLICY \
   --query "Policies[?Name=='$SCP_NAME'].Id" --output text | grep -v '^None$' || true)"
 if [ -z "$SCP_ID" ]; then
   SCP_ID="$(org organizations create-policy --type SERVICE_CONTROL_POLICY --name "$SCP_NAME" \
-    --description "APRS fleet: only the station role starts things on Pis; audit stays on" \
+    --description "IoT fleet: only the station role starts things on Pis; audit stays on" \
     --content "file://$P/fleet-scp.json" --query Policy.PolicySummary.Id --output text)"
   log "created service control policy $SCP_NAME"
 else
@@ -228,4 +228,4 @@ else
   log "no IAM Identity Center delegated administrator yet: TEAM is deployed in Part 4"
 fi
 
-log "Done. Confirm the subscription emails, then continue with step 4 (aprs profile)."
+log "Done. Confirm the subscription emails, then continue with step 4 (fleet profile)."

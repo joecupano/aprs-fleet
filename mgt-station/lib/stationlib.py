@@ -218,7 +218,7 @@ Requires=mosquitto.service
 [Service]
 User=iot-fleet
 Group=iot-fleet
-Environment=APRS_STATE_DIR={STATE} IOT_MQTT_PASSWD=/etc/iot-fleet/mqtt/passwd
+Environment=FLEET_STATE_DIR={STATE} IOT_MQTT_PASSWD=/etc/iot-fleet/mqtt/passwd
 EnvironmentFile=/etc/iot-fleet/station.env
 EnvironmentFile=-{STATE}/endpoints.env
 ExecStart=/usr/bin/python3 -I {FLEET}/lib/enrollsvc.py daemon

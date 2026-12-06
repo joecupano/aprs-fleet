@@ -22,9 +22,9 @@ set -euo pipefail
 # shellcheck source=../lib/common.sh
 source "$(cd "$(dirname "$0")/.." && pwd)/lib/common.sh"
 # shellcheck source=../lib/iot.sh
-source "$APRS_ROOT/lib/iot.sh"
+source "$FLEET_ROOT/lib/iot.sh"
 # shellcheck source=../lib/tunnel.sh
-source "$APRS_ROOT/lib/tunnel.sh"
+source "$FLEET_ROOT/lib/tunnel.sh"
 
 usage() { sed -n '2,24s/^# \{0,1\}//p' "$0"; exit 2; }
 
@@ -33,8 +33,8 @@ enroll_dir() { local d; d="$(state_dir enrollments)/$1"; mkdir -p "$d"; chmod 70
 need_ring_authorized() {
   local ring="$1" prod_ok="$2"
   need_ring "$ring"
-  if [ "$ring" = "$APRS_PROD_RING" ] && [ "$prod_ok" != 1 ]; then
-    die "enrolling directly into $APRS_PROD_RING is not authorized without --approve-production (new devices normally start in $APRS_CANARY_RING)"
+  if [ "$ring" = "$FLEET_PROD_RING" ] && [ "$prod_ok" != 1 ]; then
+    die "enrolling directly into $FLEET_PROD_RING is not authorized without --approve-production (new devices normally start in $FLEET_CANARY_RING)"
   fi
 }
 
@@ -46,7 +46,7 @@ cmd_approve() {
       *) die "unknown option $1" ;;
     esac
   done
-  [[ "$key" =~ ^(aprs-pi-[0-9a-f]{8}|[0-9a-f]{16})$ ]] || die "approve <thing|token> <ring>"
+  [[ "$key" =~ ^(edge-(rpi|nuc)-[0-9a-f]{8}|[0-9a-f]{16})$ ]] || die "approve <thing|token> <ring>"
   # ---- local validation: nothing below touches AWS until these pass
   need_ring_authorized "$ring" "$prod_ok"
   local q; q="$(mktemp -d)"; trap 'rm -rf "$q"' RETURN
@@ -99,7 +99,7 @@ CSR_PUBKEY_SHA256=$(csr_pubkey_sha "$csr")
 SSH_HOST_KEY_FP=$(ssh-keygen -lf "$hostkey" | awk '{print $2}')
 TOKEN=$token
 APPROVED_AT=$(now_iso)
-APPROVED_BY=$APRS_ACTOR
+APPROVED_BY=$FLEET_ACTOR
 EOF
   else
     grep -qx "CSR_SHA256=$csrsha" "$dir/approval.env" && grep -qx "RING=$ring" "$dir/approval.env" \
@@ -110,7 +110,7 @@ EOF
   # ---- mutations (each step is safe to repeat)
   if [ "$resuming" = 0 ]; then
     aws iot create-thing --thing-name "$thing" --attribute-payload \
-      "{\"attributes\":{\"role\":\"aprs-rx\",\"ring\":\"$ring\",\"enrollment\":\"pending\",\"csrsha256\":\"$csrsha\",\"approvedBy\":\"$APRS_ACTOR\"}}" \
+      "{\"attributes\":{\"role\":\"aprs-rx\",\"ring\":\"$ring\",\"enrollment\":\"pending\",\"csrsha256\":\"$csrsha\",\"approvedBy\":\"$FLEET_ACTOR\"}}" \
       >/dev/null || die "create-thing failed"
   fi
   aws iot add-thing-to-thing-group --thing-group-name "$ring" --thing-name "$thing" >/dev/null \
@@ -155,14 +155,14 @@ cmd_verify() {
   aws iot update-thing --thing-name "$thing" --attribute-payload \
     '{"attributes":{"enrollment":"active"},"merge":true}' >/dev/null
   cat > "$dir/enrolled.json" <<EOF
-{"thing":"$thing","ring":"$ring","certificateId":"$(cert_id "$arn")","verifiedAt":"$(now_iso)","verifiedBy":"$APRS_ACTOR"}
+{"thing":"$thing","ring":"$ring","certificateId":"$(cert_id "$arn")","verifiedAt":"$(now_iso)","verifiedBy":"$FLEET_ACTOR"}
 EOF
-  log "SUCCESS: $thing enrolled into $ring (verified by $APRS_ACTOR)"
+  log "SUCCESS: $thing enrolled into $ring (verified by $FLEET_ACTOR)"
 }
 
 cmd_status() {
   local thing="${1:-}"; need_thing "$thing"; load_env
-  local dir="$APRS_STATE_DIR/enrollments/$thing"
+  local dir="$FLEET_STATE_DIR/enrollments/$thing"
   echo "local record: $( [ -f "$dir/enrolled.json" ] && cat "$dir/enrolled.json" || echo "${dir} (not verified)")"
   if thing_exists "$thing"; then
     echo "enrollment attr: $(thing_attr "$thing" enrollment)  ring attr: $(thing_attr "$thing" ring)"

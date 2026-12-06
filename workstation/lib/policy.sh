@@ -18,7 +18,7 @@ usage() { sed -n '2,4s/^# \{0,1\}//p' "$0"; exit 2; }
 cmd_render() {
   local out=""; [ "${1:-}" = "--out" ] && out="$2"
   load_env; require_vars AWS_REGION ACCOUNT_ID DATA_BUCKET ART_BUCKET TES_ROLE TES_ALIAS
-  out="${out:-$APRS_STATE_DIR/build/policies}"
+  out="${out:-$FLEET_STATE_DIR/build/policies}"
   mkdir -p "$out"
   export AWS_REGION ACCOUNT_ID DATA_BUCKET ART_BUCKET TES_ROLE TES_ALIAS
   local k

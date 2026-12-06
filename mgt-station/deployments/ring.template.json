@@ -29,5 +29,5 @@
     ]},
     "timeoutConfig": {"inProgressTimeoutInMinutes": 30}
   },
-  "tags": {"fleet": "aprs", "release": "{{RELEASE}}", "ring": "{{RING}}", "actor": "{{APRS_ACTOR}}"}
+  "tags": {"fleet": "iot-fleet", "release": "{{RELEASE}}", "ring": "{{RING}}", "actor": "{{FLEET_ACTOR}}"}
 }

@@ -27,9 +27,9 @@ set -euo pipefail
 # shellcheck source=../lib/common.sh
 source "$(cd "$(dirname "$0")/.." && pwd)/lib/common.sh"
 # shellcheck source=../lib/iot.sh
-source "$APRS_ROOT/lib/iot.sh"
+source "$FLEET_ROOT/lib/iot.sh"
 # shellcheck source=../lib/tunnel.sh
-source "$APRS_ROOT/lib/tunnel.sh"
+source "$FLEET_ROOT/lib/tunnel.sh"
 usage() { sed -n '2,27s/^# \{0,1\}//p' "$0"; exit 2; }
 
 rot_dir() { local d; d="$(state_dir rotations)/$1"; mkdir -p "$d"; chmod 700 "$d"; printf '%s' "$d"; }
@@ -49,7 +49,7 @@ cmd_inventory() {
   load_env
   local now ring t p row status na left flag; now="$(date -u +%s)"
   printf '%-18s %-11s %-12s %-9s %-26s %s\n' THING RING CERT STATUS NOT_AFTER DAYS_LEFT
-  for ring in "${APRS_RINGS[@]}"; do
+  for ring in "${FLEET_RINGS[@]}"; do
     for t in $(none_to_empty "$(aws iot list-things-in-thing-group --thing-group-name "$ring" --query things --output text)"); do
       for p in $(thing_principals "$t"); do
         row="$(aws iot describe-certificate --certificate-id "$(cert_id "$p")" \
@@ -145,9 +145,9 @@ cmd_finalize() {
   require_confirmation "$thing:finalize" "$confirm"
   [ "$(cert_status "$old")" = INACTIVE ] || aws iot update-certificate --certificate-id "$(cert_id "$old")" --new-status INACTIVE
   set_state "$dir" finalized
-  local enr="$APRS_STATE_DIR/enrollments/$thing"
+  local enr="$FLEET_STATE_DIR/enrollments/$thing"
   [ -d "$enr" ] && cp "$dir/new.arn" "$enr/cert.arn"
-  if [ "${APRS_ROTATE_DEVICE_STEPS:-1}" = 1 ]; then
+  if [ "${FLEET_ROTATE_DEVICE_STEPS:-1}" = 1 ]; then
     tunnel_open "$thing"; tunnel_exec iot-rotate-device finalize >/dev/null
   fi
   log "Previous certificate $(cert_id "$old") is INACTIVE and the old key is destroyed on the Pi."
@@ -168,9 +168,9 @@ cmd_rollback() {
     aws iot update-certificate --certificate-id "$(cert_id "$new")" --new-status INACTIVE
   fi
   set_state "$dir" rolled-back
-  local enr="$APRS_STATE_DIR/enrollments/$thing"
+  local enr="$FLEET_STATE_DIR/enrollments/$thing"
   [ -d "$enr" ] && cp "$dir/old.arn" "$enr/cert.arn"
-  if [ "${APRS_ROTATE_DEVICE_STEPS:-1}" = 1 ]; then
+  if [ "${FLEET_ROTATE_DEVICE_STEPS:-1}" = 1 ]; then
     tunnel_open "$thing"; tunnel_exec iot-rotate-device rollback >/dev/null \
       || warn "could not reach $thing; it restores the previous pair itself if the new one fails"
   fi

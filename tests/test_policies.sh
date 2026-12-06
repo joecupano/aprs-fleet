@@ -71,14 +71,14 @@ test_tes_policy_scopes_uploads_to_own_prefix() {
   pycheck '
 s = stmts(load("tes"))
 up = s["UploadOwnThingPrefix"]
-assert up["Resource"] == "arn:aws:s3:::aprs-sigint-data-111122223333/aprs/thing=${credentials-iot:ThingName}/*", up
+assert up["Resource"] == "arn:aws:s3:::iot-fleet-data-111122223333/aprs/thing=${credentials-iot:ThingName}/*", up
 assert up["Condition"]["Null"] == {"credentials-iot:ThingName": "false"}
 assert sorted(up["Action"]) == ["s3:AbortMultipartUpload", "s3:PutObject"]
 # artifact access is read-only and writes are explicitly denied
 r = s["ReadFleetArtifacts"]
-assert r["Action"] == "s3:GetObject" and r["Resource"].startswith("arn:aws:s3:::aprs-gg-artifacts-111122223333/com.ne2z.aprs.")
+assert r["Action"] == "s3:GetObject" and r["Resource"].startswith("arn:aws:s3:::iot-fleet-artifacts-111122223333/com.ne2z.aprs.")
 d = s["DenyArtifactWrites"]
-assert d["Effect"] == "Deny" and "s3:PutObject" in d["Action"] and d["Resource"] == "arn:aws:s3:::aprs-gg-artifacts-111122223333/*"
+assert d["Effect"] == "Deny" and "s3:PutObject" in d["Action"] and d["Resource"] == "arn:aws:s3:::iot-fleet-artifacts-111122223333/*"
 # no statement grants writes to the artifact bucket
 for x in s.values():
     if x["Effect"] == "Allow" and any(a.startswith("s3:Put") for a in lst(x["Action"])):
@@ -99,7 +99,7 @@ assert trust["Principal"] == {"Service": "credentials.iot.amazonaws.com"}
 test_buckets_enforce_https_and_deny_device_artifact_writes() {
   render
   pycheck '
-for name, bucket in (("data-bucket", "aprs-sigint-data-111122223333"), ("art-bucket", "aprs-gg-artifacts-111122223333")):
+for name, bucket in (("data-bucket", "iot-fleet-data-111122223333"), ("art-bucket", "iot-fleet-artifacts-111122223333")):
     s = stmts(load(name))["DenyInsecureTransport"]
     assert s["Effect"] == "Deny" and s["Condition"] == {"Bool": {"aws:SecureTransport": "false"}}
     assert s["Resource"] == [f"arn:aws:s3:::{bucket}", f"arn:aws:s3:::{bucket}/*"]
@@ -120,17 +120,17 @@ test_linter_rejects_blanket_policies() {
 }
 
 test_malformed_inputs_refuse_to_render() {
-  sed 's/^export ACCOUNT_ID=.*/export ACCOUNT_ID=12345/' "$APRS_ENV_FILE" > "$T/env1.sh"
-  APRS_ENV_FILE="$T/env1.sh" run_fail "$REPO/mgt-station/ops/policy.sh" render --out "$T/p"
+  sed 's/^export ACCOUNT_ID=.*/export ACCOUNT_ID=12345/' "$FLEET_ENV_FILE" > "$T/env1.sh"
+  FLEET_ENV_FILE="$T/env1.sh" run_fail "$REPO/mgt-station/ops/policy.sh" render --out "$T/p"
   assert_contains "$OUT" "ACCOUNT_ID is missing or malformed"
-  sed 's/^export DATA_BUCKET=.*/export DATA_BUCKET=bad\\"bucket/' "$APRS_ENV_FILE" > "$T/env2.sh"
-  APRS_ENV_FILE="$T/env2.sh" run_fail "$REPO/mgt-station/ops/policy.sh" render --out "$T/p"
+  sed 's/^export DATA_BUCKET=.*/export DATA_BUCKET=bad\\"bucket/' "$FLEET_ENV_FILE" > "$T/env2.sh"
+  FLEET_ENV_FILE="$T/env2.sh" run_fail "$REPO/mgt-station/ops/policy.sh" render --out "$T/p"
   assert_contains "$OUT" "DATA_BUCKET is missing or malformed"
   assert_no_aws
 }
 
 test_station_role_is_least_privilege() {
-  set -a; source "$APRS_ENV_FILE"; set +a
+  set -a; source "$FLEET_ENV_FILE"; set +a
   run_ok python3 -I "$REPO/mgt-station/lib/fleetlib.py" render-policy station --out "$T/station.json"
   run_ok python3 -I "$REPO/mgt-station/lib/fleetlib.py" check-policy --station "$T/station.json"
   python3 -I - "$T/station.json" <<'EOF'
@@ -142,10 +142,10 @@ acts = {a for x in d["Statement"] for a in lst(x["Action"])}
 assert not any(a.startswith(("iam:", "sts:", "iot:CreatePolicy", "iot:CreatePolicyVersion", "iot:DeletePolicy")) for a in acts), acts
 assert not any(a.endswith(":*") for a in acts)
 t = s["OpenSSHTunnelsToFleetThings"]
-assert "arn:aws:iot:us-east-1:111122223333:thing/aprs-pi-*" in t["Resource"]
+assert "arn:aws:iot:us-east-1:111122223333:thing/edge-*" in t["Resource"]
 assert t["Condition"] == {"ForAllValues:StringEquals": {"iot:TunnelDestinationService": ["SSH"]}}
-assert s["AttachOnlyTheDevicePolicy"]["Resource"][0] == "arn:aws:iot:us-east-1:111122223333:policy/APRSCoreDevicePolicy"
-assert s["FleetThings"]["Resource"] == "arn:aws:iot:us-east-1:111122223333:thing/aprs-pi-*"
+assert s["AttachOnlyTheDevicePolicy"]["Resource"][0] == "arn:aws:iot:us-east-1:111122223333:policy/IoTFleetCoreDevicePolicy"
+assert s["FleetThings"]["Resource"] == "arn:aws:iot:us-east-1:111122223333:thing/edge-*"
 assert all(r.endswith(("APRS-Ring0", "APRS-Ring1")) or "deployments" in r for r in s["RingDeployments"]["Resource"])
 assert "iot:RotateTunnelAccessToken" not in acts
 wild = sorted(a for x in d["Statement"] if "*" in lst(x["Resource"]) for a in lst(x["Action"]))
@@ -187,10 +187,10 @@ for doc in (ro, bg):
         assert not a.endswith(":*"), a
 # data access stays inside the APRS prefix; logs inside the fleet log groups
 s = stmts(ro)
-assert s["ReadAprsData"]["Resource"] == "arn:aws:s3:::aprs-sigint-data-111122223333/aprs/*"
+assert s["ReadAprsData"]["Resource"] == "arn:aws:s3:::iot-fleet-data-111122223333/aprs/*"
 assert s["ReadFleetLogs"]["Resource"] == "arn:aws:logs:us-east-1:111122223333:log-group:/aws/greengrass/*"
 d = stmts(bg)["DetachStationInstanceProfile"]["Condition"]["ArnEquals"]["ec2:InstanceProfile"]
-assert d == "arn:aws:iam::111122223333:instance-profile/APRSFleetStationProfile", d
+assert d == "arn:aws:iam::111122223333:instance-profile/IoTFleetStationProfile", d
 '
   # the generic linter (no allowances) rejects both: the Resource "*" allow-lists are explicit
   run_fail python3 -I "$REPO/mgt-station/lib/fleetlib.py" check-policy "$T/p/access-readonly.json"
@@ -210,8 +210,8 @@ assert set(ic["eventSource"]) == {"sso.amazonaws.com", "identitystore.amazonaws.
 assert {"CreateAccountAssignment", "PutInlinePolicyToPermissionSet", "CreateGroupMembership"} <= set(ic["eventName"])
 el = L("elevated-session")["detail"]
 w = [x["wildcard"] for x in el["requestParameters"]["roleArn"]]
-assert any("AWSReservedSSO_AdministratorAccess_" in x for x in w) and any("AWSReservedSSO_APRSFleetBreakGlass_" in x for x in w), w
-assert any("AWSReservedSSO_APRSOrgAdministrator_" in x for x in w), w
+assert any("AWSReservedSSO_AdministratorAccess_" in x for x in w) and any("AWSReservedSSO_IoTFleetBreakGlass_" in x for x in w), w
+assert any("AWSReservedSSO_IoTFleetOrgAdministrator_" in x for x in w), w
 assert all(x.startswith("arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/") for x in w), w
 og = L("organization")["detail"]
 assert og["eventSource"] == ["organizations.amazonaws.com"]
@@ -220,9 +220,9 @@ rt = L("root")
 assert rt["detail"] == {"userIdentity": {"type": ["Root"]}}
 assert "AWS Console Sign In via CloudTrail" in rt["detail-type"]
 PY
-  fleetpy_env render-policy alert-topic --topic arn:aws:sns:eu-west-1:111122223333:aprs-access-alerts --out "$T/topic.json" || fail "topic"
-  grep -q 'arn:aws:events:eu-west-1:111122223333:rule/aprs-access-\*' "$T/topic.json"
-  ! fleetpy_env render-policy alert-topic --topic arn:aws:sns:eu-west-1:999999999999:aprs-access-alerts >/dev/null 2>&1 \
+  fleetpy_env render-policy alert-topic --topic arn:aws:sns:eu-west-1:111122223333:iot-fleet-access-alerts --out "$T/topic.json" || fail "topic"
+  grep -q 'arn:aws:events:eu-west-1:111122223333:rule/iot-fleet-access-\*' "$T/topic.json"
+  ! fleetpy_env render-policy alert-topic --topic arn:aws:sns:eu-west-1:999999999999:iot-fleet-access-alerts >/dev/null 2>&1 \
     || fail "accepted another account's topic"
 }
 
@@ -235,7 +235,7 @@ assert len(re.sub(r"\s", "", json.dumps(d))) <= 10240, "SCP over the 10,240 char
 s = {x["Sid"]: x for x in d["Statement"]}
 assert all(x["Effect"] == "Deny" for x in d["Statement"]), "an SCP here only denies"
 st = s["OnlyTheStationStartsThingsOnPis"]
-assert st["Condition"] == {"ArnNotLike": {"aws:PrincipalArn": "arn:aws:iam::111122223333:role/APRSFleetStationRole"}}
+assert st["Condition"] == {"ArnNotLike": {"aws:PrincipalArn": "arn:aws:iam::111122223333:role/IoTFleetStationRole"}}
 assert {"greengrass:CreateDeployment", "greengrass:CreateComponentVersion", "iot:OpenTunnel",
         "iot:CreateCertificateFromCsr", "iot:AttachPolicy", "iot:AttachThingPrincipal",
         "iot:AddThingToThingGroup", "iot:CreateJob"} <= set(st["Action"]), st["Action"]
@@ -257,7 +257,7 @@ PY
 }
 
 test_organization_trail_bucket_policy() {
-  fleetpy_env render-policy trail-bucket --bucket b --trail aprs-org-trail --org-id o-abcdefghij --out "$T/tb.json" || fail "render"
+  fleetpy_env render-policy trail-bucket --bucket b --trail iot-fleet-org-trail --org-id o-abcdefghij --out "$T/tb.json" || fail "render"
   grep -q '"arn:aws:s3:::b/AWSLogs/o-abcdefghij/\*"' "$T/tb.json" || fail "org prefix"
   grep -q '"arn:aws:s3:::b/AWSLogs/111122223333/\*"' "$T/tb.json" || fail "account prefix"
   ! fleetpy_env render-policy trail-bucket --bucket b --trail t --org-id bogus >/dev/null 2>&1 || fail "accepted a bad org id"

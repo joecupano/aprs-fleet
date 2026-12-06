@@ -16,13 +16,13 @@ set -euo pipefail
 # shellcheck source=../lib/common.sh
 source "$(cd "$(dirname "$0")/.." && pwd)/lib/common.sh"
 # shellcheck source=../lib/release.sh
-source "$APRS_ROOT/lib/release.sh"
+source "$FLEET_ROOT/lib/release.sh"
 
 usage() { sed -n '2,15s/^# \{0,1\}//p' "$0"; exit 2; }
 
 recipe_version() {
   sed -n 's/^ComponentVersion:[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' \
-    "$APRS_ROOT/components/$1/recipe.yaml"
+    "$FLEET_ROOT/components/$1/recipe.yaml"
 }
 
 aws_latest() {
@@ -104,7 +104,7 @@ cmd_publish() {
   [ "${1:-}" = "--replace-unregistered-artifacts" ] && replace=1
   case "$c" in com.ne2z.aprs.Receiver|com.ne2z.aprs.Uploader) ;; *) die "unknown component '$c'" ;; esac
   valid_semver "$v" || die "malformed version '$v'"
-  local d="$APRS_ROOT/components/$c" files
+  local d="$FLEET_ROOT/components/$c" files
   files="$(fleetpy check-recipe --dir "$d" --component "$c" --version "$v")"   # no AWS yet
   load_env; require_vars ART_BUCKET AWS_REGION ACCOUNT_ID
   local arn="arn:aws:greengrass:${AWS_REGION}:${ACCOUNT_ID}:components:${c}:versions:${v}" state rc
@@ -142,7 +142,7 @@ cmd_publish() {
       DEPLOYABLE) log "$c $v is DEPLOYABLE"; return 0 ;;
       FAILED) die "$c $v registration FAILED: $(aws greengrassv2 describe-component --arn "$arn" --query status.message --output text)" ;;
     esac
-    sleep "$APRS_POLL_SLEEP"
+    sleep "$FLEET_POLL_SLEEP"
   done
   die "$c $v did not become DEPLOYABLE (last state $state)"
 }
@@ -184,13 +184,13 @@ cmd_deploy() {
   release_render "$ring" "$rel" "$out"            # validates everything; no AWS
   sha="$(check_manifest_lock "$rel")"
   local hist; hist="$(history_path "$ring")"
-  if [ "$ring" = "$APRS_PROD_RING" ]; then
+  if [ "$ring" = "$FLEET_PROD_RING" ]; then
     if [ "$rollback" = 1 ]; then
       [ -n "$(awk -F'\t' -v r="$rel" -v s="$sha" '$2==r && $4==s' "$hist" 2>/dev/null)" ] \
         || die "--rollback only redeploys a manifest previously deployed to $ring ($rel with this sha256 is not in $hist)"
     else
       local ok; ok="$(canary_path "$rel")"
-      [ -f "$ok" ] || die "no canary verification for $rel. Deploy to $APRS_CANARY_RING and run: ops/release.sh verify-canary $rel <thing>"
+      [ -f "$ok" ] || die "no canary verification for $rel. Deploy to $FLEET_CANARY_RING and run: ops/release.sh verify-canary $rel <thing>"
       grep -qx "MANIFEST_SHA256=$sha" "$ok" || die "canary verification for $rel was for a different manifest"
     fi
   fi
@@ -208,7 +208,7 @@ cmd_deploy() {
   log "Creating deployment $rel -> $ring"
   local id; id="$(aws greengrassv2 create-deployment --cli-input-json "file://$out" --query deploymentId --output text)" \
     || die "create-deployment failed"
-  printf '%s\t%s\t%s\t%s\t%s\n' "$(now_iso)" "$rel" "$id" "$sha" "$APRS_ACTOR" >> "$hist"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$(now_iso)" "$rel" "$id" "$sha" "$FLEET_ACTOR" >> "$hist"
   log "Deployment $id created. Track it with: ops/release.sh status $ring"
   echo "$id"
 }
@@ -220,13 +220,13 @@ cmd_verify_canary() {
   load_env; require_vars DATA_BUCKET
   local vals sha hist line id
   vals="$(manifest_values "$rel")"; sha="$(check_manifest_lock "$rel")"
-  hist="$(history_path "$APRS_CANARY_RING")"
+  hist="$(history_path "$FLEET_CANARY_RING")"
   line="$(awk -F'\t' -v r="$rel" -v s="$sha" '$2==r && $4==s' "$hist" 2>/dev/null | tail -1)"
-  [ -n "$line" ] || die "$rel has not been deployed to $APRS_CANARY_RING"
+  [ -n "$line" ] || die "$rel has not been deployed to $FLEET_CANARY_RING"
   id="$(cut -f3 <<<"$line")"
   local fails=0 groups
   groups="$(aws iot list-thing-groups-for-thing --thing-name "$thing" --query 'thingGroups[].groupName' --output text)"
-  [ "$groups" = "$APRS_CANARY_RING" ] || die "$thing is in groups '$groups', expected only $APRS_CANARY_RING"
+  [ "$groups" = "$FLEET_CANARY_RING" ] || die "$thing is in groups '$groups', expected only $FLEET_CANARY_RING"
 
   local st; st="$(aws greengrassv2 list-effective-deployments --core-device-thing-name "$thing" \
       --query "effectiveDeployments[?deploymentId=='$id'].[coreDeviceExecutionStatus,modifiedTimestamp] | [0]" --output text)"
@@ -266,9 +266,9 @@ THING=$thing
 DEPLOYMENT_ID=$id
 MANIFEST_SHA256=$sha
 VERIFIED_AT=$(now_iso)
-VERIFIED_BY=$APRS_ACTOR
+VERIFIED_BY=$FLEET_ACTOR
 EOF
-  log "Canary verified. Promote with: ops/release.sh deploy $APRS_PROD_RING $rel"
+  log "Canary verified. Promote with: ops/release.sh deploy $FLEET_PROD_RING $rel"
 }
 
 latest_deployment_id() {

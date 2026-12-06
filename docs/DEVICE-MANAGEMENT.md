@@ -26,18 +26,18 @@ Every command runs as `iotctl …` from your own account on the management stati
 ### Check a Pi
 
 ```bash
-iotctl status aprs-pi-1a2b3c4d                 # deployments and installed components
-iotctl health aprs-pi-1a2b3c4d                 # core device status and recent logs
-iotctl data   aprs-pi-1a2b3c4d                 # S3 objects and today's CSV
+iotctl status edge-rpi-1a2b3c4d                 # deployments and installed components
+iotctl health edge-rpi-1a2b3c4d                 # core device status and recent logs
+iotctl data   edge-rpi-1a2b3c4d                 # S3 objects and today's CSV
 ```
 
 ### Shell on a Pi
 
 ```bash
-iotctl tunnel ssh aprs-pi-1a2b3c4d             # opens a secure tunnel and an SSH session as iot-admin
+iotctl tunnel ssh edge-rpi-1a2b3c4d             # opens a secure tunnel and an SSH session as iot-admin
 ```
 
-The Pi accepts SSH only from localhost, so the only way in is through an AWS IoT secure tunnel opened by the management station. The session checks the Pi's host key, pinned at enrollment. `iot-admin` has `sudo`. `pi/aprs_check.sh` holds checks you can run in the session.
+The Pi accepts SSH only from localhost, so the only way in is through an AWS IoT secure tunnel opened by the management station. The session checks the Pi's host key, pinned at enrollment. `iot-admin` has `sudo`. `edge/aprs_check.sh` holds checks you can run in the session.
 
 ### Enrollment tokens
 
@@ -51,21 +51,21 @@ iotctl token purge                             # mark tokens past their expiry d
 
 ### Patch the OS and baseline
 
-Greengrass deployments don't touch the operating system. OS packages and the host baseline (`pi/host-prep.sh`) reach enrolled Pis only through `iotctl patch`:
+Greengrass deployments don't touch the operating system. OS packages and the host baseline (`edge/host-prep.sh`) reach enrolled Pis only through `iotctl patch`:
 
 | Change | Path |
 |---|---|
-| OS packages, rtl-sdr/direwolf/boto3, udev/modprobe, firewall, sshd, first-boot agent, rotation helper | edit `pi/host-prep.sh` (bump `HOST_PREP_VERSION`) → `iotctl patch scan` on a canary → `apply` → `verify` → production |
+| OS packages, rtl-sdr/direwolf/boto3, udev/modprobe, firewall, sshd, first-boot agent, rotation helper | edit `edge/host-prep.sh` (bump `HOST_PREP_VERSION`) → `iotctl patch scan` on a canary → `apply` → `verify` → production |
 | Greengrass nucleus lite | not patched: it comes from the `.deb` pinned in the image by `workstation/image.sh pin-greengrass` on the workstation (`workstation/image/greengrass/artifacts.lock`). **Upgrading nucleus lite on enrolled devices is not automated yet**: the patch workflow carries `host-prep.sh` and exact apt versions, not the `.deb`. Until it does, reflash with a new image and re-enroll |
 
 The patch workflow, one Pi at a time:
 
 ```bash
-iotctl patch detect aprs-pi-1a2b3c4d           # which OS and baseline it runs
-iotctl patch scan   aprs-pi-1a2b3c4d           # what would change (changes nothing)
-iotctl patch apply  aprs-pi-1a2b3c4d <plan>    # ◀ APPROVAL POINT: type <thing>:<plan>
-iotctl patch reboot aprs-pi-1a2b3c4d           # only when you decide
-iotctl patch verify aprs-pi-1a2b3c4d <plan>
+iotctl patch detect edge-rpi-1a2b3c4d           # which OS and baseline it runs
+iotctl patch scan   edge-rpi-1a2b3c4d           # what would change (changes nothing)
+iotctl patch apply  edge-rpi-1a2b3c4d <plan>    # ◀ APPROVAL POINT: type <thing>:<plan>
+iotctl patch reboot edge-rpi-1a2b3c4d           # only when you decide
+iotctl patch verify edge-rpi-1a2b3c4d <plan>
 ```
 
 Patch a canary Pi first. Production Pis are refused until a canary has a `verified` entry for the same plan. Patching is supported on `raspios:12:aarch64` (`PATCH_TARGETS`).
@@ -86,7 +86,7 @@ Greengrass deployments never revert package or baseline changes.
    - Open a session with `iotctl tunnel ssh <thing>` and check `/var/log/apt/history.log`.
    - Downgrade the package with `sudo apt-get install <pkg>=<old-version>`, then `sudo systemctl restart greengrass-lite.target`.
    - Run `iotctl patch verify` or `iotctl release verify-canary` again.
-2. **A baseline change broke the device:** apply a plan built from the reverted `pi/host-prep.sh`. The previous baseline is kept in the earlier plan directory.
+2. **A baseline change broke the device:** apply a plan built from the reverted `edge/host-prep.sh`. The previous baseline is kept in the earlier plan directory.
 3. **The device does not come back, or the tunnel no longer connects:** the Pi has no console login with a password, by design.
    - Reflash it from the image and give it a new token.
    - Retire the old identity first: `iotctl retire <thing> --apply --confirm <thing> --skip-drain`.
@@ -98,17 +98,17 @@ Each Pi's certificate proves its identity to AWS. Rotation replaces it with a ne
 
 ```bash
 iotctl rotate inventory                        # every device certificate and its expiry
-iotctl rotate start    aprs-pi-1a2b3c4d        # Pi makes a new key; AWS issues a new certificate
-iotctl rotate verify   aprs-pi-1a2b3c4d        # the Pi reconnected with the new certificate
-iotctl rotate finalize aprs-pi-1a2b3c4d        # old certificate → INACTIVE; the Pi destroys the old key
-iotctl rotate verify   aprs-pi-1a2b3c4d
+iotctl rotate start    edge-rpi-1a2b3c4d        # Pi makes a new key; AWS issues a new certificate
+iotctl rotate verify   edge-rpi-1a2b3c4d        # the Pi reconnected with the new certificate
+iotctl rotate finalize edge-rpi-1a2b3c4d        # old certificate → INACTIVE; the Pi destroys the old key
+iotctl rotate verify   edge-rpi-1a2b3c4d
 ```
 
 If Greengrass doesn't reconnect with the new certificate, the Pi restores the previous pair itself. If anything looks wrong after `start`, run `iotctl rotate rollback <thing>` **before** `finalize`: it reactivates the previous certificate, deactivates the new one and puts the previous key pair back on the Pi. After `finalize` the previous key no longer exists on the Pi. `iotctl rotate inventory --days N` flags certificates expiring within N days (default 60).
 
 #### Certificate compromise
 
-1. Run `iotctl rotate revoke <thing> <cert-id>`. This is immediate and irreversible, and the device also loses its tunnel path. If the management station is down, a member of `APRSFleetBreakGlass` can revoke the certificate in the AWS console instead ([break-glass](FIRST-TIME-SETUP.md#break-glass-when-the-management-station-is-down)).
+1. Run `iotctl rotate revoke <thing> <cert-id>`. This is immediate and irreversible, and the device also loses its tunnel path. If the management station is down, a member of `IoTFleetBreakGlass` can revoke the certificate in the AWS console instead ([break-glass](FIRST-TIME-SETUP.md#break-glass-when-the-management-station-is-down)).
 2. Either retire the device (`iotctl retire <thing> --apply --confirm <thing> --skip-drain`), or reflash it and enroll it again with a new token.
 3. Review CloudTrail and the S3 access history for `aprs/thing=<thing>/`.
 
@@ -144,7 +144,7 @@ sudo gpasswd -d alice iot-management           # remove: takes effect immediatel
 
 Removing someone is one step. Nothing on the Pis changes, because people never hold device keys, and `iotctl` uses the station's own AWS role, not theirs.
 
-**AWS console access** is separate, and managed in IAM Identity Center by group membership: `APRSFleetOperators` (read-only) and `APRSFleetBreakGlass` (emergency stop only). Nobody keeps `AdministratorAccess` on the fleet account after the setup: members of `APRSFleetAdmins` request it through TEAM, and a member of `APRSFleetApprovers` approves ([FIRST-TIME-SETUP.md, Part 4](FIRST-TIME-SETUP.md#part-4-lock-down-administrator-access)). Even then, the fleet's service control policy keeps deployments, device certificates and tunnels to the management station. Every group-membership change sends an alert email.
+**AWS console access** is separate, and managed in IAM Identity Center by group membership: `IoTFleetOperators` (read-only) and `IoTFleetBreakGlass` (emergency stop only). Nobody keeps `AdministratorAccess` on the fleet account after the setup: members of `IoTFleetAdmins` request it through TEAM, and a member of `IoTFleetApprovers` approves ([FIRST-TIME-SETUP.md, Part 4](FIRST-TIME-SETUP.md#part-4-lock-down-administrator-access)). Even then, the fleet's service control policy keeps deployments, device certificates and tunnels to the management station. Every group-membership change sends an alert email.
 
 ### Audit
 
@@ -165,7 +165,7 @@ sudo mgt-station/install.sh --env station.env
 
 Re-running `install.sh` is safe: it copies the code, re-renders the configuration from `station.env`, and keeps the CAs, keys, tokens, endpoints and state. Test changes on the workstation first ([TESTING.md](TESTING.md)).
 
-If the update changes `pi/host-prep.sh`, build new images from the same commit: the workstation's `workstation/image.sh bundle` refuses a checkout whose `host-prep.sh` differs from the station's ([DEVICE-SETUP.md](DEVICE-SETUP.md#1-pin-greengrass-and-create-the-image-bundle-workstation)).
+If the update changes `edge/host-prep.sh`, build new images from the same commit: the workstation's `workstation/image.sh bundle` refuses a checkout whose `host-prep.sh` differs from the station's ([DEVICE-SETUP.md](DEVICE-SETUP.md#1-pin-greengrass-and-create-the-image-bundle-workstation)).
 
 The checkout's `station.env` is the master copy. `install.sh` copies it over `/etc/iot-fleet/station.env` on every run, so edit the checkout's copy, never the one in `/etc`.
 

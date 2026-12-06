@@ -32,13 +32,13 @@ set -euo pipefail
 umask 022
 SRC="$(cd "$(dirname "$0")" && pwd)"        # mgt-station/ in the checkout
 ROOT="${STATION_ROOT:-}"              # tests: fake filesystem root
-SKIP_SYSTEM="${APRS_SKIP_SYSTEM:-0}"  # tests: log system commands instead of running them
+SKIP_SYSTEM="${FLEET_SKIP_SYSTEM:-0}"  # tests: log system commands instead of running them
 FLEET=/opt/iot-fleet STATE=/var/lib/iot-fleet ETC=/etc/iot-fleet LOGDIR=/var/log/iot-fleet
 SVC=iot-fleet GROUP=iot-management
 die() { echo "ERROR: $*" >&2; exit 1; }
 log() { echo "==> $*" >&2; }
 warn() { echo "WARNING: $*" >&2; }
-sysrun() { if [ "$SKIP_SYSTEM" = 1 ]; then echo "$*" >> "${APRS_SYSRUN_LOG:-/dev/null}"; else "$@"; fi; }
+sysrun() { if [ "$SKIP_SYSTEM" = 1 ]; then echo "$*" >> "${FLEET_SYSRUN_LOG:-/dev/null}"; else "$@"; fi; }
 own() { [ "$SKIP_SYSTEM" = 1 ] || chown "$@"; }
 slib() { python3 -I "$SRC/lib/stationlib.py" "$@"; }
 
@@ -192,7 +192,7 @@ no_link "$PUB"; install -d -m 0755 "$PUB"
 install -m 0644 "$ROOT$ETC/station-ca.pem" "$PUB/station-ca.pem"
 install -m 0644 "$ROOT$STATE/ssh/id_ed25519.pub" "$PUB/station-key.pub"
 render pi-station-conf "$PUB/station.conf" 0644
-(cd "$SRC/pi" && sha256sum host-prep.sh) > "$PUB/host-prep.sha256.tmp" && chmod 0644 "$PUB/host-prep.sha256.tmp" \
+(cd "$SRC/edge" && sha256sum host-prep.sh) > "$PUB/host-prep.sha256.tmp" && chmod 0644 "$PUB/host-prep.sha256.tmp" \
   && mv -f "$PUB/host-prep.sha256.tmp" "$PUB/host-prep.sha256"
 own -R root:root "$PUB"
 

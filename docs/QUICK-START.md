@@ -15,9 +15,9 @@ The steps alone, for readers who already know AWS Organizations, IAM Identity Ce
   1. Root user: MFA on, no access keys.
   2. An AWS Organization (all features) with two new member accounts: the **fleet account** (for example `aprs-fleet`) and the **TEAM account** (for example `aprs-team`). Root MFA on each.
   3. IAM Identity Center enabled as an **organization instance**, with MFA required at every sign-in.
-  4. Groups (exact names), with users added: `APRSFleetAdmins`, `APRSFleetApprovers` (different people from the admins), `APRSFleetOperators`, `APRSFleetBreakGlass`, `APRSOrgAdmins`, `TEAMAdmins`, `TEAMAuditors`.
-  5. Permission set `AdministratorAccess` (4-hour sessions), assigned to the **group** `APRSFleetAdmins` on the **fleet account** only.
-  6. Permission set `APRSOrgAdministrator` (the AdministratorAccess policy, 1-hour sessions), assigned to `APRSOrgAdmins` on the **management account**. Never assign `AdministratorAccess` there: TEAM couldn't manage it.
+  4. Groups (exact names), with users added: `IoTFleetAdmins`, `IoTFleetApprovers` (different people from the admins), `IoTFleetOperators`, `IoTFleetBreakGlass`, `IoTFleetOrgAdmins`, `TEAMAdmins`, `TEAMAuditors`.
+  5. Permission set `AdministratorAccess` (4-hour sessions), assigned to the **group** `IoTFleetAdmins` on the **fleet account** only.
+  6. Permission set `IoTFleetOrgAdministrator` (the AdministratorAccess policy, 1-hour sessions), assigned to `IoTFleetOrgAdmins` on the **management account**. Never assign `AdministratorAccess` there: TEAM couldn't manage it.
   7. The AWS access portal URL and the Identity Center region at hand.
 
 ## Part 1: Administrator workstation
@@ -46,20 +46,20 @@ Run these from the checkout. Never run them on the management station; the scrip
 
 ```bash
 workstation/1_install_aws-cli.sh                         # AWS CLI v2
-workstation/2_configure_credentials.sh                   # profile "aprs": fleet account, AdministratorAccess
-workstation/2_configure_credentials.sh --org             # profile "aprs-org": management account, APRSOrgAdministrator
+workstation/2_configure_credentials.sh                   # profile "fleet": fleet account, AdministratorAccess
+workstation/2_configure_credentials.sh --org             # profile "fleet-org": management account, IoTFleetOrgAdministrator
                                                # (add --use-device-code to either if there's no local browser)
 export AWS_REGION=us-east-1                    # optional; this is the default
 workstation/3_create_folder-n-environment.sh             # writes workstation/env.sh; refuses the management account
 workstation/setup-org.sh --alert-email <address>       # management account: permission sets, SCP, org trail, alerts
 workstation/4_create_s3-buckets-n-policy.sh              # data and artifact buckets
 workstation/5_create-token-exchange-role-n-alias.sh      # device role and role alias
-workstation/6_create_iot-core-device-policy.sh           # APRSCoreDevicePolicy
+workstation/6_create_iot-core-device-policy.sh           # IoTFleetCoreDevicePolicy
 workstation/7_create_iot-deployment-groups.sh            # APRS-Ring0, APRS-Ring1
 workstation/9_create_access-controls.sh --alert-email <address>   # fleet account: session and root alerts
 ```
 
-Don't `export AWS_PROFILE=aprs-org`; `workstation/setup-org.sh` passes the profile itself. Confirm the subscription emails that `workstation/setup-org.sh` and step 9 trigger, one per region and account. Neither needs the management station, so run them now and the alerts are working while you build the station. From `workstation/setup-org.sh` on, the service control policy `APRSFleetGuardrails` lets only `APRSFleetStationRole` deploy, issue device certificates or open tunnels in the fleet account.
+Don't `export AWS_PROFILE=fleet-org`; `workstation/setup-org.sh` passes the profile itself. Confirm the subscription emails that `workstation/setup-org.sh` and step 9 trigger, one per region and account. Neither needs the management station, so run them now and the alerts are working while you build the station. From `workstation/setup-org.sh` on, the service control policy `IoTFleetGuardrails` lets only `IoTFleetStationRole` deploy, issue device certificates or open tunnels in the fleet account.
 
 **EC2 only:**
 
@@ -67,11 +67,11 @@ Don't `export AWS_PROFILE=aprs-org`; `workstation/setup-org.sh` passes the profi
 workstation/8_create_station-role.sh ec2
 ```
 
-Then attach the instance profile `APRSFleetStationProfile` to the management station's instance, with IMDSv2 required.
+Then attach the instance profile `IoTFleetStationProfile` to the management station's instance, with IMDSv2 required.
 
 **On-premises VM:** skip step 8 for now. It runs in M5.
 
-When the SSO session expires (`Token has expired`), run `aws sso login --profile aprs` (or `aprs-org`), adding `--use-device-code` if there's no local browser. Steps 3 to 9 and `workstation/setup-org.sh` are safe to re-run.
+When the SSO session expires (`Token has expired`), run `aws sso login --profile fleet` (or `fleet-org`), adding `--use-device-code` if there's no local browser. Steps 3 to 9 and `workstation/setup-org.sh` are safe to re-run.
 
 ## Part 3: Management station
 
@@ -147,12 +147,12 @@ iotctl endpoints                               # first AWS call; confirms the st
 Once `iotctl endpoints` works ([FIRST-TIME-SETUP.md, Part 4](FIRST-TIME-SETUP.md#part-4-lock-down-administrator-access)):
 
 1. **Deploy TEAM into the TEAM account**, following its [prerequisites](https://aws-samples.github.io/iam-identity-center-team/docs/deployment/prerequisites.html) and [deployment process](https://aws-samples.github.io/iam-identity-center-team/docs/deployment/deployment_process.html). Admin and auditor groups: `TEAMAdmins`, `TEAMAuditors`.
-2. **In TEAM** ([admin guide](https://aws-samples.github.io/iam-identity-center-team/docs/guides/admin.html)): an eligibility policy for group `APRSFleetAdmins` → fleet account → `AdministratorAccess`, short max duration, approval required; an approver policy for the fleet account → `APRSFleetApprovers`.
-3. **Test it:** request, approve, sign in, see the `aprs-access-elevated-session` alert, end the request.
-4. **Identity Center console:** set `AdministratorAccess` to 1-hour sessions, then remove its assignment to `APRSFleetAdmins` on the fleet account.
+2. **In TEAM** ([admin guide](https://aws-samples.github.io/iam-identity-center-team/docs/guides/admin.html)): an eligibility policy for group `IoTFleetAdmins` → fleet account → `AdministratorAccess`, short max duration, approval required; an approver policy for the fleet account → `IoTFleetApprovers`.
+3. **Test it:** request, approve, sign in, see the `iot-fleet-access-elevated-session` alert, end the request.
+4. **Identity Center console:** set `AdministratorAccess` to 1-hour sessions, then remove its assignment to `IoTFleetAdmins` on the fleet account.
 5. Check: a `DeleteAccountAssignment` alert email arrives, and `iotctl endpoints` still works.
 
-From then on, administrator access to the fleet account comes only through an approved TEAM request. Organization-level changes (`workstation/setup-org.sh`, the SCP, TEAM itself) use `APRSOrgAdministrator`, which TEAM can't grant. Every session alerts.
+From then on, administrator access to the fleet account comes only through an approved TEAM request. Organization-level changes (`workstation/setup-org.sh`, the SCP, TEAM itself) use `IoTFleetOrgAdministrator`, which TEAM can't grant. Every session alerts.
 
 ## Part 4: Build the Pi image (workstation)
 
@@ -168,17 +168,17 @@ git add workstation/image/greengrass/artifacts.lock && git commit -m "Pin Greeng
 ### I2. Create the bundle
 
 ```bash
-workstation/image.sh bundle --station <you>@<management-station>   # writes aprs-image-bundle.tar
+workstation/image.sh bundle --station <you>@<management-station>   # writes edge-image-bundle.tar
 ```
 
-It refuses to run if this checkout's `pi/host-prep.sh` differs from the station's.
+It refuses to run if this checkout's `edge/host-prep.sh` differs from the station's.
 
 ### I3. Build the image: build Pi (default)
 
-1. **Workstation:** use Raspberry Pi Imager to write Raspberry Pi OS Lite 64-bit (Bookworm) to the build Pi's card, with a user and SSH turned on. Boot the build Pi with internet access and copy the bundle to it: `scp aprs-image-bundle.tar <user>@<build-pi>:`.
+1. **Workstation:** use Raspberry Pi Imager to write Raspberry Pi OS Lite 64-bit (Bookworm) to the build Pi's card, with a user and SSH turned on. Boot the build Pi with internet access and copy the bundle to it: `scp edge-image-bundle.tar <user>@<build-pi>:`.
 2. **Build Pi:** one `sudo` command. `apply` locks your Imager account, so a second `sudo` would fail:
    ```bash
-   tar -xf aprs-image-bundle.tar && cd bundle && sha256sum -c SHA256SUMS
+   tar -xf edge-image-bundle.tar && cd bundle && sha256sum -c SHA256SUMS
    sudo sh -c 'bash host-prep.sh apply --station-conf station.conf --station-ca station-ca.pem \
        --station-key station-key.pub --greengrass greengrass \
      && rm -f /etc/ssh/ssh_host_* && truncate -s0 /etc/machine-id && poweroff'
@@ -194,7 +194,7 @@ It refuses to run if this checkout's `pi/host-prep.sh` differs from the station'
 ### I3 (alternative). Build the image: pi-gen
 
 ```bash
-PIGEN_REF=<pi-gen tag or commit> workstation/image/build-pi-gen.sh --bundle aprs-image-bundle.tar
+PIGEN_REF=<pi-gen tag or commit> workstation/image/build-pi-gen.sh --bundle edge-image-bundle.tar
 ```
 
 The image is written to `build/image/pi-gen/deploy/`.

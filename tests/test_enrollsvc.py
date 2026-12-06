@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Enrollment protocol tests: station service (mgt-station/lib/enrollsvc.py) and the Pi's
-first-boot agent (embedded in pi/host-prep.sh), wired together in-process
+first-boot agent (embedded in edge/host-prep.sh), wired together in-process
 instead of over MQTT/TLS. Synthetic identities only; no network, no AWS."""
 import importlib.util
 import json
@@ -24,8 +24,8 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.t = self.tmp.name
-        os.environ.update({"APRS_STATE_DIR": f"{self.t}/station", "IOT_MQTT_PASSWD": f"{self.t}/passwd",
-                           "IOT_MQTT_RELOAD": "true", "APRS_ACTOR": "alice", "AWS_REGION": "us-east-1",
+        os.environ.update({"FLEET_STATE_DIR": f"{self.t}/station", "IOT_MQTT_PASSWD": f"{self.t}/passwd",
+                           "IOT_MQTT_RELOAD": "true", "FLEET_ACTOR": "alice", "AWS_REGION": "us-east-1",
                            "IOT_DATA_EP": "example0000000-ats.iot.us-east-1.amazonaws.com",
                            "IOT_CRED_EP": "example0000000.credentials.iot.us-east-1.amazonaws.com",
                            "TES_ALIAS": "GreengrassV2TokenExchangeRoleAlias"})
@@ -84,7 +84,7 @@ class TokensAndBroker(Base):
         rec = self.s.load_token(tid2)
         rec["expires_at"] = "2000-01-01T00:00:00Z"
         self.s.write_json(self.s.token_path(tid2), rec)
-        resp = self.s.handle_message(tid2, self.request("aprs-pi-0000abcd"))
+        resp = self.s.handle_message(tid2, self.request("edge-rpi-0000abcd"))
         self.assertEqual(resp["status"], "rejected")
         self.assertEqual(self.s.load_token(tid2)["status"], "expired")
         self.assertNotIn(tid2, open(os.environ["IOT_MQTT_PASSWD"]).read())
@@ -110,58 +110,58 @@ class RequestValidation(Base):
     def test_invalid_requests_never_reach_the_queue(self):
         self.assertRejected(b"{not json", "malformed")
         self.assertRejected(b"x" * 20000, "too large")
-        self.assertRejected(self.request("aprs-pi-XYZ"), "invalid thing name")
-        self.assertRejected(self.request("aprs-pi-0000abcd", csr=self.csr("aprs-pi-ffff0000")), "common name")
-        self.assertRejected(self.request("aprs-pi-0000abcd", hk="ssh-rsa AAAA"), "SSH host key")
-        bad_os = json.loads(self.request("aprs-pi-0000abcd")); bad_os["os"] = {"id": "x; rm -rf /"}
+        self.assertRejected(self.request("edge-rpi-XYZ"), "invalid thing name")
+        self.assertRejected(self.request("edge-rpi-0000abcd", csr=self.csr("edge-rpi-ffff0000")), "common name")
+        self.assertRejected(self.request("edge-rpi-0000abcd", hk="ssh-rsa AAAA"), "SSH host key")
+        bad_os = json.loads(self.request("edge-rpi-0000abcd")); bad_os["os"] = {"id": "x; rm -rf /"}
         self.assertRejected(json.dumps(bad_os).encode(), "os info")
 
     def test_unknown_token_is_rejected(self):
-        resp = self.s.handle_message("0123456789abcdef", self.request("aprs-pi-0000abcd"))
+        resp = self.s.handle_message("0123456789abcdef", self.request("edge-rpi-0000abcd"))
         self.assertEqual(resp["status"], "rejected")
 
     def test_valid_request_is_queued_pending_and_binds_token(self):
-        resp = self.s.handle_message(self.tid, self.request("aprs-pi-0000abcd"))
+        resp = self.s.handle_message(self.tid, self.request("edge-rpi-0000abcd"))
         self.assertEqual(resp, {"status": "pending"})
-        e = self.s.find_entry("aprs-pi-0000abcd")
+        e = self.s.find_entry("edge-rpi-0000abcd")
         self.assertEqual((e["status"], e["token_created_by"]), ("pending", "alice"))
         self.assertTrue(e["ssh_host_key_fp"].startswith("SHA256:"))
-        self.assertEqual(self.s.load_token(self.tid)["thing"], "aprs-pi-0000abcd")
+        self.assertEqual(self.s.load_token(self.tid)["thing"], "edge-rpi-0000abcd")
         # the same token cannot be reused for another device
-        resp = self.s.handle_message(self.tid, self.request("aprs-pi-ffff0000"))
+        resp = self.s.handle_message(self.tid, self.request("edge-rpi-ffff0000"))
         self.assertIn("bound to another device", resp["reason"])
 
     def test_two_tokens_claiming_one_thing_is_a_conflict(self):
-        self.s.handle_message(self.tid, self.request("aprs-pi-0000abcd"))
+        self.s.handle_message(self.tid, self.request("edge-rpi-0000abcd"))
         tid2 = self.s.token_create(14, "").split(".")[0]
-        self.assertEqual(self.s.handle_message(tid2, self.request("aprs-pi-0000abcd", hk=None)), {"status": "pending"})
+        self.assertEqual(self.s.handle_message(tid2, self.request("edge-rpi-0000abcd", hk=None)), {"status": "pending"})
         e2 = self.s.find_entry(tid2)
         self.assertEqual(e2["status"], "conflict")
         with self.assertRaises(SystemExit):           # ambiguous by thing name
-            self.s.find_entry("aprs-pi-0000abcd")
+            self.s.find_entry("edge-rpi-0000abcd")
         with self.assertRaises(SystemExit):           # a conflict cannot be approved
             self.s.queue_approve(tid2, self.sign(e2["csr"], f"{self.t}/c.pem"), "APRS-Ring0")
 
     def test_changed_request_on_same_token_is_a_conflict(self):
-        self.s.handle_message(self.tid, self.request("aprs-pi-0000abcd"))
-        self.s.handle_message(self.tid, self.request("aprs-pi-0000abcd"))   # new CSR + host key
+        self.s.handle_message(self.tid, self.request("edge-rpi-0000abcd"))
+        self.s.handle_message(self.tid, self.request("edge-rpi-0000abcd"))   # new CSR + host key
         self.assertEqual(self.s.find_entry(self.tid)["status"], "conflict")
 
     def test_approve_requires_matching_certificate_and_endpoints(self):
-        self.s.handle_message(self.tid, self.request("aprs-pi-0000abcd"))
-        other = self.sign(self.csr("aprs-pi-0000abcd", name="other"), f"{self.t}/other.pem")
+        self.s.handle_message(self.tid, self.request("edge-rpi-0000abcd"))
+        other = self.sign(self.csr("edge-rpi-0000abcd", name="other"), f"{self.t}/other.pem")
         with self.assertRaises(SystemExit):
-            self.s.queue_approve("aprs-pi-0000abcd", other, "APRS-Ring0")
+            self.s.queue_approve("edge-rpi-0000abcd", other, "APRS-Ring0")
         good = self.sign(self.s.find_entry(self.tid)["csr"], f"{self.t}/good.pem")
         os.environ["IOT_DATA_EP"] = ""
         with self.assertRaises(SystemExit):
-            self.s.queue_approve("aprs-pi-0000abcd", good, "APRS-Ring0")
+            self.s.queue_approve("edge-rpi-0000abcd", good, "APRS-Ring0")
 
     def test_reject_revokes_token(self):
-        self.s.handle_message(self.tid, self.request("aprs-pi-0000abcd"))
-        self.s.queue_reject("aprs-pi-0000abcd", "unknown device")
+        self.s.handle_message(self.tid, self.request("edge-rpi-0000abcd"))
+        self.s.queue_reject("edge-rpi-0000abcd", "unknown device")
         self.assertEqual(self.s.load_token(self.tid)["status"], "revoked")
-        resp = self.s.handle_message(self.tid, self.request("aprs-pi-0000abcd"))
+        resp = self.s.handle_message(self.tid, self.request("edge-rpi-0000abcd"))
         self.assertEqual(resp["status"], "rejected")
 
 
@@ -178,7 +178,7 @@ class FirstBootEndToEnd(Base):
         open(f"{d}/etc/os-release", "w").write('ID=debian\nVERSION_ID="12"\n')
         open(f"{d}/etc/rpi-issue", "w").write("Raspberry Pi reference\n")
         os.environ["IOT_DEVICE_ROOT"] = d
-        src = sh("bash", f"{REPO}/pi/host-prep.sh", "show-file", "iot-firstboot")
+        src = sh("bash", f"{REPO}/edge/host-prep.sh", "show-file", "iot-firstboot")
         open(f"{self.t}/iot_firstboot.py", "wb").write(src)
         spec = importlib.util.spec_from_file_location("iot_firstboot", f"{self.t}/iot_firstboot.py")
         self.a = importlib.util.module_from_spec(spec)
@@ -210,17 +210,17 @@ class FirstBootEndToEnd(Base):
         self.assertEqual(oct(os.stat(saved).st_mode & 0o777), "0o600")
         key = f"{self.dev}/etc/greengrass/device.key"
         self.assertEqual(oct(os.stat(key).st_mode & 0o777), "0o600")
-        e = self.s.find_entry("aprs-pi-0000abcd")
+        e = self.s.find_entry("edge-rpi-0000abcd")
         self.assertEqual(e["status"], "pending")
         self.assertEqual(e["os"]["id"], "raspios")
         # the private key never left the device: the queue holds only the CSR
         self.assertNotIn("PRIVATE KEY", json.dumps(e))
         # an iot-management member approves (AWS half faked by signing the CSR)
-        self.s.queue_approve("aprs-pi-0000abcd", self.sign(e["csr"], f"{self.t}/cert.pem"), "APRS-Ring0")
+        self.s.queue_approve("edge-rpi-0000abcd", self.sign(e["csr"], f"{self.t}/cert.pem"), "APRS-Ring0")
         # round 2: certificate delivered, Greengrass configured, token consumed
         self.assertEqual(self.a.enroll(self.T, sleep=noop, max_rounds=1), 0)
         gg = open(f"{self.dev}/etc/greengrass/config.yaml").read()
-        self.assertIn('thingName: "aprs-pi-0000abcd"', gg)
+        self.assertIn('thingName: "edge-rpi-0000abcd"', gg)
         self.assertIn('iotDataEndpoint: "example0000000-ats.iot.us-east-1.amazonaws.com"', gg)
         self.assertIn('privateKeyPath: "/etc/greengrass/device.key"', gg)
         self.assertTrue(os.path.exists(f"{self.dev}/var/lib/iot-fleet-device/enrolled"))
@@ -233,7 +233,7 @@ class FirstBootEndToEnd(Base):
         token = self.s.token_create(14, "")
         open(f"{self.dev}/boot/firmware/iot-enroll.token", "w").write(token)
         self.a.enroll(self.T, sleep=lambda _s: None, max_rounds=1)
-        self.s.queue_reject("aprs-pi-0000abcd", "not ours")
+        self.s.queue_reject("edge-rpi-0000abcd", "not ours")
         with self.assertRaises(OSError):              # revoked token: broker refuses the login
             self.a.enroll(self.T, sleep=lambda _s: None, max_rounds=1)
 
@@ -244,7 +244,7 @@ class FirstBootEndToEnd(Base):
         tid = token.split(".")[0]
         e = self.s.find_entry(tid)
         # simulate a tampered approval: certificate for some other key
-        forged = self.sign(self.csr("aprs-pi-0000abcd", name="forged"), f"{self.t}/forged.pem")
+        forged = self.sign(self.csr("edge-rpi-0000abcd", name="forged"), f"{self.t}/forged.pem")
         e.update({"status": "approved", "certificate_pem": open(forged).read(), "aws_region": "us-east-1",
                   "iot_data_endpoint": os.environ["IOT_DATA_EP"], "iot_cred_endpoint": os.environ["IOT_CRED_EP"],
                   "iot_role_alias": "GreengrassV2TokenExchangeRoleAlias", "ring": "APRS-Ring0"})
