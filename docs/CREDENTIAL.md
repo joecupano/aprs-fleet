@@ -73,7 +73,7 @@ The Pi's device key is created on the Pi. The station's job is to decide, with a
 2. **Channel:** MQTT over TLS (mosquitto `tls_version tlsv1.2`) to the station's broker on port 8884. The Pi validates the broker chain against the station CA only (`CERT_REQUIRED`, `PROTOCOL_TLS_CLIENT`, so the hostname is checked against the SAN). The client authenticates with a username and password, not a client certificate: the one-time enrollment token.
 3. **Token:** a 64-bit random ID plus a 256-bit random secret. The station stores only SHA-256 of the secret in the token record, and a PBKDF2-SHA512 hash in the broker's password file. Broker ACLs limit each token to its own topics. The token is a bearer secret and the only thing that links a request to a card someone prepared.
 4. **Request checks (station):** the CSR's self-signature must verify; its CN must equal the claimed thing name; it is limited in size. The station records the CSR's SHA-256 and the SHA-256 of its public key (SPKI DER). If the same token later sends a different CSR or host key, the request is marked `conflict`.
-5. **Approval (person, on the station):** `iotctl enroll approve <thing> <ring>`. The certificate is issued:
+5. **Approval (person, on the station):** `iotctl enroll approve <thing> --base <Base ring> [--service <ring>]...`. The confirmation string names the thing and every ring, so the person approves exactly that set. The certificate is issued:
    - `CreateCertificateFromCsr`, created **INACTIVE**, with the ARN journalled first so a retry never issues a second certificate;
    - the station checks that the issued certificate's public key equals the CSR's;
    - the IoT policy is attached, then the certificate is bound to the thing with an `EXCLUSIVE_THING` association;

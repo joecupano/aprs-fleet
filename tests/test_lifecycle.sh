@@ -35,6 +35,7 @@ rotate_rules() {  # rotate_rules <core-last-seen> [prepend]
  {"match": ["update-certificate", "${NEW##*/}", "INACTIVE"], "clear": ["new-active"], "stdout": ""},
  {"match": ["update-certificate", "${OLD##*/}", "INACTIVE"], "set": ["old-inactive"], "stdout": ""},
  {"match": ["update-certificate", "${OLD##*/}", "ACTIVE"], "clear": ["old-inactive"], "stdout": ""},
+ {"match": ["list-thing-groups-for-thing"], "stdout": "Base-Canary\tAPRS-Canary"},
  {"match": ["get-core-device"], "stdout": "HEALTHY\t$1"},
  {"match": ["list-effective-deployments"], "stdout": "SUCCEEDED"},
  {"match": ["list-objects-v2"], "stdout": "2099-01-01T00:00:00+00:00"}
@@ -162,7 +163,8 @@ PY
 
 # ================================================================ patching (SSH over IoT secure tunnel)
 TOKEN=SRCTOKEN-not-for-logs-0123456789
-patch_env() {  # patch_env <detect-output> [ring] [role]
+CANARY='Base-Canary\tAPRS-Canary'; PROD='Base-Prod\tAPRS-Prod'
+patch_env() {  # patch_env <detect-output> [rings, tab separated] [arch attribute]
   export FAKE_SSH_LOG="$T/ssh.log" FAKE_SSH_DIR="$T/sshd" FAKE_LP_LOG="$T/lp.log"
   mkdir -p "$FAKE_SSH_DIR" "$FLEET_STATE_DIR/ssh"; : > "$FAKE_SSH_LOG"
   [ -f "$T/hostkey" ] || ssh-keygen -q -t ed25519 -N '' -C '' -f "$T/hostkey"
@@ -175,8 +177,8 @@ patch_env() {  # patch_env <detect-output> [ring] [role]
   rules <<RULES
 [
  {"match": ["describe-thing", "--query thingName"], "stdout": "$THING"},
- {"match": ["describe-thing", "attributes.role"], "stdout": "${3:-aprs-rx}"},
- {"match": ["list-thing-groups-for-thing"], "stdout": "${2:-Base-Canary}"},
+ {"match": ["describe-thing", "attributes.arch"], "stdout": "${3:-aarch64}"},
+ {"match": ["list-thing-groups-for-thing"], "stdout": "${2:-$CANARY}"},
  {"match": ["iotsecuretunneling open-tunnel", "thingName=$THING,services=SSH"], "stdout": "0b1c2d3e-0000-4000-8000-000000000001\t$TOKEN"},
  {"match": ["iotsecuretunneling close-tunnel", "0b1c2d3e-0000-4000-8000-000000000001", "--delete"], "stdout": ""},
  {"match": ["get-core-device"], "stdout": "HEALTHY"},
@@ -219,7 +221,7 @@ test_patch_scan_refresh_flag_is_forwarded() {
 test_patch_rejects_unsupported_os_and_closes_tunnel() {
   patch_env 'os=debian\nversion_id=12\narch=armv7l\nhost_prep_sha256=0000'
   run_fail "$REPO/mgt-station/ops/patch.sh" scan "$THING"
-  assert_contains "$OUT" "unsupported OS target 'debian:12:armv7l'"
+  assert_contains "$OUT" "architecture 'armv7l' but $THING was enrolled as aarch64"
   assert_eq "$(ssh_verbs)" "detect "
   assert_aws_count "close-tunnel" 1
 }
@@ -227,10 +229,19 @@ test_patch_rejects_unsupported_os_and_closes_tunnel() {
 test_patch_rejects_wrong_fleet_target_before_tunnel() {
   patch_env "$RPI_OK" "SomeOtherGroup"
   run_fail "$REPO/mgt-station/ops/patch.sh" scan "$THING"
-  assert_contains "$OUT" "not in exactly one APRS ring"
-  patch_env "$RPI_OK" Base-Canary "None"
+  assert_contains "$OUT" "in group 'SomeOtherGroup', which is not a fleet ring"
+  patch_env "$RPI_OK" 'APRS-Canary'
+  run_fail "$REPO/mgt-station/ops/patch.sh" scan "$THING"
+  assert_contains "$OUT" "in no base ring"
+  patch_env "$RPI_OK" 'Base-Canary\tBase-Prod'
+  run_fail "$REPO/mgt-station/ops/patch.sh" scan "$THING"
+  assert_contains "$OUT" "in two base rings"
+  patch_env "$RPI_OK" 'Base-Canary\tAPRS-Canary\tAPRS-Prod'
+  run_fail "$REPO/mgt-station/ops/patch.sh" scan "$THING"
+  assert_contains "$OUT" "in two rings of service"
+  patch_env "$RPI_OK" "$CANARY" "None"
   run_fail "$REPO/mgt-station/ops/patch.sh" detect "$THING"
-  assert_contains "$OUT" "not an APRS receiver"
+  assert_contains "$OUT" "no valid arch attribute"
   assert_aws_count open-tunnel 0
   : > "$FLEET_STATE_DIR/ssh/known_hosts"; : > "$FAKE_AWS_LOG"   # not enrolled with a pinned host key
   run_fail "$REPO/mgt-station/ops/patch.sh" detect "$THING"
@@ -245,20 +256,20 @@ test_patch_production_requires_verified_canary() {
   patch_env "$RPI_OK"
   run_ok "$REPO/mgt-station/ops/patch.sh" scan "$THING"
   local plan; plan="$(grep -xE "[0-9a-f]{12}" <<<"$OUT" | tail -1)"
-  patch_env "$RPI_OK" Base-Prod; : > "$FAKE_AWS_LOG"
+  patch_env "$RPI_OK" "$PROD"; : > "$FAKE_AWS_LOG"
   run_fail "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
-  assert_contains "$OUT" "no verified canary"
+  assert_contains "$OUT" "no verified canary device in: Base-Canary APRS-Canary"
   assert_aws_count open-tunnel 0
   # canary: pushes the planned host baseline on stdin and installs exact versions
-  patch_env "$RPI_OK" Base-Canary
+  patch_env "$RPI_OK" "$CANARY"
   run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
   local sha; sha="$(sha256sum "$REPO/edge/host-prep.sh" | cut -c1-64)"
   grep -q "iot-admin@127.0.0.1 sudo -n /usr/local/sbin/edge-patch apply $sha libssl3=3.0.15-1~deb12u1 rtl-sdr=2.0.1-1$" "$FAKE_SSH_LOG" || fail "apply args: $(cat "$FAKE_SSH_LOG")"
   cmp -s "$FAKE_SSH_DIR/stdin-apply" "$REPO/edge/host-prep.sh" || fail "host-prep not sent on stdin"
   # verify, then production is allowed for the same plan
   run_ok "$REPO/mgt-station/ops/patch.sh" verify "$THING" "$plan"
-  grep -q $'\tverified\tBase-Canary' "$FLEET_STATE_DIR/patches/$plan/log.tsv"
-  patch_env "$RPI_OK" Base-Prod
+  grep -q $'\tverified\tBase-Canary\tBase-Canary,APRS-Canary$' "$FLEET_STATE_DIR/patches/$plan/log.tsv"
+  patch_env "$RPI_OK" "$PROD"
   run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
 }
 
@@ -285,6 +296,47 @@ test_patch_plan_tampering_is_detected() {
   run_fail "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
   assert_contains "$OUT" "does not match its recorded sha256"
   assert_eq "$(ssh_verbs)" "detect scan "
+}
+
+# Production devices need the plan verified on a canary of every ring layer they run.
+test_patch_gate_covers_each_service_of_the_target() {
+  patch_env "$RPI_OK" Base-Canary                       # a canary running no service
+  run_ok "$REPO/mgt-station/ops/patch.sh" scan "$THING"
+  local plan; plan="$(grep -xE "[0-9a-f]{12}" <<<"$OUT" | tail -1)"
+  run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
+  run_ok "$REPO/mgt-station/ops/patch.sh" verify "$THING" "$plan"
+  assert_contains "$OUT" "upload check skipped"
+  # enough for a production device that runs no service either
+  patch_env "$RPI_OK" Base-Prod
+  run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
+  # not for one running APRS: no APRS-Canary device has verified this plan
+  patch_env "$RPI_OK" "$PROD"
+  run_fail "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
+  assert_contains "$OUT" "no verified canary device in: APRS-Canary"
+  # a production service ring makes the device production even in Base-Canary
+  patch_env "$RPI_OK" 'Base-Canary\tAPRS-Prod'
+  run_fail "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
+  assert_contains "$OUT" "no verified canary device in: APRS-Canary"
+  # once an APRS canary verifies it, production APRS devices may take it
+  patch_env "$RPI_OK" "$CANARY"
+  run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
+  run_ok "$REPO/mgt-station/ops/patch.sh" verify "$THING" "$plan"
+  assert_contains "$OUT" "fresh aprs upload"
+  patch_env "$RPI_OK" "$PROD"
+  run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
+}
+
+test_patch_rejects_unsupported_os_on_known_arch() {
+  patch_env 'os=debian\nversion_id=12\narch=aarch64\nhost_prep_sha256=0000'
+  run_fail "$REPO/mgt-station/ops/patch.sh" scan "$THING"
+  assert_contains "$OUT" "unsupported OS target 'debian:12:aarch64'"
+  assert_eq "$(ssh_verbs)" "detect "
+}
+
+test_patch_accepts_nuc_target() {
+  patch_env "os=ubuntu\nversion_id=24.04\narch=x86_64\nhost_prep_sha256=0000" "$CANARY" x86_64
+  run_ok "$REPO/mgt-station/ops/patch.sh" detect "$THING"
+  assert_contains "$OUT" "rings=Base-Canary,APRS-Canary"
 }
 
 # ================================================================ retirement
