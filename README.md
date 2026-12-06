@@ -57,6 +57,7 @@ flowchart LR
 | Look after running Pis and the management station: shell access, OS patches, certificates, retirement, administrators, updates, backup | [docs/DEVICE-MANAGEMENT.md](docs/DEVICE-MANAGEMENT.md) |
 | Release new software to the Pis with Greengrass, change settings, roll back | [docs/APP-MANAGEMENT.md](docs/APP-MANAGEMENT.md) |
 | Change the code and test it | [docs/TESTING.md](docs/TESTING.md) |
+| Wipe a lab installation (AWS, workstation, management station, Pis) to start again from scratch | [docs/LAB-SETUP.md](docs/LAB-SETUP.md) |
 | Look up the AWS documentation behind each service the project uses | [docs/AWS-REFERENCES.md](docs/AWS-REFERENCES.md) |
 
 New to the project? Start with [docs/FIRST-TIME-SETUP.md](docs/FIRST-TIME-SETUP.md) and follow it in order. It ends by pointing you to device setup and your first release.

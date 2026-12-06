@@ -23,7 +23,7 @@ This runs, without AWS, network or Pi:
 |---|---|
 | `tests/test_release.sh` | release manifests, rendering, publishing, canary gating |
 | `tests/test_enroll.sh` | queue approval, collisions, retries |
-| `tests/test_policies.sh` | device, management station and people (read-only, break-glass) policy scope; the fleet SCP (station-only actions, stop actions left alone, size limit); trail bucket policies; alert patterns |
+| `tests/test_policies.sh` | device, management station and people (read-only, break-glass) policy scope; the fleet SCP (station-only actions, stop actions left alone, the 10,240-character limit); trail bucket policies; alert patterns |
 | `tests/test_host_prep.sh` | Pi baseline, image stage |
 | `tests/test_image.sh` | image inputs on the workstation: the station's published public identity, Greengrass pin, bundle checks (baseline match, bad station files), pi-gen hand-off, refusal on the management station |
 | `tests/test_access.sh` | step 9: fleet-account trail (organization trail reused), alert topics and rules; refuses the management account or an account outside an Organization |
@@ -36,7 +36,7 @@ This runs, without AWS, network or Pi:
 
 ## Sandbox acceptance sequence (two Pis)
 
-Run this only when an AWS sandbox account, a sandbox management station and two test Pis are explicitly available for changes.
+Run this only when an AWS sandbox account, a sandbox management station and two test Pis are explicitly available for changes. To reset the sandbox afterwards, see [LAB-SETUP.md](LAB-SETUP.md).
 - Use synthetic callsigns.
 - Record results without secrets: no tokens, keys or account IDs. Certificate IDs may be truncated.
 
