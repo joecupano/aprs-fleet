@@ -12,30 +12,43 @@ A single **management station** is the control point and the devices' only trust
 
 ```mermaid
 flowchart LR
-  subgraph D["Edge device: Pi or NUC (Greengrass nucleus lite)"]
-    FB[iot-firstboot] -.->|first boot only| ENR
-    RX["Receiver<br/>rtl_fm | direwolf"] --> UP[Uploader]
-    ST[SecureTunneling] -.-> SSHD["sshd (localhost)<br/>iot-admin"]
-    HU["HostUpdate (root)<br/>baseline · Ubuntu snapshot · nucleus lite"]
-    JA["iot-jobs-agent<br/>check · reboot · rotate"]
-    FW[[nftables: inbound dropped<br/>outbound to management station only]]
+  Admin((administrator))
+  subgraph W["Administrator workstation"]
+    IMG["workstation/image.sh<br/>one Ubuntu 24.04 image per device type<br/>(Pi arm64 · NUC amd64)"]
   end
   subgraph S["Management station"]
-    ENR["enrollment<br/>MQTT/TLS :8884"]
-    GW["DNS · NTP<br/>TLS pass-through :443/8443/8883"]
     CTL["iotctl<br/>(iot-management group → iot-fleet)"]
+    ENR["enrollment<br/>MQTT/TLS :8884"]
+    GW["DNS :53 · NTP :123 · apt cache :3142<br/>TLS pass-through :443/8443/8883"]
   end
-  D -->|all traffic| GW
-  GW -->|end-to-end TLS, unchanged| AWS[(AWS IoT Core · Greengrass · S3 · CloudWatch)]
-  CTL -->|short-lived role credentials| AWS
-  CTL -->|deployments · IoT Jobs| AWS
-  CTL -->|shell: SSH inside IoT secure tunnel| AWS
-  GW -->|HostUpdate packages| SNAP[(snapshot.ubuntu.com)]
-  Admin((administrator)) -->|own account| CTL
+  subgraph D["Edge device: Pi or NUC"]
+    subgraph GG["Greengrass nucleus lite"]
+      BASE["Base components<br/>SecureTunneling · SystemLogForwarder<br/>HostUpdate (root)"]
+      SVC["one service's components<br/>e.g. APRS: Receiver → Uploader"]
+    end
+    subgraph H["Host baseline (edge/host-prep.sh)"]
+      FB["iot-firstboot"]
+      JA["iot-jobs-agent<br/>check · reboot · rotate"]
+      SSHD["sshd (localhost only)<br/>iot-admin"]
+      FW[["nftables: inbound dropped<br/>outbound to management station only"]]
+    end
+  end
+  AWS[("AWS: IoT Core · IoT Jobs · Greengrass<br/>Secure Tunneling · S3 · CloudWatch")]
+  SNAP[("snapshot.ubuntu.com")]
+
+  Admin -->|builds images| IMG
+  IMG -.->|written to the device,<br/>with a one-time token| D
+  Admin -->|own account| CTL
+  FB -.->|first boot only| ENR
+  D ==>|all traffic| GW
+  GW -->|end-to-end TLS, unchanged| AWS
+  GW -->|HostUpdate packages| SNAP
+  CTL -->|deployments · jobs · shell tunnels<br/>short-lived role credentials| AWS
+  BASE -.->|tunnel| SSHD
 ```
 
-- **Receiver:** pipes `rtl_fm` into Direwolf (receive-only: no TX, no network ports) and writes one log file per UTC day. Both programs are bundled in the component, one build per architecture.
-- **Uploader:** every 5 minutes, uploads changed logs to `s3://<data-bucket>/aprs/thing=<thing>/dt=<YYYY-MM-DD>/<thing>_<YYYY-MM-DD>.csv`.
+- **Receiver (APRS):** pipes `rtl_fm` into Direwolf (receive-only: no TX, no network ports) and writes one log file per UTC day. Both programs are bundled in the component, one build per architecture.
+- **Uploader (APRS):** every 5 minutes, uploads changed logs to `s3://<data-bucket>/aprs/thing=<thing>/dt=<YYYY-MM-DD>/<thing>_<YYYY-MM-DD>.csv`.
 - **First boot:** the device generates its device key, CSR and SSH host key locally; the keys never leave it. It connects to the management station over MQTT/TLS (management station CA pinned in the image) using a one-time token: on the Pi's boot partition, the NUC's EFI partition, or a USB stick labelled `IOT-TOKEN`. Then it waits.
   - Nothing happens in AWS until an `iot-management` member approves the request and picks its rings: one Base ring and one service ring. `iotctl rings` changes them later, including switching the device to another service.
   - The device then receives its certificate and starts Greengrass.
