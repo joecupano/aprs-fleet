@@ -51,7 +51,7 @@ The workstation is where you **prepare** things: you set up AWS, build SD-card i
 | Sign in to AWS as an administrator and create the fleet's AWS resources (S3 buckets, IAM roles, IoT policy and groups, permission sets, the service control policy and alerts) | once, at the start; afterwards only for planned changes, with administrator access requested and approved through TEAM | [Part 2](#part-2-aws-services-setup), [Part 4](#part-4-lock-down-administrator-access) |
 | Connect over SSH to a fresh Ubuntu 24.04 server or VM and turn it into the management station: copy files to it and run the installer there | once per management station | [Part 3](#part-3-management-station-setup) |
 | Roles Anywhere only: fetch the management station's public CA certificate and register it in AWS | once per management station | [S6](#s6-roles-anywhere-handoff-workstation-then-management-station-rolesanywhere-only) |
-| Build Pi SD-card images, start to finish: pin Greengrass, create the image bundle from the management station's public identity (`workstation/image.sh`), then flash a build Pi with Raspberry Pi Imager or run the optional pi-gen build in Docker. The management station takes no part | when the Pi baseline, Greengrass or the management station's key, CA or address changes | [DEVICE-SETUP.md](DEVICE-SETUP.md) |
+| Build edge images (Pi and NUC), start to finish: pin the Ubuntu base images and Greengrass, create a bundle per platform from the management station's public identity (`workstation/image.sh`), then build each image with `workstation/image/build-image.sh`. The management station takes no part | when the device baseline, a base image, Greengrass or the management station's key, CA or address changes | [DEVICE-SETUP.md](DEVICE-SETUP.md) |
 | Flash each receiver's SD card and write its one-time enrollment token onto it (`workstation/write-token.sh`, `workstation/write-tokens.sh`) | for each new Pi | [DEVICE-SETUP.md](DEVICE-SETUP.md) |
 | Edit and test this repository's code (`tests/run.sh`) before the management station picks it up | whenever you change code | [TESTING.md](TESTING.md) |
 
@@ -77,10 +77,10 @@ Grouped by what it is for. Install only the groups you need.
 |---|---|---|
 | Everything (base tools) | `sudo apt install -y git curl unzip openssl python3 openssh-client` | Most are already on Ubuntu. Used by the AWS setup scripts and `tests/run.sh` |
 | AWS setup | AWS CLI v2: `workstation/1_install_aws-cli.sh`, run from the checkout in [Part 2, step 1](#step-1-workstation1_install_aws-clish) | The script downloads the official installer from AWS. Do not use the Ubuntu `awscli` package, which is version 1 |
-| pi-gen image build (optional) | `sudo apt install -y docker.io qemu-user-static binfmt-support`, then `sudo usermod -aG docker $USER` and log out and back in | `qemu-user-static` lets an `x86_64` workstation build the 64-bit ARM image. Not needed on an `aarch64` workstation |
+| Edge image build | `sudo apt install -y xz-utils qemu-utils qemu-user-static binfmt-support cloud-guest-utils e2fsprogs gpg ubuntu-keyring ubuntu-cloudimage-keyring` | `workstation/image/build-image.sh` loop-mounts images and chroots into them (needs `sudo`). `qemu-user-static` lets an `x86_64` workstation run the arm64 Pi image's chroot; `qemu-utils` converts the NUC cloud image; the keyrings verify Ubuntu's signed checksums |
 | Writing SD cards | [Raspberry Pi Imager](https://www.raspberrypi.com/software/) (`sudo snap install rpi-imager`) and an SD-card reader | For the build Pi and for each receiver's card |
 
-**WSL2 note:** WSL2 works for the AWS setup and pi-gen (with Docker running inside WSL2 or Docker Desktop). WSL2 cannot see SD-card readers by default, so run Raspberry Pi Imager on Windows instead.
+**WSL2 note:** WSL2 works for the AWS setup. Image builds need loop devices and binfmt, which a default WSL2 kernel may not offer; a native Ubuntu workstation or VM is the safer choice. WSL2 cannot see SD-card readers by default, so run Raspberry Pi Imager on Windows instead.
 
 ### Get the repository
 

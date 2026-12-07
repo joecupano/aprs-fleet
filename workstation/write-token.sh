@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Write one enrollment token onto one flashed Pi SD card. Run on the
+# Write one enrollment token for one edge device: onto a flashed Pi SD card,
+# a NUC disk's EFI partition, or a USB stick labelled IOT-TOKEN. Run on the
 # administrator workstation, with the card in its reader.
 #
 #   1. Management station:  iotctl token create --note "<where this card goes>"
@@ -7,19 +8,21 @@
 #   2. Workstation:         workstation/write-token.sh [--force] [BOOT_DIR]
 #      (paste the line when asked; it is not shown)
 #
-#   BOOT_DIR   the card's boot partition (default /media/$USER/bootfs, where
-#              Ubuntu mounts it; WSL2: mount the card's drive letter first,
-#              e.g. sudo mount -t drvfs E: /mnt/e, and pass /mnt/e)
+#   BOOT_DIR   where the target is mounted: a Pi card's boot partition (default
+#              /media/$USER/system-boot), a token stick (/media/$USER/IOT-TOKEN)
+#              or a NUC disk's EFI partition. WSL2: mount the drive letter first,
+#              e.g. sudo mount -t drvfs E: /mnt/e, and pass /mnt/e
 #   --force    replace a token file already on the card. Revoke the old token
 #              on the management station afterwards (the script prints its id).
 #
-# Checks the card is a Pi boot partition, checks the token's format (the Pi
-# rejects a malformed one, with no screen to tell you), writes it, reads it
+# Checks the target (Pi boot partition, EFI partition or IOT-TOKEN stick),
+# checks the token's format (the device rejects a malformed one, with no
+# screen to tell you), writes it, reads it
 # back, and prints only the token id so you can match it with `iotctl token list`.
 set -euo pipefail
 . "$(cd "$(dirname "$0")" && pwd)/lib/tokencard.sh"
 
-usage() { sed -n '2,19s/^# \{0,1\}//p' "$0"; exit 2; }
+usage() { sed -n '2,21s/^# \{0,1\}//p' "$0"; exit 2; }
 force=0 dir=""
 while [ $# -gt 0 ]; do
   case "$1" in

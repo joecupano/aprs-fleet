@@ -1,95 +1,170 @@
 #!/usr/bin/env bash
-# Pi image inputs. Run on the ADMINISTRATOR WORKSTATION, in its checkout; the
+# Edge image inputs. Run on the ADMINISTRATOR WORKSTATION, in its checkout; the
 # management station takes no part in building images.
 #
-#   workstation/image.sh pin-greengrass <version> <deb-url> <sha256> [--package NAME]
-#       Download ONE explicit Greengrass nucleus lite .deb, check it against the
-#       sha256 published with that release, check the Amazon Root CA 1
-#       fingerprint, and write workstation/image/greengrass/artifacts.lock. Commit the lock
-#       file: it is the image's Greengrass pin. NAME defaults to aws-greengrass-lite.
-#   workstation/image.sh bundle --station <user@host> [--out FILE] [--allow-baseline-mismatch]
-#   workstation/image.sh bundle --from <dir> [--out FILE] [--allow-baseline-mismatch]
-#       Assemble edge-image-bundle.tar (default FILE) for workstation/image/build-pi-gen.sh or
-#       a build Pi: this checkout's edge/host-prep.sh, the pinned Greengrass
-#       files, and the management station's PUBLIC identity (station-ca.pem,
-#       station-key.pub, station.conf), copied with scp from the station's
-#       /etc/iot-fleet/public (or read from <dir>). Nothing in it is secret.
-#       The station also publishes the sha256 of its host-prep.sh; the bundle
-#       is refused if this checkout's copy differs, because new Pis would then
+#   workstation/image.sh pin-base <rpi|nuc> <image-url> <sha256>
+#       Pin the Canonical Ubuntu 24.04 base image for a platform: rpi = the
+#       preinstalled server image for Raspberry Pi (arm64+raspi .img.xz, Pi 4
+#       and Pi 5), nuc = the amd64 server cloud image (.img). Downloads the
+#       release's SHA256SUMS and SHA256SUMS.gpg, checks the signature against
+#       Ubuntu's keyring (cdimage: ubuntu-archive-keyring, cloud images:
+#       ubuntu-cloudimage-keyring), checks the given sha256 is the signed one,
+#       then downloads and checks the image. Writes workstation/image/base-images.lock.
+#   workstation/image.sh pin-greengrass --arch <arm64|amd64> <version> <deb-url> <sha256> [--package NAME]
+#       Pin ONE explicit Greengrass nucleus lite .deb for one architecture:
+#       checked against the sha256 published with that release and its
+#       Architecture field, plus the Amazon Root CA 1 fingerprint. Writes
+#       workstation/image/greengrass/artifacts.lock (the other arch's pin is kept).
+#   workstation/image.sh bundle --platform <rpi|nuc> --station <user@host> [--out FILE] [--allow-baseline-mismatch]
+#   workstation/image.sh bundle --platform <rpi|nuc> --from <dir> [--out FILE] [--allow-baseline-mismatch]
+#       Assemble edge-image-bundle-<platform>.tar (default FILE) for
+#       workstation/image/build-image.sh: this checkout's edge/host-prep.sh, the
+#       platform's pinned Greengrass files, and the management station's PUBLIC
+#       identity (station-ca.pem, station-key.pub, station.conf), copied with
+#       scp from the station's /etc/iot-fleet/public (or read from <dir>).
+#       Nothing in it is secret. The bundle is refused if this checkout's
+#       host-prep.sh differs from the station's, because new devices would then
 #       start on a different baseline from the one `iotctl patch` maintains.
+#
+# Commit both lock files: they are what every image build uses.
 set -euo pipefail
 # shellcheck source=../lib/common.sh
 source "$(cd "$(dirname "$0")" && pwd)/lib/common.sh"
-usage() { sed -n '2,19s/^# \{0,1\}//p' "$0"; exit 2; }
+usage() { sed -n '2,28s/^# \{0,1\}//p' "$0"; exit 2; }
 
 [ ! -e "${FLEET_STATION_ENV_MARKER:-/etc/iot-fleet/station.env}" ] \
-  || die "this is a workstation step: Pi images are built on the administrator workstation, not on the management station (docs/DEVICE-SETUP.md)"
+  || die "this is a workstation step: edge images are built on the administrator workstation, not on the management station (docs/DEVICE-SETUP.md)"
 
 AMAZON_ROOT_CA1_FP="8ECDE6884F3D87B1125BA31AC3FCB13D7016DE7F57CC904FE1CB97C6AE98196E"
 LOCK="$FLEET_STATE_DIR/image/greengrass/artifacts.lock"     # committed
+BASE_LOCK="$FLEET_STATE_DIR/image/base-images.lock"          # committed
 HOST_PREP="$(cd "$FLEET_ROOT/.." && pwd)/edge/host-prep.sh"   # the device baseline, from edge/
 CACHE="$FLEET_STATE_DIR/build/image/greengrass"              # downloads (not committed)
+BASE_CACHE="$FLEET_STATE_DIR/build/image/base"
 PUBLIC_DIR=/etc/iot-fleet/public
 PUBLIC_FILES=(station-ca.pem station-key.pub station.conf host-prep.sha256)
 
-lock_val() { sed -n "s/^$1=//p" "$LOCK"; }
+kv_file() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -1; }
+lock_val() { kv_file "$LOCK" "$1"; }
+platform_arch() { case "$1" in rpi) echo arm64 ;; nuc) echo amd64 ;; *) die "platform must be rpi or nuc" ;; esac; }
+ARCH_UC() { tr a-z A-Z <<<"$1"; }
 
+# replace_keys <file> <prefix> <header> <lines>: rewrite a lock, keeping other prefixes' keys
+replace_keys() {
+  local f="$1" prefix="$2" header="$3" lines="$4"
+  install -d "$(dirname "$f")"
+  { printf '%s\n' "$header"
+    [ ! -f "$f" ] || grep -E '^[A-Z0-9_]+=' "$f" | grep -vE "^${prefix}" || true
+    printf '%s\n' "$lines"
+  } > "$f.tmp"
+  mv -f "$f.tmp" "$f"
+}
+
+fetch() {   # fetch <url> <out>
+  curl -fsSL "$1" -o "$2.part" || { rm -f "$2.part"; die "download failed: $1"; }
+  mv -f "$2.part" "$2"
+}
 fetch_ca() {
-  curl -fsSL https://www.amazontrust.com/repository/AmazonRootCA1.pem -o "$CACHE/AmazonRootCA1.pem.part"
-  [ "$(openssl x509 -in "$CACHE/AmazonRootCA1.pem.part" -noout -fingerprint -sha256 | sed 's/.*=//; s/://g')" = "$AMAZON_ROOT_CA1_FP" ] \
-    || { rm -f "$CACHE/AmazonRootCA1.pem.part"; die "Amazon Root CA 1 fingerprint mismatch"; }
-  mv "$CACHE/AmazonRootCA1.pem.part" "$CACHE/AmazonRootCA1.pem"
+  fetch https://www.amazontrust.com/repository/AmazonRootCA1.pem "$CACHE/AmazonRootCA1.pem.new"
+  [ "$(openssl x509 -in "$CACHE/AmazonRootCA1.pem.new" -noout -fingerprint -sha256 | sed 's/.*=//; s/://g')" = "$AMAZON_ROOT_CA1_FP" ] \
+    || { rm -f "$CACHE/AmazonRootCA1.pem.new"; die "Amazon Root CA 1 fingerprint mismatch"; }
+  mv "$CACHE/AmazonRootCA1.pem.new" "$CACHE/AmazonRootCA1.pem"
 }
-fetch_deb() {   # fetch_deb <url> <sha256>
-  local deb; deb="$(basename "$1")"
-  curl -fsSL "$1" -o "$CACHE/$deb.part"
-  [ "$(sha256_file "$CACHE/$deb.part")" = "$2" ] || { rm -f "$CACHE/$deb.part"; die "downloaded $deb does not match sha256 $2"; }
-  mv "$CACHE/$deb.part" "$CACHE/$deb"
+fetch_checked() {   # fetch_checked <url> <sha256> <out>
+  fetch "$1" "$3.new"
+  [ "$(sha256_file "$3.new")" = "$2" ] || { rm -f "$3.new"; die "downloaded $(basename "$1") does not match sha256 $2"; }
+  mv -f "$3.new" "$3"
+}
+deb_arch() { dpkg-deb -f "$1" Architecture 2>/dev/null || true; }
+
+# ---------------------------------------------------------------- base images
+base_keyring() {
+  [ -z "${FLEET_UBUNTU_KEYRING:-}" ] || { echo "$FLEET_UBUNTU_KEYRING"; return; }
+  case "$1" in rpi) echo /usr/share/keyrings/ubuntu-archive-keyring.gpg ;; nuc) echo /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg ;; esac
 }
 
-cmd_pin() {
-  local ver="${1:-}" url="${2:-}" sha="${3:-}" pkg=aws-greengrass-lite; shift 3 || usage
+cmd_pin_base() {
+  local plat="${1:-}" url="${2:-}" sha="${3:-}"; [ $# -eq 3 ] || usage
+  platform_arch "$plat" >/dev/null
+  [[ "$url" =~ ^https://[A-Za-z0-9./_+-]+$ ]] || die "image-url must be an https URL"
+  [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || die "sha256 must be 64 lowercase hex characters (from the release's SHA256SUMS)"
+  local file dir; file="$(basename "$url")"; dir="${url%/*}"
+  case "$plat" in
+    rpi) [[ "$file" =~ ^ubuntu-24\.04(\.[0-9]+)?-preinstalled-server-arm64\+raspi\.img\.xz$ ]] \
+           || die "rpi needs the Ubuntu 24.04 preinstalled server image for Raspberry Pi (ubuntu-24.04.N-preinstalled-server-arm64+raspi.img.xz)" ;;
+    nuc) [[ "$file" =~ ^(noble|ubuntu-24\.04)-server-cloudimg-amd64\.img$ ]] \
+           || die "nuc needs the Ubuntu 24.04 amd64 server cloud image (noble-server-cloudimg-amd64.img)" ;;
+  esac
+  local kr; kr="$(base_keyring "$plat")"; [ -s "$kr" ] || die "Ubuntu keyring $kr missing (sudo apt install ubuntu-keyring ubuntu-cloudimage-keyring)"
+  install -d -m 0700 "$BASE_CACHE"
+  local t; t="$(mktemp -d)"; trap 'rm -rf "$t"' RETURN
+  fetch "$dir/SHA256SUMS" "$t/SHA256SUMS"; fetch "$dir/SHA256SUMS.gpg" "$t/SHA256SUMS.gpg"
+  gpgv --keyring "$kr" "$t/SHA256SUMS.gpg" "$t/SHA256SUMS" 2>/dev/null \
+    || die "SHA256SUMS signature does not verify against $kr; refusing"
+  grep -qE "^$sha [ *]$(sed 's/[.+]/\\&/g' <<<"$file")$" "$t/SHA256SUMS" \
+    || die "the signed SHA256SUMS does not list $file with sha256 $sha"
+  [ -f "$BASE_CACHE/$file" ] && [ "$(sha256_file "$BASE_CACHE/$file")" = "$sha" ] || fetch_checked "$url" "$sha" "$BASE_CACHE/$file"
+  local P; P="$(ARCH_UC "$plat")"
+  replace_keys "$BASE_LOCK" "${P}_BASE_" "# Ubuntu 24.04 base images for edge images (workstation/image/build-image.sh).
+# Written by: workstation/image.sh pin-base <rpi|nuc> <url> <sha256>. Commit this file." \
+"${P}_BASE_URL=$url
+${P}_BASE_FILE=$file
+${P}_BASE_SHA256=$sha
+${P}_BASE_SIGNED_BY=$(gpg --no-default-keyring --keyring "$kr" --list-keys --with-colons 2>/dev/null | awk -F: '/^pub/{print $5; exit}')
+${P}_BASE_PINNED=$(date -u +%F) by $FLEET_ACTOR"
+  grep "^${P}_BASE_" "$BASE_LOCK"
+  log "Pinned the $plat base image. Commit ${BASE_LOCK#"$FLEET_ROOT"/}."
+}
+
+# ---------------------------------------------------------------- Greengrass
+cmd_pin_gg() {
+  [ "${1:-}" = --arch ] || die "pin-greengrass --arch <arm64|amd64> <version> <deb-url> <sha256> [--package NAME]"
+  local arch="${2:-}" ver="${3:-}" url="${4:-}" sha="${5:-}" pkg=aws-greengrass-lite; shift 5 || usage
   [ "${1:-}" = "--package" ] && pkg="${2:-}"
+  [[ "$arch" =~ ^(arm64|amd64)$ ]] || die "--arch must be arm64 (Pi) or amd64 (NUC)"
   [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version must be X.Y.Z"
   [[ "$url" =~ ^https://[A-Za-z0-9./_+-]+\.deb$ ]] || die "deb-url must be an https URL ending in .deb"
   [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || die "sha256 must be 64 lowercase hex characters (from the release page)"
   [[ "$pkg" =~ ^[a-z0-9][a-z0-9+.-]+$ ]] || die "invalid package name"
-  install -d -m 0700 "$CACHE"; install -d "$(dirname "$LOCK")"
-  fetch_deb "$url" "$sha"
+  install -d -m 0700 "$CACHE"
+  local deb; deb="$(basename "$url")"
+  fetch_checked "$url" "$sha" "$CACHE/$deb"
+  [ "$(deb_arch "$CACHE/$deb")" = "$arch" ] || { rm -f "$CACHE/$deb"; die "$deb is not an $arch package"; }
   fetch_ca
-  cat > "$LOCK.tmp" <<LOCK
-# Greengrass nucleus lite for Pi images. Pinned by $FLEET_ACTOR on $(date -u +%F) with:
-#   workstation/image.sh pin-greengrass
-# Commit this file. workstation/image.sh bundle downloads and checks the .deb from it.
-GREENGRASS_LITE_VERSION=$ver
-GREENGRASS_LITE_PACKAGE=$pkg
-GREENGRASS_LITE_DEB=$(basename "$url")
-GREENGRASS_LITE_SHA256=$sha
-GREENGRASS_LITE_URL=$url
-AMAZON_ROOT_CA1_SHA256=$(sha256_file "$CACHE/AmazonRootCA1.pem")
-LOCK
-  mv "$LOCK.tmp" "$LOCK"
+  local A; A="$(ARCH_UC "$arch")"
+  replace_keys "$LOCK" "(${A}_|AMAZON_ROOT_CA1_SHA256=)" "# Greengrass nucleus lite for edge images, per architecture (arm64: Pi, amd64: NUC).
+# Written by: workstation/image.sh pin-greengrass --arch ... Commit this file." \
+"AMAZON_ROOT_CA1_SHA256=$(sha256_file "$CACHE/AmazonRootCA1.pem")
+${A}_GREENGRASS_LITE_VERSION=$ver
+${A}_GREENGRASS_LITE_PACKAGE=$pkg
+${A}_GREENGRASS_LITE_DEB=$deb
+${A}_GREENGRASS_LITE_SHA256=$sha
+${A}_GREENGRASS_LITE_URL=$url"
   cat "$LOCK"
-  log "Pinned. Commit ${LOCK#"$FLEET_ROOT"/} so every image build uses this version."
+  log "Pinned Greengrass nucleus lite $ver for $arch. Commit ${LOCK#"$FLEET_ROOT"/}."
 }
 
-# The pinned files, downloaded again if they are missing; always re-checked.
+# greengrass_files <arch>: the pinned files, downloaded again if missing; always re-checked.
 greengrass_files() {
-  [ -s "$LOCK" ] || die "pin Greengrass nucleus lite first: workstation/image.sh pin-greengrass ..."
+  local A; A="$(ARCH_UC "$1")"
+  [ -s "$LOCK" ] && [ -n "$(lock_val "${A}_GREENGRASS_LITE_DEB")" ] \
+    || die "pin Greengrass nucleus lite for $1 first: workstation/image.sh pin-greengrass --arch $1 ..."
   local deb sha url
-  deb="$(lock_val GREENGRASS_LITE_DEB)"; sha="$(lock_val GREENGRASS_LITE_SHA256)"; url="$(lock_val GREENGRASS_LITE_URL)"
+  deb="$(lock_val "${A}_GREENGRASS_LITE_DEB")"; sha="$(lock_val "${A}_GREENGRASS_LITE_SHA256")"; url="$(lock_val "${A}_GREENGRASS_LITE_URL")"
   [[ "$deb" =~ ^[A-Za-z0-9._+-]+\.deb$ && "$sha" =~ ^[0-9a-f]{64}$ && "$url" =~ ^https://[A-Za-z0-9./_+-]+\.deb$ ]] \
-    || die "$LOCK is incomplete: pin again with workstation/image.sh pin-greengrass"
+    || die "$LOCK is incomplete for $1: pin again with workstation/image.sh pin-greengrass --arch $1"
   install -d -m 0700 "$CACHE"
   if [ ! -f "$CACHE/$deb" ] || [ "$(sha256_file "$CACHE/$deb")" != "$sha" ]; then
-    log "downloading $deb"; fetch_deb "$url" "$sha"
+    log "downloading $deb"; fetch_checked "$url" "$sha" "$CACHE/$deb"
   fi
+  [ "$(deb_arch "$CACHE/$deb")" = "$1" ] || die "$deb is not an $1 package"
   if [ ! -f "$CACHE/AmazonRootCA1.pem" ] || [ "$(sha256_file "$CACHE/AmazonRootCA1.pem")" != "$(lock_val AMAZON_ROOT_CA1_SHA256)" ]; then
     fetch_ca
     [ "$(sha256_file "$CACHE/AmazonRootCA1.pem")" = "$(lock_val AMAZON_ROOT_CA1_SHA256)" ] || die "AmazonRootCA1.pem does not match $LOCK"
   fi
 }
 
+# ---------------------------------------------------------------- bundle
 check_public() {   # check_public <dir>: the station's public files, as published by install.sh
   local d="$1" f
   for f in "${PUBLIC_FILES[@]}"; do [ -s "$d/$f" ] || die "station file $f missing (re-run mgt-station/install.sh on the management station)"; done
@@ -104,18 +179,21 @@ check_public() {   # check_public <dir>: the station's public files, as publishe
 }
 
 cmd_bundle() {
-  local station="" from="" out="edge-image-bundle.tar" allow_mismatch=0
+  local station="" from="" out="" allow_mismatch=0 plat=""
   while [ $# -gt 0 ]; do
     case "$1" in
+      --platform) plat="${2:-}"; shift 2 ;;
       --station) station="${2:-}"; shift 2 ;; --from) from="${2:-}"; shift 2 ;;
       --out) out="${2:-}"; shift 2 ;; --allow-baseline-mismatch) allow_mismatch=1; shift ;;
       *) usage ;;
     esac
   done
+  [ -n "$plat" ] || die "--platform rpi|nuc is required (one bundle per platform)"
+  local arch; arch="$(platform_arch "$plat")"
   { [ -n "$station" ] && [ -z "$from" ]; } || { [ -z "$station" ] && [ -n "$from" ]; } || die "give exactly one of --station <user@host> or --from <dir>"
   [ -z "$station" ] || [[ "$station" =~ ^([a-z_][a-z0-9_.-]*@)?[A-Za-z0-9.:-]+$ ]] || die "--station must be user@host"
-  [ -n "$out" ] || usage
-  greengrass_files
+  out="${out:-edge-image-bundle-$plat.tar}"
+  greengrass_files "$arch"
 
   local f; TMPD="$(mktemp -d)"; trap 'rm -rf "$TMPD"' EXIT; local t="$TMPD"
   mkdir -p "$t/station" "$t/bundle/greengrass"
@@ -132,22 +210,31 @@ cmd_bundle() {
   hp_station="$(cut -c1-64 "$t/station/host-prep.sha256")"; hp_local="$(sha256_file "$HOST_PREP")"
   if [ "$hp_station" != "$hp_local" ]; then
     if [ "$allow_mismatch" = 1 ]; then
-      warn "edge/host-prep.sh differs from the management station's (${hp_local:0:12} here, ${hp_station:0:12} there): new Pis will show as baseline 'outdated' until patched"
+      warn "edge/host-prep.sh differs from the management station's (${hp_local:0:12} here, ${hp_station:0:12} there): new devices will show as baseline 'outdated' until patched"
     else
       die "edge/host-prep.sh in this checkout (${hp_local:0:12}) differs from the management station's (${hp_station:0:12}). Check out the commit the station runs, or update the station first (docs/DEVICE-MANAGEMENT.md). Override: --allow-baseline-mismatch"
     fi
   fi
 
+  local A deb; A="$(ARCH_UC "$arch")"; deb="$(lock_val "${A}_GREENGRASS_LITE_DEB")"
   cp "$HOST_PREP" "$t/bundle/"
+  echo "$plat" > "$t/bundle/platform"
   cp "$t/station/station.conf" "$t/station/station-ca.pem" "$t/station/station-key.pub" "$t/bundle/"
-  cp "$LOCK" "$CACHE/AmazonRootCA1.pem" "$CACHE/$(lock_val GREENGRASS_LITE_DEB)" "$t/bundle/greengrass/"
-  (cd "$t/bundle" && sha256sum host-prep.sh station.conf station-ca.pem station-key.pub greengrass/* > SHA256SUMS)
+  # the device sees one architecture: its lock carries the unprefixed keys host-prep.sh reads
+  { echo "# Greengrass nucleus lite for $plat ($arch), from ${LOCK#"$FLEET_ROOT"/}"
+    for k in VERSION PACKAGE DEB SHA256 URL; do echo "GREENGRASS_LITE_$k=$(lock_val "${A}_GREENGRASS_LITE_$k")"; done
+    echo "GREENGRASS_LITE_ARCH=$arch"
+    echo "AMAZON_ROOT_CA1_SHA256=$(lock_val AMAZON_ROOT_CA1_SHA256)"
+  } > "$t/bundle/greengrass/artifacts.lock"
+  cp "$CACHE/AmazonRootCA1.pem" "$CACHE/$deb" "$t/bundle/greengrass/"
+  (cd "$t/bundle" && sha256sum host-prep.sh platform station.conf station-ca.pem station-key.pub greengrass/* > SHA256SUMS)
   tar -C "$t" --owner=0 --group=0 --sort=name -cf "$out.tmp" bundle && mv -f "$out.tmp" "$out"
-  log "wrote $out (sha256 $(sha256_file "$out" | cut -c1-12)); station CA $(openssl x509 -in "$t/station/station-ca.pem" -noout -fingerprint -sha256 | sed 's/.*=//' | cut -c1-23)..., station key $(ssh-keygen -lf "$t/station/station-key.pub" | awk '{print $2}')"
+  log "wrote $out for $plat (sha256 $(sha256_file "$out" | cut -c1-12)); station CA $(openssl x509 -in "$t/station/station-ca.pem" -noout -fingerprint -sha256 | sed 's/.*=//' | cut -c1-23)..., station key $(ssh-keygen -lf "$t/station/station-key.pub" | awk '{print $2}')"
 }
 
 case "${1:-}" in
-  pin-greengrass) shift; cmd_pin "$@" ;;
+  pin-base) shift; cmd_pin_base "$@" ;;
+  pin-greengrass) shift; cmd_pin_gg "$@" ;;
   bundle) shift; cmd_bundle "$@" ;;
   *) usage ;;
 esac

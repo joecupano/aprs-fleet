@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Workstation token writers: workstation/write-token.sh and write-tokens.sh
-# (no AWS, no real SD card: a temporary directory stands in for bootfs).
+# (no AWS, no real card or stick: temporary directories stand in for the Pi
+# boot partition, a NUC EFI partition and a USB stick labelled IOT-TOKEN).
 source "$(dirname "$0")/lib.sh"
 
 W1="$REPO/workstation/write-token.sh"
@@ -101,6 +102,35 @@ test_batch_quit_lists_remaining_tokens() {
   run_fail bash -c "printf '%s\n%s\n\nq\n' '$TOK1' '$TOK2' | '$WN' '$T/boot'"
   assert_contains "$OUT" "Not written: 0123456789abcdef fedcba9876543210"
   assert_no_file "$T/boot/iot-enroll.token"
+}
+
+test_nuc_efi_partition_and_token_stick_are_targets() {
+  mkdir -p "$T/esp/EFI/ubuntu"
+  OUT="$(printf '%s\n' "$TOK1" | "$W1" "$T/esp" 2>&1)" || fail "EFI write failed: $OUT"
+  assert_eq "$(tokfile "$T/esp")" "$TOK1"
+  # a stick: an empty vfat filesystem labelled IOT-TOKEN (findmnt is a stand-in)
+  mkdir -p "$T/bin" "$T/stick" "$T/other"
+  cat > "$T/bin/findmnt" <<EOF
+#!/bin/bash
+# findmnt -no LABEL|FSTYPE --mountpoint DIR
+case "\$2:\$4" in "LABEL:$T/stick") echo IOT-TOKEN ;; "FSTYPE:$T/stick") echo vfat ;; "LABEL:$T/other") echo DATA ;; "FSTYPE:$T/other") echo vfat ;; *) exit 1 ;; esac
+EOF
+  chmod +x "$T/bin/findmnt"
+  OUT="$(printf '%s\n' "$TOK2" | PATH="$T/bin:$PATH" "$W1" "$T/stick" 2>&1)" || fail "stick write failed: $OUT"
+  assert_eq "$(tokfile "$T/stick")" "$TOK2"
+  # any other USB stick is refused
+  run_fail bash -c "printf '%s\n' '$TOK3' | PATH='$T/bin:$PATH' '$W1' '$T/other'"
+  assert_contains "$OUT" "labelled IOT-TOKEN"
+  assert_no_file "$T/other/iot-enroll.token"
+}
+
+test_token_targets_match_the_first_boot_agent() {
+  local agent; agent="$(bash "$REPO/edge/host-prep.sh" show-file iot-firstboot)"
+  assert_contains "$agent" '"/boot/firmware/iot-enroll.token"'
+  assert_contains "$agent" '"/boot/efi/iot-enroll.token"'
+  assert_contains "$agent" '"/dev/disk/by-label/IOT-TOKEN"'
+  grep -qx 'STICK_LABEL=IOT-TOKEN' "$REPO/workstation/lib/tokencard.sh"
+  grep -qx 'TOKEN_FILE=iot-enroll.token' "$REPO/workstation/lib/tokencard.sh"
 }
 
 run_tests
