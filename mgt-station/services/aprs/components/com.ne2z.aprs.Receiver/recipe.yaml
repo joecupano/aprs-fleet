@@ -1,31 +1,33 @@
 RecipeFormatVersion: "2020-01-25"
 ComponentName: com.ne2z.aprs.Receiver
-ComponentVersion: "1.1.0"
-ComponentDescription: RTL-SDR + Direwolf APRS receiver on 144.390 MHz, writes daily CSV logs.
+ComponentVersion: "2.0.0"
+ComponentDescription: RTL-SDR + Direwolf APRS receiver on 144.390 MHz, writes daily CSV logs. Self-contained per architecture.
 ComponentPublisher: NE2Z
 ComponentConfiguration:
   DefaultConfiguration:
     Frequency: "144.39M"
     Gain: "42"
     PPM: "0"
+    # Dongle index ("0") or its EEPROM serial (e.g. "00000144"): use the serial
+    # when the device carries more than one RTL-SDR (APRS and ADS-B, say).
     DeviceIndex: "0"
     MyCall: "N0CALL"
-    LogDir: "/var/lib/aprs/logs"
+    LogDir: "/var/lib/iot-services/aprs/logs"
+# Both manifests are identical except for the architecture and its zip.
+# Install unpacks this architecture's self-contained runtime (rtl_fm, direwolf
+# and their libraries, built by workstation/components/build-artifact.sh) into
+# {work:path}/runtime, replacing any previous one. Nothing is installed on the host.
 Manifests:
   - Platform:
       os: linux
       architecture: aarch64
     Lifecycle:
       Install:
-        # Unprivileged prerequisite check only. Packages, udev/modprobe rules and
-        # the log directory come from the host baseline (edge/host-prep.sh),
-        # managed by the image and the patch workflow, never by this component.
         RequiresPrivilege: false
         Script: |
-          for c in rtl_fm direwolf; do
-            command -v "$c" >/dev/null || { echo "$c not installed: apply the host baseline (ops/patch.sh)"; exit 1; }
-          done
-          test -d {configuration:/LogDir} -a -w {configuration:/LogDir} || { echo "{configuration:/LogDir} not writable by $(id -un): apply the host baseline"; exit 1; }
+          python3 -I {artifacts:path}/unpack-runtime.py {artifacts:path}/receiver-aarch64.zip {work:path}/runtime
+          mkdir -p {configuration:/LogDir}
+          test -w {configuration:/LogDir} || { echo "{configuration:/LogDir} not writable by $(id -un): apply the host baseline"; exit 1; }
       Run:
         RequiresPrivilege: false   # runs as the unprivileged ggc_user
         Script: >-
@@ -33,7 +35,40 @@ Manifests:
           {configuration:/Frequency} {configuration:/Gain} {configuration:/PPM}
           {configuration:/DeviceIndex} {configuration:/MyCall} {configuration:/LogDir} {work:path}
     Artifacts:
-      - URI: s3://ART_BUCKET/com.ne2z.aprs.Receiver/1.1.0/run-receiver.sh
+      - URI: s3://ART_BUCKET/com.ne2z.aprs.Receiver/2.0.0/run-receiver.sh
         Permission:
           Read: OWNER
           Execute: OWNER
+      - URI: s3://ART_BUCKET/com.ne2z.aprs.Receiver/2.0.0/unpack-runtime.py
+        Permission:
+          Read: OWNER
+      - URI: s3://ART_BUCKET/com.ne2z.aprs.Receiver/2.0.0/receiver-aarch64.zip
+        Permission:
+          Read: OWNER
+  - Platform:
+      os: linux
+      architecture: amd64
+    Lifecycle:
+      Install:
+        RequiresPrivilege: false
+        Script: |
+          python3 -I {artifacts:path}/unpack-runtime.py {artifacts:path}/receiver-x86_64.zip {work:path}/runtime
+          mkdir -p {configuration:/LogDir}
+          test -w {configuration:/LogDir} || { echo "{configuration:/LogDir} not writable by $(id -un): apply the host baseline"; exit 1; }
+      Run:
+        RequiresPrivilege: false   # runs as the unprivileged ggc_user
+        Script: >-
+          bash {artifacts:path}/run-receiver.sh
+          {configuration:/Frequency} {configuration:/Gain} {configuration:/PPM}
+          {configuration:/DeviceIndex} {configuration:/MyCall} {configuration:/LogDir} {work:path}
+    Artifacts:
+      - URI: s3://ART_BUCKET/com.ne2z.aprs.Receiver/2.0.0/run-receiver.sh
+        Permission:
+          Read: OWNER
+          Execute: OWNER
+      - URI: s3://ART_BUCKET/com.ne2z.aprs.Receiver/2.0.0/unpack-runtime.py
+        Permission:
+          Read: OWNER
+      - URI: s3://ART_BUCKET/com.ne2z.aprs.Receiver/2.0.0/receiver-x86_64.zip
+        Permission:
+          Read: OWNER

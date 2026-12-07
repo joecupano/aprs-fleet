@@ -408,6 +408,21 @@ def recipe_fields(path):
     return top("ComponentName"), top("ComponentVersion"), uris
 
 
+# Greengrass platform architectures a manifest may name, and the suffix of the
+# per-arch artifact (<name>-<suffix>.zip, from build-artifact.sh) it must carry
+RECIPE_ARCHES = {"aarch64": "aarch64", "amd64": "x86_64"}
+
+
+def recipe_manifests(text):
+    """[(architecture or None, [artifact URIs])] for each manifest of a recipe."""
+    out = []
+    for block in re.split(r"^\s*-\s*Platform:\s*$", text, flags=re.M)[1:]:
+        arch = re.search(r'^\s*architecture:\s*"?([^"\s]+)"?\s*$', block, re.M)
+        out.append((arch.group(1) if arch else None,
+                    re.findall(r"^\s*-\s*URI:\s*(\S+)\s*$", block, re.M)))
+    return out
+
+
 def cmd_check_recipe(a):
     path = os.path.join(a.dir, "recipe.yaml")
     try:
@@ -432,8 +447,18 @@ def cmd_check_recipe(a):
             errs.append(f"artifact URI {uri} must name a single file")
         elif not os.path.isfile(os.path.join(a.dir, fname)):
             errs.append(f"artifact {fname} referenced by recipe is missing from {a.dir}")
-        else:
+        elif fname not in files:
             files.append(fname)
+    for arch, muris in recipe_manifests(open(path, encoding="utf-8").read()):
+        if arch is None:
+            continue
+        if arch not in RECIPE_ARCHES:
+            errs.append(f"manifest architecture {arch!r} is not one of {', '.join(RECIPE_ARCHES)}")
+            continue
+        for uri in muris:
+            m = re.search(r"-(aarch64|x86_64)\.zip$", uri)
+            if m and m.group(1) != RECIPE_ARCHES[arch]:
+                errs.append(f"{arch} manifest ships {uri.rsplit('/', 1)[-1]} (built for {m.group(1)})")
     if errs:
         fail(f"{path}: " + "; ".join(errs))
     print("\n".join(files))

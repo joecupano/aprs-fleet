@@ -200,7 +200,7 @@ test_prepare_pins_every_component_once() {
 EOF
   run_ok "$R" prepare aprs r2 --config MYCALL=N0CALL-10
   local m="$FLEET_STATE_DIR/releases/aprs/r2.env"
-  grep -qx 'COMPONENT=com.ne2z.aprs.Receiver=1.1.0' "$m"; grep -qx 'COMPONENT=com.ne2z.aprs.Uploader=1.1.0' "$m"   # from the recipes
+  grep -qx 'COMPONENT=com.ne2z.aprs.Receiver=2.0.0' "$m"; grep -qx 'COMPONENT=com.ne2z.aprs.Uploader=2.0.0' "$m"   # from the recipes
   grep -qx 'CONFIG_MYCALL=N0CALL-10' "$m"
   assert_no_aws                                   # APRS has only its own components
   run_fail "$R" prepare aprs r2 --config MYCALL=N0CALL-10
@@ -253,7 +253,7 @@ test_publish_stops_on_artifact_upload_failure() {
  {"match": ["put-object"], "stderr": "upload failed: AccessDenied", "exit": 1}
 ]
 EOF
-  run_fail "$R" publish com.ne2z.aprs.Uploader 1.1.0
+  run_fail "$R" publish com.ne2z.aprs.Uploader 2.0.0
   assert_contains "$OUT" "artifact upload failed"
   assert_aws_count create-component-version 0
 }
@@ -267,7 +267,7 @@ test_publish_stops_on_registration_failure() {
  {"match": ["create-component-version"], "stderr": "InvalidParameterException", "exit": 254}
 ]
 EOF
-  write_manifest r1 1.1.0 1.1.0 N0CALL-10
+  write_manifest r1 2.0.0 2.0.0 N0CALL-10
   run_fail "$R" publish-release aprs r1
   assert_contains "$OUT" "component registration failed for com.ne2z.aprs.Receiver"
   # The sequence stopped: the Uploader was never touched
@@ -287,9 +287,9 @@ test_publish_only_the_fleets_own_components() {
 
 test_publish_rerun_never_overwrites_registered_artifacts() {
   rules <<'EOF'
-[{"match": ["describe-component", "com.ne2z.aprs.Uploader:versions:1.1.0"], "stdout": "DEPLOYABLE"}]
+[{"match": ["describe-component", "com.ne2z.aprs.Uploader:versions:2.0.0"], "stdout": "DEPLOYABLE"}]
 EOF
-  run_ok "$R" publish com.ne2z.aprs.Uploader 1.1.0
+  run_ok "$R" publish com.ne2z.aprs.Uploader 2.0.0
   assert_aws_count put-object 0
   assert_aws_count create-component-version 0
 }
@@ -301,20 +301,20 @@ test_publish_refuses_different_unregistered_artifact() {
  {"match": ["head-object"], "stdout": "0000000000000000000000000000000000000000000000000000000000000000"}
 ]
 EOF
-  run_fail "$R" publish com.ne2z.aprs.Uploader 1.1.0
+  run_fail "$R" publish com.ne2z.aprs.Uploader 2.0.0
   assert_contains "$OUT" "exists with different content"
   assert_aws_count put-object 0
 }
 
 test_publish_checks_recipe_version_before_aws() {
   run_fail "$R" publish com.ne2z.aprs.Uploader 9.9.9
-  assert_contains "$OUT" "ComponentVersion is '1.1.0', expected '9.9.9'"
+  assert_contains "$OUT" "ComponentVersion is '2.0.0', expected '9.9.9'"
   assert_no_aws
 }
 
 test_documented_entry_points_are_executable() {
   local refs f mode missing=""
-  refs="$(grep -ohE '(workstation/([0-9]+_[A-Za-z0-9_-]+|[a-z-]+|image/[a-z-]+|lib/policy)\.sh|mgt-station/(install\.sh|iotctl|renew-certs\.sh|ops/[a-z-]+\.sh)|edge/(host-prep|aprs_check)\.sh|tests/[a-z_]+\.(sh|py))' "$REPO/README.md" "$REPO"/docs/*.md | grep -vx workstation/env.sh | sort -u)"
+  refs="$(grep -ohE '(workstation/([0-9]+_[A-Za-z0-9_-]+|[a-z-]+|image/[a-z-]+|components/[a-z-]+|lib/policy)\.sh|mgt-station/(install\.sh|iotctl|renew-certs\.sh|ops/[a-z-]+\.sh)|edge/(host-prep|aprs_check)\.sh|tests/[a-z_]+\.(sh|py))' "$REPO/README.md" "$REPO"/docs/*.md | grep -vx workstation/env.sh | sort -u)"
   [ -n "$refs" ] || fail "no entry points found in README.md or docs/"
   # a script named without its folder, or by its old path (layout-tree lines aside)
   ! grep -nE '(^|[^/A-Za-z0-9_-])((\./)?([0-9]+_[A-Za-z0-9_-]+\.sh|setup-org\.sh|write-tokens?\.sh|build-image\.sh)|(station|ops|lib|bin|components|deployments|device|pi-setup)/)' "$REPO/README.md" "$REPO"/docs/*.md \
