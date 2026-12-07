@@ -86,7 +86,7 @@ signed_release() {   # signed_release <image file>
 test_station_publishes_only_public_identity() {
   img_env; station_public
   assert_eq "$(stat -c %a "$PUB")" 755
-  assert_eq "$(ls "$PUB" | tr '\n' ' ')" "host-prep.sha256 station-ca.pem station-key.pub station.conf "
+  assert_eq "$(LC_ALL=C ls "$PUB" | tr '\n' ' ')" "host-prep.sha256 station-ca.pem station-key.pub station.conf "
   for f in "$PUB"/*; do assert_eq "$(stat -c %a "$f")" 644 "($f)"; done
   cmp -s "$PUB/station-ca.pem" "$T/sroot/etc/iot-fleet/station-ca.pem" || fail "published CA differs"
   cmp -s "$PUB/station-key.pub" "$T/sroot/var/lib/iot-fleet/ssh/id_ed25519.pub" || fail "published key differs"
