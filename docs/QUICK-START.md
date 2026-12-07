@@ -24,7 +24,7 @@ The steps alone, for readers who already know AWS Organizations, IAM Identity Ce
 
 ```bash
 sudo apt install -y git curl unzip openssl python3 openssh-client
-git clone <repo-url> aprs-fleet && cd aprs-fleet
+git clone https://github.com/joecupano/aprs-fleet && cd aprs-fleet
 tests/run.sh                                   # offline checks; must pass
 ```
 
