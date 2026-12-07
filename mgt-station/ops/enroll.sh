@@ -5,13 +5,13 @@
 #   queue                                 open first-boot requests (thing, token,
 #                                         SSH host key fingerprint, OS, last seen)
 #   show <thing|token>                    one request in full
-#   approve <thing|token> --base <Base-Canary|Base-Prod> [--service <Svc-Canary|Svc-Prod>]...
+#   approve <thing|token> --base <Base-Canary|Base-Prod> --service <Svc-Canary|Svc-Prod>
 #           [--approve-production] [--confirm <thing>:<rings, comma separated>]
 #       Issues the device certificate in AWS IoT from the CSR the device
 #       generated (its private key never leaves it), attaches the device policy,
 #       associates the certificate exclusively with the thing, records its
-#       platform and architecture, adds it to its rings (exactly one base ring,
-#       at most one ring per service), activates it, pins the device's SSH host
+#       platform and architecture, adds it to its rings (exactly one base ring
+#       and exactly one service ring: a device runs one service), activates it, pins the device's SSH host
 #       key, and releases the certificate to it through the enrollment service.
 #       The device then receives the deployments of its rings: it needs no
 #       prior knowledge of the services it will run.
@@ -34,18 +34,17 @@ usage() { sed -n '2,29s/^# \{0,1\}//p' "$0"; exit 2; }
 
 enroll_dir() { local d; d="$(state_dir enrollments)/$1"; mkdir -p "$d"; chmod 700 "$d"; printf '%s' "$d"; }
 
-# check_rings <prod_ok> <base> [service rings...]: sets RINGS (array) and RINGS_CSV
+# check_rings <prod_ok> <base> [service rings...]: sets RINGS (array) and RINGS_CSV.
+# A device runs exactly one service: exactly one service ring is required.
 check_rings() {
-  local prod_ok="$1" base="$2" r s seen=" "; shift 2
+  local prod_ok="$1" base="$2" r; shift 2
   [ -n "$base" ] || die "--base $BASE_CANARY_RING|$BASE_PROD_RING is required (every device is in exactly one base ring)"
   need_ring "$base"; is_base_ring "$base" || die "--base must be $BASE_CANARY_RING or $BASE_PROD_RING, not $base"
-  RINGS=("$base")
-  for r in "$@"; do
-    need_ring "$r"; ! is_base_ring "$r" || die "$r is a base ring: give it with --base"
-    s="$(ring_service "$r")"
-    [[ "$seen" != *" $s "* ]] || die "two rings of service $s: a device is in at most one ring per service"
-    seen+="$s "; RINGS+=("$r")
-  done
+  [ "$#" -ge 1 ] || die "--service <Svc-Canary|Svc-Prod> is required: every device runs exactly one service"
+  [ "$#" -eq 1 ] || die "only one --service is allowed: a device runs exactly one service"
+  r="$1"
+  need_ring "$r"; ! is_base_ring "$r" || die "$r is a base ring: give it with --base"
+  RINGS=("$base" "$r")
   for r in "${RINGS[@]}"; do
     [ "$(ring_stage "$r")" != Prod ] || [ "$prod_ok" = 1 ] \
       || die "enrolling directly into $r (production) is not authorized without --approve-production (new devices normally start in canary rings)"
@@ -72,7 +71,7 @@ cmd_approve() {
       *) die "unknown option $1" ;;
     esac
   done
-  [[ "$key" =~ ^(edge-(rpi|nuc)-[0-9a-f]{8}|[0-9a-f]{16})$ ]] || die "approve <thing|token> --base <ring> [--service <ring>]..."
+  [[ "$key" =~ ^(edge-(rpi|nuc)-[0-9a-f]{8}|[0-9a-f]{16})$ ]] || die "approve <thing|token> --base <ring> --service <ring>"
   # ---- local validation: nothing below touches AWS until these pass
   check_rings "$prod_ok" "$base" "${svcs[@]}"
   local q; q="$(mktemp -d)"; trap 'rm -rf "$q"' RETURN
@@ -185,7 +184,7 @@ cmd_verify() {
   check "$thing is in exactly its approved rings: $(echo $rings)" '[ "$groups" = "$rings" ]'
   check "platform/arch attributes are $want_platform/$want_arch"  '[ "$platform" = "$want_platform" ] && [ "$arch" = "$want_arch" ]'
   check "Greengrass core device is HEALTHY (got $core)"           '[ "$core" = HEALTHY ]'
-  check "SSH host key is pinned for the patch transport"          '[ -n "$hk" ]'
+  check "SSH host key is pinned for shell access"          '[ -n "$hk" ]'
   [ "$fails" = 0 ] || die "enrollment of $thing not verified; nothing recorded. Fix and re-run verify."
   aws iot update-thing --thing-name "$thing" --attribute-payload \
     '{"attributes":{"enrollment":"active"},"merge":true}' >/dev/null

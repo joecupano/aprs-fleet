@@ -3,7 +3,9 @@
 # manifest, publish the service's components, render, deploy to the service's
 # canary ring, verify a canary device of every architecture, then promote to
 # its production ring. The Base service carries the platform components
-# (SecureTunneling, SystemLogForwarder) to Base-Canary / Base-Prod.
+# (SecureTunneling, SystemLogForwarder) to Base-Canary / Base-Prod; its
+# canaries are verified per architecture AND per service, since every device
+# also runs exactly one service.
 #
 #   ops/release.sh services                   registered services, their rings and components
 #   ops/release.sh prepare <svc> <rel> [--component NAME=VERSION]... [--config VAR=VALUE]...
@@ -18,7 +20,8 @@
 #
 # <svc> is a service folder or name (aprs, APRS, base). A release belongs to one
 # service; its ring determines the service. Production needs a canary
-# verification of the same manifest for every architecture in the production ring.
+# verification of the same manifest for every architecture in the production
+# ring (Base: every architecture and service).
 set -euo pipefail
 # shellcheck source=../lib/common.sh
 source "$(cd "$(dirname "$0")/.." && pwd)/lib/common.sh"
@@ -26,8 +29,10 @@ source "$(cd "$(dirname "$0")/.." && pwd)/lib/common.sh"
 source "$FLEET_ROOT/lib/release.sh"
 # shellcheck source=../lib/iot.sh
 source "$FLEET_ROOT/lib/iot.sh"
+# shellcheck source=../lib/jobs.sh
+source "$FLEET_ROOT/lib/jobs.sh"
 
-usage() { sed -n '2,22s/^# \{0,1\}//p' "$0"; exit 2; }
+usage() { sed -n '2,24s/^# \{0,1\}//p' "$0"; exit 2; }
 
 ARCH_RE='^(aarch64|x86_64)$'
 
@@ -43,7 +48,7 @@ aws_latest() {
 }
 
 lock_path()    { printf '%s/%s/%s.sha256' "$(releases_dir)" "$1" "$2"; }     # <svc> <rel>
-canary_path()  { printf '%s/%s/%s.canary-%s' "$(releases_dir)" "$1" "$2" "$3"; }   # <svc> <rel> <arch>
+canary_path()  { printf '%s/%s/%s.canary-%s' "$(releases_dir)" "$1" "$2" "$3"; }   # <svc> <rel> <arch>[-<svc>]
 history_path() { printf '%s/%s.history' "$(releases_dir)" "$1"; }            # <ring>
 
 # Refuse to use a manifest that changed after it was prepared or first deployed.
@@ -202,12 +207,16 @@ cmd_render() {
   cat "$out"
 }
 
-# Architectures (thing attribute "arch") of the devices in a ring, one per line.
-ring_arches() {
+# Canary keys a production ring needs, one per line. A service ring needs one
+# verified canary per architecture ("aarch64"); the Base ring carries platform
+# components and host updates under every service, so it needs one per
+# architecture and service ("aarch64-aprs").
+ring_canary_keys() {
   local t a out=""
   for t in $(none_to_empty "$(aws iot list-things-in-thing-group --thing-group-name "$1" --query things --output text)"); do
     a="$(thing_attr "$t" arch)"
     [[ "$a" =~ $ARCH_RE ]] || die "$t in $1 has no valid arch attribute ('$a'); it was not enrolled with this workflow"
+    if is_base_ring "$1"; then resolve_rings "$t"; a+="-$SERVICE"; fi
     out+="$a"$'\n'
   done
   sort -u <<<"$out" | sed '/^$/d'
@@ -243,13 +252,15 @@ cmd_deploy() {
   fi
   if [ "$dry" = 1 ]; then log "Dry run: rendered $out (no AWS calls)"; echo "$out"; return 0; fi
   if [ "$prod" = 1 ] && [ "$rollback" = 0 ]; then
-    # Every architecture already in production must have been verified on a canary.
-    local arch missing=""
-    for arch in $(ring_arches "$ring"); do
-      f="$(canary_path "$svc" "$rel" "$arch")"
-      [ -f "$f" ] && grep -qx "MANIFEST_SHA256=$sha" "$f" || missing+=" $arch"
+    # Every architecture (Base: architecture and service) already in production
+    # must have been verified on a canary.
+    local keys key missing=""
+    keys="$(ring_canary_keys "$ring")" || exit 1
+    for key in $keys; do
+      f="$(canary_path "$svc" "$rel" "$key")"
+      [ -f "$f" ] && grep -qx "MANIFEST_SHA256=$sha" "$f" || missing+=" $key"
     done
-    [ -z "$missing" ] || die "$ring has devices of architecture(s)$missing with no canary verification of $rel. Verify a $canary device of each: iotctl release verify-canary $svc $rel <thing>"
+    [ -z "$missing" ] || die "$ring has devices with no canary verification of $rel:$missing. Verify a $canary device of each: iotctl release verify-canary $svc $rel <thing>"
   fi
   require_confirmation "$ring:$rel" "$confirm"
   # Custom components must be registered before the deployment references them.
@@ -270,6 +281,30 @@ cmd_deploy() {
 }
 
 # --------------------------------------------------------------------- verify / status
+# host_update_verified <thing> <base rel>: the device reports (check job) that
+# HostUpdate applied this release and snapshot, with no drift, no pending
+# reboot and no rolled-back nucleus package. Logs each result; returns 1 on any failure.
+host_update_verified() {
+  local thing="$1" rel="$2" snap ver hp="" f=0 d
+  snap="$(manifest_values base "$rel" | sed -n 's/^CONFIG_SNAPSHOT=//p')"
+  ver="$(manifest_components base "$rel" | awk '$1=="com.ne2z.platform.HostUpdate" {print $2}')"
+  # the baseline the station ships is the one in the current recipe version
+  [ "$ver" != "$(recipe_version base com.ne2z.platform.HostUpdate)" ] \
+    || hp="$(sha256_file "$FLEET_SERVICES_DIR/base/components/com.ne2z.platform.HostUpdate/host-prep.sh")"
+  job_run check "$thing" "${FLEET_CHECK_WAIT:-300}" || { warn "no host report from $thing"; return 1; }
+  d="$(job_details "$JOB_ID" "$thing")"
+  val() { awk -F'\t' -v k="$1" '$1==k {print $2; exit}' <<<"$d"; }
+  ok() { if [ "$(val "$1")" = "$2" ]; then log "host: $1 = $2"; else warn "host: $1 is '$(val "$1")', expected '$2'${3:+ ($3)}"; f=1; fi; }
+  ok host_update_release "$rel"
+  ok host_update_snapshot "$snap"
+  ok host_update_result ok "$(val host_update_detail)"
+  ok drift none
+  ok reboot_required no "reboot it: iotctl device reboot $thing"
+  [ -z "$hp" ] || ok host_prep_sha256 "$hp"
+  case "$(val nucleus_result)" in rolled-back*) warn "host: nucleus lite $(val nucleus_result)"; f=1 ;; esac
+  return "$f"
+}
+
 cmd_verify_canary() {
   local svc rel thing; svc="$(need_service "${1:-}")"; rel="${2:-}"; thing="${3:-}"
   valid_release "$rel" || usage; need_thing "$thing"
@@ -288,6 +323,11 @@ cmd_verify_canary() {
   ! grep -qw -- "$prod" <<<"$groups" || die "$thing is in both $canary and $prod"
   arch="$(thing_attr "$thing" arch)"
   [[ "$arch" =~ $ARCH_RE ]] || die "$thing has no valid arch attribute ('$arch')"
+  # Base: the canary also stands for the one service it runs, whose uploads must continue.
+  local key="$arch"
+  if [ "$canary" = "$BASE_CANARY_RING" ]; then
+    resolve_rings "$thing"; key="$arch-$SERVICE"; data="$(service_fact "$SERVICE" DATA_PREFIX)"
+  fi
 
   local st; st="$(aws greengrassv2 list-effective-deployments --core-device-thing-name "$thing" \
       --query "effectiveDeployments[?deploymentId=='$id'].[coreDeviceExecutionStatus,modifiedTimestamp] | [0]" --output text)"
@@ -303,10 +343,13 @@ cmd_verify_canary() {
     read -r _ iv ls <<<"$row"
     [ "$iv" = "$v" ] || { warn "$c is $iv, release pins $v"; fails=1; }
     case "$c:$ls" in
-      aws.*:RUNNING|aws.*:FINISHED|*:RUNNING) log "$c $iv $ls" ;;
+      # HostUpdate does its work and exits (FINISHED), like some AWS components
+      aws.*:RUNNING|aws.*:FINISHED|com.ne2z.platform.*:FINISHED|*:RUNNING) log "$c $iv $ls" ;;
       *) warn "$c lifecycle state $ls"; fails=1 ;;
     esac
   done < <(manifest_components "$svc" "$rel")
+
+  [ "$canary" != "$BASE_CANARY_RING" ] || host_update_verified "$thing" "$rel" || fails=1
 
   local health; health="$(aws greengrassv2 get-core-device --core-device-thing-name "$thing" --query status --output text)"
   [ "$health" = HEALTHY ] && log "core device HEALTHY" || { warn "core device status $health"; fails=1; }
@@ -322,16 +365,21 @@ cmd_verify_canary() {
     fi
   fi
   [ "$fails" = 0 ] || die "canary verification failed; do not promote $rel"
-  cat > "$(canary_path "$svc" "$rel" "$arch")" <<EOF
+  cat > "$(canary_path "$svc" "$rel" "$key")" <<EOF
 RELEASE=$rel
 THING=$thing
 ARCH=$arch
+KEY=$key
 DEPLOYMENT_ID=$id
 MANIFEST_SHA256=$sha
 VERIFIED_AT=$(now_iso)
 VERIFIED_BY=$FLEET_ACTOR
 EOF
-  log "Canary verified on $arch. Production needs every architecture in $prod verified; then: iotctl release deploy $prod $rel"
+  if [ "$canary" = "$BASE_CANARY_RING" ]; then
+    log "Canary verified on $arch running $SERVICE. Production needs every architecture and service in $prod verified; then: iotctl release deploy $prod $rel"
+  else
+    log "Canary verified on $arch. Production needs every architecture in $prod verified; then: iotctl release deploy $prod $rel"
+  fi
 }
 
 latest_deployment_id() {

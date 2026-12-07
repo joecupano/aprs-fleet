@@ -7,7 +7,7 @@
 # Trust chain for every connection:
 #   - AWS IoT secure tunnel, opened by an authenticated operator, bound to one thing
 #   - the device's SSH host key, pinned at enrollment (known_hosts, HostKeyAlias=<thing>)
-#   - the station's iot-fleet key: the only key the Pi accepts, only from
+#   - the station's iot-fleet key: the only key the device accepts, only from
 #     localhost (the tunnel). People never hold it; iotctl uses it for them.
 #
 # Source and require lib/common.sh first. The management station needs `localproxy`
@@ -106,34 +106,6 @@ ssh_opts() {
     -o ForwardAgent=no -o ForwardX11=no -o ClearAllForwardings=yes -o PermitLocalCommand=no \
     -o ControlMaster=no -o ControlPath=none -e none
 }
-
-# tunnel_exec <helper> <args...>  runs one root helper on the device as
-# iot-admin with sudo. Only these helpers may be run this way:
-#   edge-patch (patch workflow), iot-rotate-device (certificate rotation)
-# Arguments are validated so the remote shell receives plain words only.
-# Remote stdin is the file named by TUNNEL_INPUT (default /dev/null).
-# Retries only while the device end of the tunnel is still connecting.
-tunnel_exec() {
-  local helper="$1"; shift
-  case "$helper" in edge-patch|iot-rotate-device) ;; *) die "tunnel_exec: helper '$helper' not allowed" ;; esac
-  local a; for a in "$@"; do [[ "$a" =~ ^[A-Za-z0-9=+.~:_-]+$ ]] || die "tunnel_exec: invalid argument '$a'"; done
-  [ -f "$(device_key_path)" ] || die "station device key $(device_key_path) missing (mgt-station/install.sh creates it)"
-  local opts err i rc out
-  mapfile -t opts < <(ssh_opts)
-  err="$TUNNEL_TMP/ssh.err"
-  local input="${TUNNEL_INPUT:-/dev/null}"
-  for i in 1 2 3 4 5 6; do
-    out="$(ssh "${opts[@]}" -o BatchMode=yes "$DEVICE_USER@127.0.0.1" sudo -n "/usr/local/sbin/$helper" "$@" <"$input" 2>"$err")" && rc=0 || rc=$?
-    if [ "$rc" = 255 ] && ! grep -qE 'Host key verification failed|IDENTIFICATION HAS CHANGED|Permission denied' "$err"; then
-      sleep "$FLEET_POLL_SLEEP"; continue
-    fi
-    break
-  done
-  cat "$err" >&2
-  [ "$rc" = 0 ] || die "remote $helper ${1:-} failed on $TUNNEL_THING (exit $rc)"
-  printf '%s\n' "$out"
-}
-tunnel_ops() { tunnel_exec edge-patch "$@"; }
 
 # Interactive admin session as iot-admin. The station key is used on the
 # person's behalf; no agent or port forwarding, no escape character.

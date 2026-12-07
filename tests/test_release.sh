@@ -35,7 +35,10 @@ for name, doc, ring, ver, call in (("r1", r1, "APRS-Canary", "1.0.0", "N0CALL-10
     abort = doc["iotJobConfiguration"]["abortConfig"]["criteriaList"][0]
     assert abort["thresholdPercentage"] == 20 and abort["minNumberOfExecutedThings"] == 2
 got = {k: v["componentVersion"] for k, v in b1["components"].items()}
-assert got == {"aws.greengrass.SecureTunneling": "2.12.0", "aws.greengrass.SystemLogForwarder": "1.0.3"}, got
+assert got == {"aws.greengrass.SecureTunneling": "2.12.0", "aws.greengrass.SystemLogForwarder": "1.0.3",
+               "com.ne2z.platform.HostUpdate": "1.0.0"}, got
+hu = json.loads(b1["components"]["com.ne2z.platform.HostUpdate"]["configurationUpdate"]["merge"])
+assert hu == {"Snapshot": "20261201T000000Z", "Release": "b1"}, hu
 assert b1["targetArn"].endswith("thinggroup/Base-Canary") and b1["tags"]["service"] == "Base"
 EOF
   assert_no_aws
@@ -146,11 +149,66 @@ test_production_needs_a_canary_per_architecture() {
   run_ok "$R" deploy APRS-Canary r1 --confirm APRS-Canary:r1
   run_ok "$R" verify-canary APRS r1 edge-rpi-0000abcd
   run_fail "$R" deploy APRS-Prod r1 --confirm APRS-Prod:r1
-  assert_contains "$OUT" "architecture(s) x86_64 with no canary verification"
+  assert_contains "$OUT" "APRS-Prod has devices with no canary verification of r1: x86_64"
   assert_aws_count create-deployment 1
   run_ok "$R" verify-canary aprs r1 edge-nuc-0000beef
   assert_file "$FLEET_STATE_DIR/releases/aprs/r1.canary-x86_64"
   run_ok "$R" deploy APRS-Prod r1 --confirm APRS-Prod:r1
+  assert_aws_count create-deployment 2
+}
+
+host_report() {   # host_report <reboot_required>: what the canary's check job reports
+  local hp; hp="$(sha256sum "$REPO/mgt-station/services/base/components/com.ne2z.platform.HostUpdate/host-prep.sh" | cut -c1-64)"
+  printf '{"drift": "none", "host_update_release": "b1", "host_update_snapshot": "20261201T000000Z", "host_update_result": "ok", "host_update_detail": "none", "reboot_required": "%s", "host_prep_sha256": "%s", "nucleus_result": "none"}' "$1" "$hp" > "$T/host-report.json"
+}
+
+# Base carries platform components (and host updates) under every service: its
+# production ring needs a verified Base-Canary device per architecture AND service.
+test_base_production_needs_a_canary_per_architecture_and_service() {
+  cp -r "$REPO/mgt-station/services" "$T/svc"
+  mkdir -p "$T/svc/adsb/components/com.ne2z.adsb.Decoder"
+  printf 'SERVICE=ADSB\nDESCRIPTION=ADS-B\nCOMPONENT_PREFIX=com.ne2z.adsb.\nCOMPONENTS=com.ne2z.adsb.Decoder\nDATA_PREFIX=adsb\n' > "$T/svc/adsb/service.conf"
+  printf 'ComponentName: com.ne2z.adsb.Decoder\nComponentVersion: "1.0.0"\n' > "$T/svc/adsb/components/com.ne2z.adsb.Decoder/recipe.yaml"
+  cp "$REPO/mgt-station/services/aprs/deployment.template.json" "$T/svc/adsb/"
+  export FLEET_SERVICES_DIR="$T/svc"
+  write_base_manifest b1 2.12.0
+  rules <<EOF
+[
+ {"match": ["describe-component", "com.ne2z.platform.HostUpdate:versions:1.0.0"], "stdout": "DEPLOYABLE"},
+ {"match": ["create-deployment", "--cli-input-json"], "stdout": "dep-0001"},
+ {"match": ["create-job", "iotfleet-check-"], "stdout": "{}"},
+ {"match": ["describe-job-execution", "detailsMap"], "stdout_file": "$T/host-report.json"},
+ {"match": ["describe-job-execution", "execution.status"], "stdout": "SUCCEEDED"},
+ {"match": ["list-things-in-thing-group", "Base-Prod"], "stdout": "edge-rpi-1111abcd\tedge-rpi-2222abcd"},
+ {"match": ["list-thing-groups-for-thing", "edge-rpi-1111abcd"], "stdout": "Base-Prod\tAPRS-Prod"},
+ {"match": ["list-thing-groups-for-thing", "edge-rpi-2222abcd"], "stdout": "Base-Prod\tADSB-Prod"},
+ {"match": ["list-thing-groups-for-thing", "edge-rpi-0000abcd"], "stdout": "Base-Canary\tAPRS-Canary"},
+ {"match": ["list-thing-groups-for-thing", "edge-rpi-3333abcd"], "stdout": "Base-Canary\tADSB-Canary"},
+ {"match": ["describe-thing", "attributes.arch"], "stdout": "aarch64"},
+ {"match": ["list-effective-deployments", "dep-0001"], "stdout": "SUCCEEDED\t2020-01-01T00:00:00+00:00"},
+ {"match": ["list-installed-components"], "stdout": "aws.greengrass.SecureTunneling\t2.12.0\tRUNNING\naws.greengrass.SystemLogForwarder\t1.0.3\tRUNNING\ncom.ne2z.platform.HostUpdate\t1.0.0\tFINISHED"},
+ {"match": ["get-core-device"], "stdout": "HEALTHY"},
+ {"match": ["list-objects-v2", "aprs/thing=edge-rpi-0000abcd"], "stdout": "2099-01-01T00:00:00+00:00"},
+ {"match": ["list-objects-v2", "adsb/thing=edge-rpi-3333abcd"], "stdout": "2099-01-01T00:00:00+00:00"}
+]
+EOF
+  host_report yes
+  run_ok "$R" deploy Base-Canary b1 --confirm Base-Canary:b1
+  # HostUpdate applied, but the device still needs its reboot: not verified
+  run_fail "$R" verify-canary base b1 edge-rpi-0000abcd
+  assert_contains "$OUT" "reboot it: iotctl device reboot edge-rpi-0000abcd"
+  assert_no_file "$FLEET_STATE_DIR/releases/base/b1.canary-aarch64-aprs"
+  host_report no
+  run_ok "$R" verify-canary base b1 edge-rpi-0000abcd
+  assert_contains "$OUT" "host: host_update_snapshot = 20261201T000000Z"
+  assert_contains "$OUT" "fresh aprs upload"
+  assert_file "$FLEET_STATE_DIR/releases/base/b1.canary-aarch64-aprs"
+  run_fail "$R" deploy Base-Prod b1 --confirm Base-Prod:b1
+  assert_contains "$OUT" "Base-Prod has devices with no canary verification of b1: aarch64-adsb"
+  assert_aws_count create-deployment 1
+  run_ok "$R" verify-canary base b1 edge-rpi-3333abcd
+  assert_contains "$OUT" "fresh adsb upload"
+  run_ok "$R" deploy Base-Prod b1 --confirm Base-Prod:b1
   assert_aws_count create-deployment 2
 }
 
@@ -205,7 +263,12 @@ EOF
   assert_no_aws                                   # APRS has only its own components
   run_fail "$R" prepare aprs r2 --config MYCALL=N0CALL-10
   assert_contains "$OUT" "immutable"
-  run_ok "$R" prepare base p1
+  run_fail "$R" prepare base p1                    # the Ubuntu snapshot is part of every Base release
+  assert_contains "$OUT" "set --config SNAPSHOT=<value>"
+  : > "$FAKE_AWS_LOG"
+  run_ok "$R" prepare base p1 --config SNAPSHOT=20261201T000000Z
+  grep -qx 'COMPONENT=com.ne2z.platform.HostUpdate=1.0.0' "$FLEET_STATE_DIR/releases/base/p1.env"
+  grep -qx 'CONFIG_SNAPSHOT=20261201T000000Z' "$FLEET_STATE_DIR/releases/base/p1.env"
   grep -qx 'COMPONENT=aws.greengrass.SecureTunneling=1.0.19' "$FLEET_STATE_DIR/releases/base/p1.env"
   grep -qx 'COMPONENT=aws.greengrass.SystemLogForwarder=1.0.3' "$FLEET_STATE_DIR/releases/base/p1.env"
   assert_aws_count list-component-versions 2
@@ -279,9 +342,10 @@ test_publish_only_the_fleets_own_components() {
   assert_contains "$OUT" "only the fleet's own components are published"
   run_fail "$R" publish com.ne2z.adsb.Decoder 1.0.0
   assert_contains "$OUT" "unknown component"
+  # HostUpdate ships the nucleus package per architecture, built on the workstation
   write_base_manifest b1 2.12.0
-  run_ok "$R" publish-release base b1
-  assert_contains "$OUT" "nothing to publish"
+  run_fail "$R" publish-release base b1
+  assert_contains "$OUT" "nucleus-aarch64.zip referenced by recipe is missing"
   assert_no_aws
 }
 

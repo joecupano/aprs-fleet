@@ -1,7 +1,7 @@
 # IoT Fleet
 
 A fleet of edge devices managed with **AWS IoT Greengrass nucleus lite**.
-- **Services:** the devices run *services*. A service is a set of Greengrass components, released and staged on its own rings, and one device can run several services.
+- **Services:** the devices run *services*. A service is a set of Greengrass components, released and staged on its own rings. Each device runs exactly one service: APRS on one device, ADS-B on another.
 - **APRS** is the first service: the device listens on 144.390 MHz with an RTL-SDR dongle, decodes packets with Direwolf, and uploads daily CSV logs to Amazon S3. More services, such as ADS-B, are added as folders in the service registry ([docs/APP-MANAGEMENT.md](docs/APP-MANAGEMENT.md#adding-a-service)).
 - **Two device types, one OS:** Raspberry Pi 4/5 (arm64) and Intel N100 NUC (x86_64), both on Ubuntu 24.04 LTS Server. Every device has wired Ethernet (its only network), USB, Bluetooth LE and WiFi (scanning only, never connected).
 - **Generic devices:** devices carry no service software in their image. Everything a service needs arrives through Greengrass after enrollment, as self-contained components built for each architecture.
@@ -16,6 +16,8 @@ flowchart LR
     FB[iot-firstboot] -.->|first boot only| ENR
     RX["Receiver<br/>rtl_fm | direwolf"] --> UP[Uploader]
     ST[SecureTunneling] -.-> SSHD["sshd (localhost)<br/>iot-admin"]
+    HU["HostUpdate (root)<br/>baseline · Ubuntu snapshot · nucleus lite"]
+    JA["iot-jobs-agent<br/>check · reboot · rotate"]
     FW[[nftables: inbound dropped<br/>outbound to management station only]]
   end
   subgraph S["Management station"]
@@ -26,31 +28,34 @@ flowchart LR
   D -->|all traffic| GW
   GW -->|end-to-end TLS, unchanged| AWS[(AWS IoT Core · Greengrass · S3 · CloudWatch)]
   CTL -->|short-lived role credentials| AWS
-  CTL -->|SSH inside IoT secure tunnel| AWS
+  CTL -->|deployments · IoT Jobs| AWS
+  CTL -->|shell: SSH inside IoT secure tunnel| AWS
+  GW -->|HostUpdate packages| SNAP[(snapshot.ubuntu.com)]
   Admin((administrator)) -->|own account| CTL
 ```
 
 - **Receiver:** pipes `rtl_fm` into Direwolf (receive-only: no TX, no network ports) and writes one log file per UTC day. Both programs are bundled in the component, one build per architecture.
 - **Uploader:** every 5 minutes, uploads changed logs to `s3://<data-bucket>/aprs/thing=<thing>/dt=<YYYY-MM-DD>/<thing>_<YYYY-MM-DD>.csv`.
 - **First boot:** the device generates its device key, CSR and SSH host key locally; the keys never leave it. It connects to the management station over MQTT/TLS (management station CA pinned in the image) using a one-time token: on the Pi's boot partition, the NUC's EFI partition, or a USB stick labelled `IOT-TOKEN`. Then it waits.
-  - Nothing happens in AWS until an `iot-management` member approves the request and picks its rings: one Base ring and the service rings it runs. `iotctl rings` changes them later.
-  - The device then receives its certificate, starts Greengrass, and is managed only through tunnels opened from the management station.
-- **The management station is the device's only network peer.** The device firewall drops all inbound traffic and allows outbound traffic only to the management station, on every interface. The management station serves the device's DNS, NTP, enrollment and Ubuntu package cache, and passes TLS through to the allow-listed AWS endpoints Greengrass needs.
+  - Nothing happens in AWS until an `iot-management` member approves the request and picks its rings: one Base ring and one service ring. `iotctl rings` changes them later, including switching the device to another service.
+  - The device then receives its certificate and starts Greengrass.
+- **Every update to a running device is pushed through AWS.** Service components arrive in the service's Greengrass deployment. The host itself (the baseline, Ubuntu packages pinned to a snapshot, and Greengrass nucleus lite) is updated by the Base component HostUpdate, also through Greengrass. One-off actions (check, reboot, restart Greengrass, certificate rotation) are AWS IoT Jobs, run by the device's jobs agent from a fixed list. The secure tunnel is kept for interactive shells.
+- **The management station is the device's only network peer.** The device firewall drops all inbound traffic and allows outbound traffic only to the management station, on every interface. The management station serves the device's DNS, NTP, enrollment and Ubuntu package cache, and passes TLS through to the allow-listed AWS endpoints Greengrass needs and to Ubuntu's snapshot service.
   - AWS traffic stays end-to-end TLS between device and AWS, so the management station can route it but cannot read or forge it.
 - **One account on the device:** `iot-admin`. It is key-only, and its only key is the management station's, accepted only from localhost (that is, through a secure tunnel).
 - **One service account on the management station:** `iot-fleet`. It holds every secret and the AWS role. People use it only through `iotctl`; `sudo` restricts that to the `iot-management` group, and every command is audited with the person's account name.
-- **Services and rings:** every device is in exactly one **Base** ring (`Base-Canary` or `Base-Prod`). Base carries the platform components, SecureTunneling and SystemLogForwarder, to every device. A device is also in at most one ring per service it runs, for example `APRS-Canary` or `APRS-Prod`. Rings can mix device types.
-- **Pinned, staged releases:** a release belongs to one service and pins every one of its component versions and settings. Greengrass nucleus lite itself is installed from its pinned `.deb` in the image, not deployed.
+- **Services and rings:** every device is in exactly one **Base** ring (`Base-Canary` or `Base-Prod`). Base carries the platform components, SecureTunneling, SystemLogForwarder and HostUpdate, to every device. A device is also in exactly one service ring, for example `APRS-Canary` or `ADSB-Prod`. Rings can mix device types.
+- **Pinned, staged releases:** a release belongs to one service and pins every one of its component versions and settings. Greengrass nucleus lite is installed from its pinned `.deb` in the image, and later versions are carried by HostUpdate and installed at the next reboot.
   - Each release is deployed unchanged to the service's canary ring and verified on a canary device of every architecture.
-  - Then it is deployed to the service's production ring.
+  - Then it is deployed to the service's production ring. A Base release reaches `Base-Prod` only after a canary of every architecture and service has verified it.
 
 ## The three machines
 
 | Machine | What it is | Who uses it |
 |---|---|---|
-| **Administrator workstation** | your own Ubuntu laptop, desktop or VM | whoever sets up AWS and the management station, builds images, component artifacts and enrollment tokens |
+| **Administrator workstation** | your own Ubuntu laptop, desktop or VM | whoever sets up AWS and the management station, builds the Ubuntu 24.04 images (one per device type), component artifacts and enrollment tokens |
 | **Management station** | a dedicated Ubuntu 24.04 server or VM (EC2 or on-premises) | administrators, through `iotctl`; it is the fleet's only control point |
-| **Edge devices** | Raspberry Pi 4/5 and Intel N100 NUCs in the field, each running one or more services | nobody logs in directly |
+| **Edge devices** | Raspberry Pi 4/5 and Intel N100 NUCs in the field, each running exactly one service; updated only through AWS IoT Greengrass and AWS IoT Jobs | nobody logs in directly |
 
 ## Documentation
 
@@ -61,7 +66,7 @@ flowchart LR
 | Understand the security model: keys, certificates, AWS roles and who trusts whom | [docs/FIRST-TIME-SETUP.md, Security model](docs/FIRST-TIME-SETUP.md#security-model) |
 | See exactly how the project uses PKI: CAs, certificate profiles, trust anchors, enrollment binding, renewal and revocation (for readers who know PKI) | [docs/CREDENTIAL.md](docs/CREDENTIAL.md) |
 | Build the Pi and NUC images and add a new device to the fleet | [docs/DEVICE-SETUP.md](docs/DEVICE-SETUP.md) |
-| Look after running devices and the management station: shell access, OS patches, certificates, retirement, administrators, updates, backup | [docs/DEVICE-MANAGEMENT.md](docs/DEVICE-MANAGEMENT.md) |
+| Look after running devices and the management station: shell access, host updates, device actions, certificates, retirement, administrators, updates, backup | [docs/DEVICE-MANAGEMENT.md](docs/DEVICE-MANAGEMENT.md) |
 | Release a service's software with Greengrass, add a service, change settings, roll back |
 | Write a new service: the device baseline contract, building artifacts, naming, using USB, Bluetooth and WiFi without root | [docs/SERVICE-AUTHORING.md](docs/SERVICE-AUTHORING.md) | [docs/APP-MANAGEMENT.md](docs/APP-MANAGEMENT.md) |
 | Change the code and test it | [docs/TESTING.md](docs/TESTING.md) |
@@ -91,16 +96,16 @@ aprs-fleet/
 │   ├── iotctl                       #   the administration command (runs as iot-fleet)
 │   ├── renew-certs.sh               #   issues and renews the station's certificates (root; daily timer)
 │   ├── station.env.example          #   station configuration template
-│   ├── ops/                         #   what iotctl runs: release, enroll, rings, patch, rotate, retire, tunnel, status, policy ...
+│   ├── ops/                         #   what iotctl runs: release, enroll, rings, device, rotate, retire, tunnel, status, policy ...
 │   ├── lib/                         #   common.sh, fleetlib.py (service registry, policies, deployments), enrollsvc.py
-│   │                                #   (tokens, queue, MQTT listener), stationlib.py (station config), iot.sh, release.sh, tunnel.sh
+│   │                                #   (tokens, queue, MQTT listener), stationlib.py (station config), iot.sh, jobs.sh, tunnel.sh
 │   ├── services/                    #   the service registry: one folder per service
-│   │   ├── base/                    #     platform components (SecureTunneling, SystemLogForwarder) for every device
+│   │   ├── base/                    #     platform components (SecureTunneling, SystemLogForwarder, HostUpdate) for every device
+│   │   │   └── components/com.ne2z.platform.HostUpdate/   # host updates: copy of host-prep.sh, apply script, nucleus zips
 │   │   └── aprs/                    #     service.conf, deployment.template.json, components/ (Receiver, Uploader)
-│   ├── edge/host-prep.sh            #   copy of the device baseline, for patching and the image bundle check
 │   └── bin/                         #   prebuilt localproxy and aws_signing_helper (Ubuntu 24.04 x86-64)
 ├── edge/                            # EDGE DEVICES (nothing here runs on the workstation or the station)
-│   ├── host-prep.sh                 #   the baseline (account, firewall, sshd, first-boot agent, helpers), built into images
+│   ├── host-prep.sh                 #   the baseline (account, firewall, sshd, first-boot and jobs agents, helpers), built into images
 │   └── aprs_check.sh                #   commands to paste into an `iotctl tunnel ssh` session
 ├── tests/                           # tests/run.sh: everything, with fake AWS/ssh/localproxy
 └── docs/
@@ -113,6 +118,6 @@ aprs-fleet/
 | `common.sh` | `mgt-station/lib/`, `workstation/lib/` |
 | `fleetlib.py` | `mgt-station/lib/`, `workstation/lib/` |
 | `policy.sh` | `mgt-station/ops/policy.sh`, `workstation/lib/policy.sh` |
-| `host-prep.sh` | `edge/` (the original), `mgt-station/edge/` |
+| `host-prep.sh` | `edge/` (the original), `mgt-station/services/base/components/com.ne2z.platform.HostUpdate/` (also bump the component's version) |
 
 On the management station: code in `/opt/iot-fleet` (read-only), state and secrets in `/var/lib/iot-fleet` (iot-fleet only), configuration in `/etc/iot-fleet`, CA keys in `/etc/iot-fleet/private` (root only), public identity for device images in `/etc/iot-fleet/public` (fetched by the workstation; the station builds no images), audit log in `/var/log/iot-fleet/audit.log`.

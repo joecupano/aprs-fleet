@@ -11,7 +11,7 @@ COPIES=(
   "mgt-station/lib/common.sh|workstation/lib/common.sh"
   "mgt-station/lib/fleetlib.py|workstation/lib/fleetlib.py"
   "mgt-station/ops/policy.sh|workstation/lib/policy.sh"
-  "edge/host-prep.sh|mgt-station/edge/host-prep.sh"
+  "edge/host-prep.sh|mgt-station/services/base/components/com.ne2z.platform.HostUpdate/host-prep.sh"
 )
 
 test_copies_are_identical() {
@@ -42,7 +42,7 @@ test_mgt_station_works_on_its_own() {
   run_ok "$T/ms/install.sh" --env "$REPO/tests/fixtures/station.env"
   local F="$T/sroot/opt/iot-fleet"
   assert_file "$F/iotctl"; assert_file "$F/renew-certs.sh"; assert_file "$F/ops/release.sh"
-  assert_file "$F/lib/common.sh"; assert_file "$F/edge/host-prep.sh"; assert_file "$F/bin/localproxy"
+  assert_file "$F/lib/common.sh"; assert_file "$F/services/base/components/com.ne2z.platform.HostUpdate/host-prep.sh"; assert_file "$F/bin/localproxy"
   assert_no_file "$F/workstation"; assert_no_file "$F/tests"; assert_no_file "$F/mgt-station"
   grep -q "exec sudo -u iot-fleet /opt/iot-fleet/iotctl" "$T/sroot/usr/local/bin/iotctl"
   # the published baseline checksum is the Pi's

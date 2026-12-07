@@ -24,8 +24,8 @@ if [ -z "${FLEET_SERVICES_DIR:-}" ]; then
   else FLEET_SERVICES_DIR="$(cd "$FLEET_ROOT/.." && pwd)/mgt-station/services"; fi
 fi
 export FLEET_SERVICES_DIR
-# Every device is in exactly one base ring (platform components) and in at most
-# one ring per service it runs.
+# Every device is in exactly one base ring (platform components) and exactly
+# one service ring: a device runs one service.
 BASE_CANARY_RING=Base-Canary
 BASE_PROD_RING=Base-Prod
 # Edge device OS targets ("os:version_id:arch") accepted at enrollment and for

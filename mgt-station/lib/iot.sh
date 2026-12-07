@@ -74,25 +74,33 @@ issue_cert() {
 }
 
 # ------------------------------------------------------------------ rings and services
-# resolve_rings <thing>: check the thing's ring membership and set BASE_RING and
-# SERVICE_RINGS (array). Every device is in exactly one base ring and in at most
-# one ring per service; any other group membership is refused.
+# Enrolled things only: approved and verified through iotctl enroll.
+need_enrolled() {
+  local thing="$1"
+  need_thing "$thing"; load_env
+  thing_exists "$thing" || die "$thing is not a registered thing"
+  [ "$(thing_attr "$thing" enrollment)" = active ] || die "$thing has not completed enrollment (iotctl enroll verify $thing)"
+}
+
+# resolve_rings <thing>: check the thing's ring membership and set BASE_RING,
+# SERVICE_RING and SERVICE (its service folder). Every device is in exactly one
+# base ring and exactly one service ring (a device runs one service); any other
+# group membership is refused.
 resolve_rings() {
-  local thing="$1" g base="" seen=" " svc
-  SERVICE_RINGS=()
+  local thing="$1" g base="" svc=""
   for g in $(thing_groups "$thing"); do
     valid_ring "$g" || die "$thing is in group '$g', which is not a fleet ring"
     if is_base_ring "$g"; then
       [ -z "$base" ] || die "$thing is in two base rings ($base, $g)"
       base="$g"
     else
-      svc="$(ring_service "$g")"
-      [[ "$seen" != *" $svc "* ]] || die "$thing is in two rings of service $svc"
-      seen+="$svc "; SERVICE_RINGS+=("$g")
+      [ -z "$svc" ] || die "$thing is in two service rings ($svc, $g); a device runs exactly one service"
+      svc="$g"
     fi
   done
   [ -n "$base" ] || die "$thing is in no base ring ($BASE_CANARY_RING or $BASE_PROD_RING)"
-  BASE_RING="$base"
+  [ -n "$svc" ] || die "$thing is in no service ring; every device runs exactly one service"
+  BASE_RING="$base"; SERVICE_RING="$svc"; SERVICE="$(ring_service "$svc")"
 }
 
 # Every service DATA_PREFIX in the registry, one per line.

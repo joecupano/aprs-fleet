@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Certificate rotation, OS patching and retirement against fake services.
+# Certificate rotation (AWS IoT Jobs) and retirement against fake services.
 source "$(dirname "$0")/lib.sh"
 THING=edge-rpi-0000abcd
 OLD="arn:aws:iot:us-east-1:111122223333:cert/$(printf '1%.0s' {1..64})"
@@ -95,7 +95,7 @@ test_rotation_refuses_reused_key_and_extra_active_certs() {
   assert_aws_count create-certificate-from-csr 0
 }
 
-# Pi side of rotation (iot-rotate-device, embedded in host-prep) with a fake Greengrass
+# Device side of rotation (iot-rotate-device, embedded in host-prep) with a fake Greengrass
 pi_rot_env() {
   export FLEET_SKIP_SYSTEM=1 FLEET_GG_CONFIG="$T/gg/config.yaml" FLEET_ROT_DIR="$T/gg/rotation"
   mkdir -p "$T/gg"
@@ -136,207 +136,74 @@ test_device_rotation_rejects_cert_for_other_key() {
   cmp -s "$T/gg/device.pem.crt" "$T/old.pem" || fail "certificate changed"
 }
 
-# Automated rotation: CSR from the Pi over the tunnel, certificate back over it
-test_rotate_start_runs_device_steps_over_tunnel() {
-  mk_ca; mk_cert old "$THING"; mk_cert new "$THING"
+# Automated rotation through AWS IoT Jobs: CSR from the device in one job,
+# certificate back in another. <activate status> is the second job's outcome.
+rotate_job_rules() {  # rotate_job_rules <activate status>
   rotate_rules 2099-01-01T00:00:00+00:00
-  python3 - "$FAKE_AWS_RULES" <<'PY'
+  python3 - "$FAKE_AWS_RULES" "$T/new.csr" "$1" "$THING" <<'PY'
 import json, sys
-r = json.load(open(sys.argv[1]))
-r[:0] = [{"match": ["iotsecuretunneling open-tunnel"], "stdout": "0b1c2d3e-0000-4000-8000-000000000002\tTOKEN-x"},
-         {"match": ["iotsecuretunneling close-tunnel"], "stdout": ""}]
-json.dump(r, open(sys.argv[1], "w"))
-PY
-  export FAKE_SSH_LOG="$T/ssh.log" FAKE_SSH_DIR="$T/sshd" FAKE_LP_LOG="$T/lp.log"
-  mkdir -p "$FAKE_SSH_DIR" "$FLEET_STATE_DIR/ssh"
-  ssh-keygen -q -t ed25519 -N '' -C '' -f "$T/hostkey"
-  echo "$THING $(cut -d' ' -f1,2 "$T/hostkey.pub")" > "$FLEET_STATE_DIR/ssh/known_hosts"
-  echo dummy > "$FLEET_STATE_DIR/ssh/id_ed25519"
-  cp "$T/new.csr" "$FAKE_SSH_DIR/csr.out"
-  run_ok "$REPO/mgt-station/ops/rotate.sh" start "$THING" --confirm "$THING:rotate"
-  grep -q "iot-admin@127.0.0.1 sudo -n /usr/local/sbin/iot-rotate-device csr$" "$FAKE_SSH_LOG"
-  grep -q "iot-admin@127.0.0.1 sudo -n /usr/local/sbin/iot-rotate-device activate$" "$FAKE_SSH_LOG"
-  cmp -s "$FAKE_SSH_DIR/stdin-activate" "$FLEET_STATE_DIR/rotations/$THING/device.pem.crt" || fail "certificate not sent to the Pi"
-  assert_aws_count create-certificate-from-csr 1
-  assert_aws_count "Key=actor,Value=tester" 1
-}
-
-# ================================================================ patching (SSH over IoT secure tunnel)
-TOKEN=SRCTOKEN-not-for-logs-0123456789
-CANARY='Base-Canary\tAPRS-Canary'; PROD='Base-Prod\tAPRS-Prod'
-patch_env() {  # patch_env <detect-output> [rings, tab separated] [arch attribute]
-  export FAKE_SSH_LOG="$T/ssh.log" FAKE_SSH_DIR="$T/sshd" FAKE_LP_LOG="$T/lp.log"
-  mkdir -p "$FAKE_SSH_DIR" "$FLEET_STATE_DIR/ssh"; : > "$FAKE_SSH_LOG"
-  [ -f "$T/hostkey" ] || ssh-keygen -q -t ed25519 -N '' -C '' -f "$T/hostkey"
-  echo "$THING $(cut -d' ' -f1,2 "$T/hostkey.pub")" > "$FLEET_STATE_DIR/ssh/known_hosts"
-  echo "dummy" > "$FLEET_STATE_DIR/ssh/id_ed25519"
-  printf '%s' "$1" > "$FAKE_SSH_DIR/detect.out"
-  printf 'drift=host baseline v1: no drift\npkg=libssl3t64=3.0.13-0ubuntu3.4\npkg=bluez=5.72-0ubuntu5.1' > "$FAKE_SSH_DIR/scan.out"
-  printf 'reboot_required=no' > "$FAKE_SSH_DIR/apply.out"
-  printf 'host_prep=ok\ndrift=host baseline v1: no drift\ndone' > "$FAKE_SSH_DIR/verify.out"
-  rules <<RULES
-[
- {"match": ["describe-thing", "--query thingName"], "stdout": "$THING"},
- {"match": ["describe-thing", "attributes.arch"], "stdout": "${3:-aarch64}"},
- {"match": ["list-thing-groups-for-thing"], "stdout": "${2:-$CANARY}"},
- {"match": ["iotsecuretunneling open-tunnel", "thingName=$THING,services=SSH"], "stdout": "0b1c2d3e-0000-4000-8000-000000000001\t$TOKEN"},
- {"match": ["iotsecuretunneling close-tunnel", "0b1c2d3e-0000-4000-8000-000000000001", "--delete"], "stdout": ""},
- {"match": ["get-core-device"], "stdout": "HEALTHY"},
- {"match": ["list-objects-v2"], "stdout": "2099-01-01T00:00:00+00:00"}
+path, csr, act, thing = sys.argv[1:]
+r = json.load(open(path))
+r[:0] = [
+    {"match": ["describe-thing", "--query thingName"], "stdout": thing},
+    {"match": ["describe-thing", "attributes.enrollment"], "stdout": "active"},
+    {"match": ["create-job"], "stdout": "{}"},
+    # details first: their query also contains "execution.status"
+    {"match": ["describe-job-execution", "iotfleet-rotate-csr-", "detailsMap"], "stdout": json.dumps({"csr": open(csr).read()})},
+    {"match": ["describe-job-execution", "iotfleet-rotate-activate-", "detailsMap"], "stdout": json.dumps({"reason": "no connection with the new certificate; previous pair restored"})},
+    {"match": ["describe-job-execution", "iotfleet-rotate-csr-"], "times": 1, "stdout": "QUEUED"},
+    {"match": ["describe-job-execution", "iotfleet-rotate-csr-"], "stdout": "SUCCEEDED"},
+    {"match": ["describe-job-execution", "iotfleet-rotate-activate-"], "stdout": act},
+    {"match": ["describe-job-execution", "iotfleet-rotate-finalize-"], "stdout": "SUCCEEDED"},
 ]
-RULES
+json.dump(r, open(path, "w"))
+PY
 }
-RPI_OK="os=ubuntu\nversion_id=24.04\ncodename=noble\narch=aarch64\nkernel=6.8.0-1012-raspi\nhostname=$THING\nhost_prep_sha256=0000"
-ssh_verbs() { sed -E 's/.*iot-admin@127\.0\.0\.1 sudo -n \/usr\/local\/sbin\/edge-patch ?//' "$FAKE_SSH_LOG" | awk '{print $1}' | tr '\n' ' '; }
+job_docs() { grep -F create-job "$FAKE_AWS_STATE/captures.idx" | cut -f1 | while read -r c; do cat "$FAKE_AWS_STATE/$c"; echo; done; }
 
-test_patch_scan_is_non_mutating_over_verified_tunnel() {
-  patch_env "$RPI_OK"
-  run_ok "$REPO/mgt-station/ops/patch.sh" scan "$THING"
-  local plan; plan="$(grep -xE "[0-9a-f]{12}" <<<"$OUT" | tail -1)"
-  [[ "$plan" =~ ^[0-9a-f]{12}$ ]] || fail "no plan id in output: $OUT"
-  assert_eq "$(ssh_verbs)" "detect scan "                 # nothing that changes the device
-  grep -qx 'bluez=5.72-0ubuntu5.1' "$FLEET_STATE_DIR/patches/$plan/packages.txt"
-  cmp -s "$FLEET_STATE_DIR/patches/$plan/host-prep.sh" "$REPO/edge/host-prep.sh" || fail "plan lacks host-prep copy"
-  # transport: one tunnel bound to this thing, closed afterwards; host key pinned strictly
-  assert_aws_count "open-tunnel" 1; assert_aws_count "close-tunnel" 1
-  local opts; opts="$(head -1 "$FAKE_SSH_LOG")"
-  assert_contains "$opts" "StrictHostKeyChecking=yes"
-  assert_contains "$opts" "HostKeyAlias=$THING"
-  assert_contains "$opts" "UserKnownHostsFile=$FLEET_STATE_DIR/ssh/known_hosts"
-  assert_contains "$opts" "BatchMode=yes"
-  assert_contains "$opts" "IdentityFile=$FLEET_STATE_DIR/ssh/id_ed25519"
-  assert_contains "$opts" "ForwardAgent=no"
-  assert_contains "$opts" "-e none"
-  # the source token only reached localproxy through its environment
-  grep -qx "token_env_len=${#TOKEN}" "$FAKE_LP_LOG" || fail "token not passed via env"
-  ! grep -rqF "$TOKEN" "$FAKE_AWS_LOG" "$FAKE_SSH_LOG" "$FAKE_LP_LOG" "$FLEET_STATE_DIR" || fail "token leaked to logs or disk"
-}
-
-test_patch_scan_refresh_flag_is_forwarded() {
-  patch_env "$RPI_OK"
-  run_ok "$REPO/mgt-station/ops/patch.sh" scan "$THING" --refresh
-  grep -q 'iot-admin@127.0.0.1 sudo -n /usr/local/sbin/edge-patch scan --refresh$' "$FAKE_SSH_LOG" || fail "refresh not forwarded: $(cat "$FAKE_SSH_LOG")"
-}
-
-test_patch_rejects_unsupported_os_and_closes_tunnel() {
-  patch_env 'os=debian\nversion_id=12\narch=armv7l\nhost_prep_sha256=0000'
-  run_fail "$REPO/mgt-station/ops/patch.sh" scan "$THING"
-  assert_contains "$OUT" "architecture 'armv7l' but $THING was enrolled as aarch64"
-  assert_eq "$(ssh_verbs)" "detect "
-  assert_aws_count "close-tunnel" 1
+test_rotate_start_runs_device_steps_as_jobs_and_resumes() {
+  mk_ca; mk_cert old "$THING"; mk_cert new "$THING"
+  rotate_job_rules SUCCEEDED
+  local R="$REPO/mgt-station/ops/rotate.sh"
+  # device offline: the CSR job stays queued; nothing is issued
+  run_fail "$R" start "$THING" --wait 0 --confirm "$THING:rotate"
+  assert_contains "$OUT" "Resume with: iotctl rotate start $THING"
+  assert_aws_count create-certificate-from-csr 0
+  assert_aws_count create-job 1
+  # back online: the same job is resumed, the certificate issued and sent back
+  run_ok "$R" start "$THING" --wait 0 --confirm "$THING:rotate"
+  assert_aws_count "create-job --job-id iotfleet-rotate-csr-" 1
+  assert_aws_count "create-job --job-id iotfleet-rotate-activate-$THING-" 1
+  assert_aws_count create-certificate-from-csr 1
+  cmp -s "$FLEET_STATE_DIR/rotations/$THING/device-new.csr" "$T/new.csr" || fail "CSR not taken from the job"
+  job_docs | python3 -I -c '
+import json, sys
+docs = [json.loads(l) for l in sys.stdin if l.strip()]
+assert docs[0] == {"action": "rotate-csr"}, docs[0]
+assert docs[1]["action"] == "rotate-activate" and docs[1]["certificate"] == open(sys.argv[1]).read(), docs[1]
+' "$FLEET_STATE_DIR/rotations/$THING/device.pem.crt" || fail "job documents"
+  assert_file "$FLEET_STATE_DIR/rotations/$THING/activated"
+  ! grep -rq "BEGIN EC PRIVATE KEY\|BEGIN PRIVATE KEY" "$FLEET_STATE_DIR" || fail "a private key reached the station"
+  # re-running does nothing more
+  run_ok "$R" start "$THING" --wait 0 --confirm "$THING:rotate"
+  assert_contains "$OUT" "already switched"
+  assert_aws_count create-job 2
+  # verify, then finalize destroys the old key on the device through a job
+  run_ok "$R" verify "$THING"
+  FLEET_ROTATE_DEVICE_STEPS=1 run_ok "$R" finalize "$THING" --confirm "$THING:finalize"
+  assert_aws_count "create-job --job-id iotfleet-rotate-finalize-$THING-" 1
+  assert_not_contains "$OUT" "not destroyed"
 }
 
-test_patch_rejects_wrong_fleet_target_before_tunnel() {
-  patch_env "$RPI_OK" "SomeOtherGroup"
-  run_fail "$REPO/mgt-station/ops/patch.sh" scan "$THING"
-  assert_contains "$OUT" "in group 'SomeOtherGroup', which is not a fleet ring"
-  patch_env "$RPI_OK" 'APRS-Canary'
-  run_fail "$REPO/mgt-station/ops/patch.sh" scan "$THING"
-  assert_contains "$OUT" "in no base ring"
-  patch_env "$RPI_OK" 'Base-Canary\tBase-Prod'
-  run_fail "$REPO/mgt-station/ops/patch.sh" scan "$THING"
-  assert_contains "$OUT" "in two base rings"
-  patch_env "$RPI_OK" 'Base-Canary\tAPRS-Canary\tAPRS-Prod'
-  run_fail "$REPO/mgt-station/ops/patch.sh" scan "$THING"
-  assert_contains "$OUT" "in two rings of service"
-  patch_env "$RPI_OK" "$CANARY" "None"
-  run_fail "$REPO/mgt-station/ops/patch.sh" detect "$THING"
-  assert_contains "$OUT" "no valid arch attribute"
-  assert_aws_count open-tunnel 0
-  : > "$FLEET_STATE_DIR/ssh/known_hosts"; : > "$FAKE_AWS_LOG"   # not enrolled with a pinned host key
-  run_fail "$REPO/mgt-station/ops/patch.sh" detect "$THING"
-  assert_contains "$OUT" "no pinned SSH host key"
-  assert_no_aws
-  run_fail "$REPO/mgt-station/ops/patch.sh" detect not-a-thing
-  assert_contains "$OUT" "invalid thing name"
-  [ ! -s "$FAKE_SSH_LOG" ] || fail "ssh was used"
-}
-
-test_patch_production_requires_verified_canary() {
-  patch_env "$RPI_OK"
-  run_ok "$REPO/mgt-station/ops/patch.sh" scan "$THING"
-  local plan; plan="$(grep -xE "[0-9a-f]{12}" <<<"$OUT" | tail -1)"
-  patch_env "$RPI_OK" "$PROD"; : > "$FAKE_AWS_LOG"
-  run_fail "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
-  assert_contains "$OUT" "no verified canary device in: Base-Canary APRS-Canary"
-  assert_aws_count open-tunnel 0
-  # canary: pushes the planned host baseline on stdin and installs exact versions
-  patch_env "$RPI_OK" "$CANARY"
-  run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
-  local sha; sha="$(sha256sum "$REPO/edge/host-prep.sh" | cut -c1-64)"
-  grep -q "iot-admin@127.0.0.1 sudo -n /usr/local/sbin/edge-patch apply $sha bluez=5.72-0ubuntu5.1 libssl3t64=3.0.13-0ubuntu3.4$" "$FAKE_SSH_LOG" || fail "apply args: $(cat "$FAKE_SSH_LOG")"
-  cmp -s "$FAKE_SSH_DIR/stdin-apply" "$REPO/edge/host-prep.sh" || fail "host-prep not sent on stdin"
-  # verify, then production is allowed for the same plan
-  run_ok "$REPO/mgt-station/ops/patch.sh" verify "$THING" "$plan"
-  grep -q $'\tverified\tBase-Canary\tBase-Canary,APRS-Canary$' "$FLEET_STATE_DIR/patches/$plan/log.tsv"
-  patch_env "$RPI_OK" "$PROD"
-  run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
-}
-
-test_patch_verify_fails_on_missing_versions_or_drift() {
-  patch_env "$RPI_OK"
-  run_ok "$REPO/mgt-station/ops/patch.sh" scan "$THING"; local plan; plan="$(grep -xE "[0-9a-f]{12}" <<<"$OUT" | tail -1)"
-  run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
-  printf 'host_prep=ok\nmissing=bluez\ndrift=package iw not installed\ndone' > "$FAKE_SSH_DIR/verify.out"
-  run_fail "$REPO/mgt-station/ops/patch.sh" verify "$THING" "$plan"
-  assert_contains "$OUT" "planned versions not installed: bluez"
-  assert_contains "$OUT" "baseline drift"
-  ! grep -q verified "$FLEET_STATE_DIR/patches/$plan/log.tsv" || fail "recorded as verified"
-}
-
-test_patch_plan_tampering_is_detected() {
-  patch_env "$RPI_OK"
-  run_ok "$REPO/mgt-station/ops/patch.sh" scan "$THING"
-  local plan; plan="$(grep -xE "[0-9a-f]{12}" <<<"$OUT" | tail -1)"
-  echo 'evil; rm -rf /' >> "$FLEET_STATE_DIR/patches/$plan/packages.txt"
-  run_fail "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
-  assert_contains "$OUT" "invalid package line"
-  sed -i '$d' "$FLEET_STATE_DIR/patches/$plan/packages.txt"
-  echo 'touch /tmp/x' >> "$FLEET_STATE_DIR/patches/$plan/host-prep.sh"
-  run_fail "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
-  assert_contains "$OUT" "does not match its recorded sha256"
-  assert_eq "$(ssh_verbs)" "detect scan "
-}
-
-# Production devices need the plan verified on a canary of every ring layer they run.
-test_patch_gate_covers_each_service_of_the_target() {
-  patch_env "$RPI_OK" Base-Canary                       # a canary running no service
-  run_ok "$REPO/mgt-station/ops/patch.sh" scan "$THING"
-  local plan; plan="$(grep -xE "[0-9a-f]{12}" <<<"$OUT" | tail -1)"
-  run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
-  run_ok "$REPO/mgt-station/ops/patch.sh" verify "$THING" "$plan"
-  assert_contains "$OUT" "upload check skipped"
-  # enough for a production device that runs no service either
-  patch_env "$RPI_OK" Base-Prod
-  run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
-  # not for one running APRS: no APRS-Canary device has verified this plan
-  patch_env "$RPI_OK" "$PROD"
-  run_fail "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
-  assert_contains "$OUT" "no verified canary device in: APRS-Canary"
-  # a production service ring makes the device production even in Base-Canary
-  patch_env "$RPI_OK" 'Base-Canary\tAPRS-Prod'
-  run_fail "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
-  assert_contains "$OUT" "no verified canary device in: APRS-Canary"
-  # once an APRS canary verifies it, production APRS devices may take it
-  patch_env "$RPI_OK" "$CANARY"
-  run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
-  run_ok "$REPO/mgt-station/ops/patch.sh" verify "$THING" "$plan"
-  assert_contains "$OUT" "fresh aprs upload"
-  patch_env "$RPI_OK" "$PROD"
-  run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
-}
-
-test_patch_rejects_unsupported_os_on_known_arch() {
-  patch_env 'os=debian\nversion_id=12\narch=aarch64\nhost_prep_sha256=0000'
-  run_fail "$REPO/mgt-station/ops/patch.sh" scan "$THING"
-  assert_contains "$OUT" "unsupported OS target 'debian:12:aarch64'"
-  assert_eq "$(ssh_verbs)" "detect "
-}
-
-test_patch_accepts_nuc_target() {
-  patch_env "os=ubuntu\nversion_id=24.04\narch=x86_64\nhost_prep_sha256=0000" "$CANARY" x86_64
-  run_ok "$REPO/mgt-station/ops/patch.sh" detect "$THING"
-  assert_contains "$OUT" "rings=Base-Canary,APRS-Canary"
+test_rotate_start_failed_switch_points_to_rollback() {
+  mk_ca; mk_cert old "$THING"; mk_cert new "$THING"
+  rotate_job_rules FAILED
+  run_fail "$REPO/mgt-station/ops/rotate.sh" start "$THING" --wait 0 --confirm "$THING:rotate"
+  run_fail "$REPO/mgt-station/ops/rotate.sh" start "$THING" --wait 0 --confirm "$THING:rotate"
+  assert_contains "$OUT" "previous pair restored"
+  assert_contains "$OUT" "iotctl rotate rollback $THING"
+  assert_no_file "$FLEET_STATE_DIR/rotations/$THING/activated"
+  assert_no_file "$FLEET_STATE_DIR/rotations/$THING/activate.job"   # a retry creates a new job
 }
 
 # ================================================================ retirement

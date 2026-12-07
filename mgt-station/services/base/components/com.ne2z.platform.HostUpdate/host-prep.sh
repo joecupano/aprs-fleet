@@ -3,9 +3,11 @@
 # 24.04 LTS Server): everything a device needs from the OS, in one file (one
 # sha256), so component recipes never run as root. Service-neutral: services
 # arrive as Greengrass components with self-contained artifacts.
-# Identical copies: edge/host-prep.sh (built into images by workstation/)
-# and mgt-station/edge/host-prep.sh (the station's copy, for patching and the
-# image bundle check). tests/test_layout.sh checks they match.
+# Identical copies: edge/host-prep.sh (built into images by workstation/) and
+# mgt-station/services/base/components/com.ne2z.platform.HostUpdate/host-prep.sh
+# (what the HostUpdate component applies to running devices; the station also
+# publishes its sha256 for the image bundle check). tests/test_layout.sh checks
+# they match.
 #
 #   sudo bash host-prep.sh check
 #       NON-MUTATING. One line per difference from the baseline; exit 1 on drift.
@@ -14,7 +16,7 @@
 #       Brings the host to the baseline (idempotent):
 #         os         Ubuntu 24.04 only. cloud-init, snapd, unattended-upgrades,
 #                    wpasupplicant, NetworkManager and ModemManager are purged
-#                    and pinned out; patches come only through iotctl patch
+#                    and pinned out; updates come only through HostUpdate
 #         account    iot-admin is the ONLY login account: key-only (password
 #                    locked), key = the management station's iot-fleet key,
 #                    accepted only from localhost (i.e. through a secure tunnel),
@@ -28,6 +30,9 @@
 #                    MQTT/TLS with the one-time token (boot partition, EFI
 #                    partition or a USB stick labelled IOT-TOKEN); iot-growfs
 #                    grows the root filesystem once
+#         jobs       iot-jobs-agent (after enrollment): runs the fleet's own AWS
+#                    IoT Jobs (check, reboot, restart-greengrass, certificate
+#                    rotation) from an allow-list; no arbitrary commands
 #         hardware   for components (ggc_user): USB devices (plugdev), USB serial
 #                    (dialout), BlueZ (bluetooth), WiFi scan results through
 #                    sudo iot-wifi scan; /var/lib/iot-services (ggc_user, 0750)
@@ -41,13 +46,13 @@
 #       --image   image-build chroot: no live-system actions
 #   bash host-prep.sh show-file NAME     print an embedded file (tests, review)
 #
-# Applied at image build (workstation/image) and afterwards ONLY through the
-# patch workflow (iotctl patch), canary first.
+# Applied at image build (workstation/image) and afterwards ONLY by the
+# HostUpdate Greengrass component (Base releases, canary first).
 # Installed copy: /usr/local/sbin/edge-host-prep
 set -euo pipefail
 umask 022
 
-HOST_PREP_VERSION=4
+HOST_PREP_VERSION=5
 ROOT="${FLEET_HOST_ROOT:-}"            # tests: fake filesystem root
 SKIP_SYSTEM="${FLEET_SKIP_SYSTEM:-0}"  # tests: log system commands instead of running them
 # The baseline contract for components: these libraries and tools are always present.
@@ -55,7 +60,7 @@ PACKAGES=(python3 python3-boto3 python3-paho-mqtt openssh-server nftables openss
           bluez iw wireless-regdb cloud-guest-utils libusb-1.0-0 libudev1)
 PACKAGES_rpi=(linux-firmware-raspi)
 PACKAGES_nuc=(linux-generic linux-firmware intel-microcode)
-# Never on a device: they reconfigure it outside the patch workflow, read
+# Never on a device: they reconfigure it outside HostUpdate, read
 # user-data from the boot partition, associate WiFi or probe USB serial devices.
 PURGED=(cloud-init snapd unattended-upgrades wpasupplicant network-manager modemmanager)
 GROUPS_GGC=(plugdev dialout bluetooth)
@@ -645,12 +650,15 @@ def finish(c):
     if not R:
         subprocess.run(["chown", "-R", "ggcore:ggcore", GG], check=False)
         subprocess.run(["systemctl", "enable", "--now", svc], check=True)
+    open(STATE + "/enrolled", "w").write(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + "\n")
+    if not R:
+        # the jobs agent needs the enrolled marker (unit condition)
+        subprocess.run(["systemctl", "enable", "--now", "iot-jobs-agent.service"], check=False)
     tok = STATE + "/token"
     if os.path.exists(tok):
         with open(tok, "r+b") as fh:
             fh.write(b"\0" * os.path.getsize(tok))
         os.unlink(tok)
-    open(STATE + "/enrolled", "w").write(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + "\n")
     log("enrolled; Greengrass started")
 
 
@@ -727,53 +735,374 @@ if __name__ == "__main__":
 EOF
 }
 
-# Root-side patch helper, run by iot-admin with sudo over a secure tunnel.
-content_patch() {
-  sed "s|@ROOT@|$ROOT|g" <<'EOF'
+# One-off device actions (reboot, check, certificate rotation) through AWS IoT Jobs.
+content_jobs_agent() {
+  cat <<'EOF'
+#!/usr/bin/python3
+"""iot-jobs-agent (managed by edge-host-prep): one-off device actions through AWS IoT Jobs.
+
+Connects to AWS IoT Core with the device certificate (client <thing>#jobs, a
+second connection next to Greengrass) and runs the fleet's own jobs: job IDs
+start with "iotfleet-" and the job document is {"action": <one of ACTIONS>, ...}.
+Anything else is left alone (Greengrass deployments use their own job
+namespace) or answered REJECTED. There is no way to run an arbitrary command.
+
+  check               host baseline drift, host update state, pending reboot,
+                      nucleus version, OS and arch, reported in statusDetails
+  reboot              IN_PROGRESS, reboot; SUCCEEDED after the next boot
+  restart-greengrass  restart Greengrass nucleus lite
+  rotate-csr          new key (stays here); the CSR goes back in statusDetails
+  rotate-activate     switch to {"certificate": PEM}; restores the previous pair
+                      by itself if Greengrass does not reconnect
+  rotate-rollback     put the previous certificate back
+  rotate-finalize     destroy the previous key
+
+Jobs reach the device only from AWS IoT Core over mutual TLS, and only the
+management station's role may create them (service control policy).
+"""
+import json, os, re, subprocess, sys, time
+
+R = os.environ.get("IOT_DEVICE_ROOT", "")
+GGCONF = os.environ.get("FLEET_GG_CONFIG", R + "/etc/greengrass/config.yaml")
+STATE = R + "/var/lib/iot-fleet-device/jobs"
+HOST_UPDATE_STATE = R + "/var/lib/iot-fleet-device/host-update.state"
+LOCK = R + "/etc/iot-fleet/artifacts.lock"
+BOOT_ID = os.environ.get("IOT_BOOT_ID_FILE", "/proc/sys/kernel/random/boot_id")
+REBOOT_REQUIRED = R + "/var/run/reboot-required"
+HOST_PREP = R + "/usr/local/sbin/edge-host-prep"
+ROTATE = R + "/usr/local/sbin/iot-rotate-device"
+GG_SERVICE = os.environ.get("FLEET_GG_SERVICE", "greengrass-lite.target")
+THING_RE = re.compile(r"^edge-(rpi|nuc)-[0-9a-f]{8}$")
+JOB_RE = re.compile(r"^iotfleet-[A-Za-z0-9_-]{1,55}$")
+ACTIONS = ("check", "reboot", "restart-greengrass", "rotate-csr", "rotate-activate", "rotate-rollback", "rotate-finalize")
+CERT_RE = re.compile(r"^-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]{100,4000}-----END CERTIFICATE-----\n?$")
+DETAIL_MAX = 1000          # AWS IoT Jobs: statusDetails values are short strings
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def gg_conf(path=GGCONF):
+    """thingName, certificate, key, CA and data endpoint from the Greengrass config."""
+    out = {}
+    for line in open(path, encoding="utf-8"):
+        m = re.match(r'^\s*(thingName|certificateFilePath|privateKeyPath|rootCaPath|iotDataEndpoint):\s*"?([^"\s]+)"?\s*$', line)
+        if m:
+            out[m.group(1)] = m.group(2)
+    if not THING_RE.match(out.get("thingName", "")):
+        raise SystemExit("greengrass config: invalid thingName")
+    if not re.match(r"^[a-z0-9.-]+\.amazonaws\.com$", out.get("iotDataEndpoint", "")):
+        raise SystemExit("greengrass config: invalid iotDataEndpoint")
+    return out
+
+
+def short(text):
+    text = "".join(ch for ch in str(text) if ch.isprintable() or ch == "\n")
+    return text if len(text) <= DETAIL_MAX else text[:DETAIL_MAX - 3] + "..."
+
+
+def kv_file(path):
+    out = {}
+    try:
+        for line in open(path, encoding="utf-8"):
+            m = re.match(r"^([A-Z_]+)=(.*)$", line.strip())
+            if m:
+                out[m.group(1)] = m.group(2).strip().strip("'\"")
+    except OSError:
+        pass
+    return out
+
+
+class System:
+    """Everything that touches the host; replaced in tests."""
+
+    def run(self, *cmd, data=None):
+        p = subprocess.run(cmd, input=data, capture_output=True, text=True)
+        return p.returncode, p.stdout, p.stderr
+
+    def boot_id(self):
+        return open(BOOT_ID, encoding="utf-8").read().strip()
+
+    def reboot(self):
+        # one minute: time to report IN_PROGRESS before the connection drops
+        self.run("shutdown", "-r", "+1", "IoT fleet reboot job")
+
+    def os_release(self):
+        return kv_file(R + "/etc/os-release")
+
+    def arch(self):
+        return os.uname().machine
+
+
+class Agent:
+    def __init__(self, thing, publish, system=None, state=STATE):
+        self.thing, self.publish, self.sys, self.state = thing, publish, system or System(), state
+        self.base = f"$aws/things/{thing}/jobs"
+        self.done = set()          # handled this session: a late duplicate get/accepted is ignored
+        os.makedirs(state, mode=0o700, exist_ok=True)
+
+    # ---- MQTT plumbing
+    def subscriptions(self):
+        b = self.base
+        return [f"{b}/notify", f"{b}/get/accepted", f"{b}/+/get/accepted", f"{b}/+/update/rejected"]
+
+    def on_connect(self):
+        self.finish_reboot()
+        self.publish(f"{self.base}/get", {})
+
+    def update(self, job, status, details=None):
+        body = {"status": status}
+        if details:
+            body["statusDetails"] = {k: short(v) for k, v in details.items()}
+        self.publish(f"{self.base}/{job}/update", body)
+        log(f"{job}: {status}")
+
+    def on_message(self, topic, payload):
+        try:
+            msg = json.loads(payload or b"{}")
+        except ValueError:
+            return
+        b = self.base
+        if topic in (f"{b}/notify", f"{b}/get/accepted"):
+            # notify: {"jobs": {"IN_PROGRESS": [...], "QUEUED": [...]}}
+            # get/accepted: {"inProgressJobs": [...], "queuedJobs": [...]}
+            jobs = msg.get("jobs") if isinstance(msg.get("jobs"), dict) else msg
+            for key in ("IN_PROGRESS", "QUEUED", "inProgressJobs", "queuedJobs"):
+                for j in jobs.get(key, []) or []:
+                    jid = str(j.get("jobId", ""))
+                    if JOB_RE.match(jid) and jid not in self.done:
+                        self.publish(f"{b}/{jid}/get", {})
+        elif topic.startswith(b + "/") and topic.endswith("/get/accepted"):
+            ex = msg.get("execution") or {}
+            jid = str(ex.get("jobId", ""))
+            if JOB_RE.match(jid) and ex.get("status") in ("QUEUED", "IN_PROGRESS") and jid not in self.done:
+                self.done.add(jid)
+                self.handle(jid, ex.get("status"), ex.get("jobDocument") or {})
+        elif topic.endswith("/update/rejected"):
+            log(f"job update rejected: {short(msg)}")
+
+    # ---- jobs
+    def handle(self, job, status, doc):
+        action = doc.get("action") if isinstance(doc, dict) else None
+        if action not in ACTIONS:
+            self.update(job, "REJECTED", {"reason": f"unknown action {action!r}"})
+            return
+        if status == "IN_PROGRESS" and action == "reboot":
+            return            # finished by finish_reboot() after the next boot
+        try:
+            getattr(self, "do_" + action.replace("-", "_"))(job, doc)
+        except Exception as e:          # report, never die: the next job must still run
+            self.update(job, "FAILED", {"reason": f"{type(e).__name__}: {e}"})
+
+    def do_check(self, job, doc):
+        rc, out, err = self.sys.run(HOST_PREP, "check")
+        hu = kv_file(HOST_UPDATE_STATE)
+        lock = kv_file(LOCK)
+        pkg = lock.get("GREENGRASS_LITE_PACKAGE", "")
+        _, nucleus, _ = self.sys.run("dpkg-query", "-W", "-f=${Version}", pkg) if pkg else (1, "", "")
+        osr = self.sys.os_release()
+        _, sha, _ = self.sys.run("sha256sum", HOST_PREP)
+        self.update(job, "SUCCEEDED", {
+            "drift": "none" if rc == 0 else (out + err).strip() or "unknown",
+            "host_prep_sha256": sha[:64] or "none",
+            "host_update_release": hu.get("RELEASE", "none"),
+            "host_update_snapshot": hu.get("SNAPSHOT", "none"),
+            "host_update_result": hu.get("RESULT", "none"),
+            "host_update_detail": hu.get("DETAIL") or "none",
+            "reboot_required": "yes" if os.path.exists(REBOOT_REQUIRED) or hu.get("NUCLEUS_STAGED", "none") != "none" else "no",
+            "nucleus_version": nucleus.strip() or "unknown",
+            "nucleus_staged": hu.get("NUCLEUS_STAGED", "none"),
+            "nucleus_result": hu.get("NUCLEUS_RESULT", "none"),
+            "os": f"{osr.get('ID', '')}:{osr.get('VERSION_ID', '')}",
+            "arch": self.sys.arch(),
+            "boot_id": self.sys.boot_id(),
+        })
+
+    def do_reboot(self, job, doc):
+        boot = self.sys.boot_id()
+        with open(f"{self.state}/reboot", "w") as fh:
+            json.dump({"job": job, "boot_id": boot}, fh)
+        self.update(job, "IN_PROGRESS", {"step": "rebooting", "boot_id": boot})
+        self.sys.reboot()
+
+    def finish_reboot(self):
+        path = f"{self.state}/reboot"
+        try:
+            p = json.load(open(path, encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        now = self.sys.boot_id()
+        if now != p.get("boot_id"):
+            self.update(p["job"], "SUCCEEDED", {"boot_id": now, "previous_boot_id": p.get("boot_id", "")})
+        else:
+            self.update(p["job"], "FAILED", {"reason": "the device did not reboot", "boot_id": now})
+        os.unlink(path)
+
+    def do_restart_greengrass(self, job, doc):
+        rc, out, err = self.sys.run("systemctl", "restart", GG_SERVICE)
+        self.update(job, "SUCCEEDED" if rc == 0 else "FAILED", {"output": (out + err).strip() or "ok"})
+
+    def rotate(self, job, verb, data=None, details=None):
+        rc, out, err = self.sys.run(ROTATE, verb, data=data)
+        d = dict(details or {})
+        if rc == 0:
+            if verb == "csr":
+                d["csr"] = out.strip()
+            self.update(job, "SUCCEEDED", d or {"output": err.strip() or "ok"})
+        else:
+            self.update(job, "FAILED", {"reason": (err or out).strip() or f"exit {rc}"})
+
+    def do_rotate_csr(self, job, doc):
+        self.rotate(job, "csr")
+
+    def do_rotate_activate(self, job, doc):
+        cert = doc.get("certificate", "")
+        if not isinstance(cert, str) or not CERT_RE.match(cert):
+            self.update(job, "REJECTED", {"reason": "certificate missing or malformed"})
+            return
+        self.rotate(job, "activate", data=cert)
+
+    def do_rotate_rollback(self, job, doc):
+        self.rotate(job, "rollback")
+
+    def do_rotate_finalize(self, job, doc):
+        self.rotate(job, "finalize")
+
+
+def main():
+    import queue, ssl, threading
+    import paho.mqtt.client as mqtt
+    c = gg_conf()
+    thing = c["thingName"]
+    while True:
+        try:
+            cl = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=thing + "#jobs")
+        except AttributeError:
+            cl = mqtt.Client(client_id=thing + "#jobs")
+        # the certificate may have been rotated: read the current pair on every connect
+        c = gg_conf()
+        cl.tls_set(ca_certs=c["rootCaPath"], certfile=c["certificateFilePath"], keyfile=c["privateKeyPath"],
+                   cert_reqs=ssl.CERT_REQUIRED, tls_version=ssl.PROTOCOL_TLS_CLIENT)
+        agent = Agent(thing, lambda t, body: cl.publish(t, json.dumps(body), qos=1))
+        # Jobs run on one worker thread, in order: a rotation waits minutes for
+        # Greengrass and must not block the MQTT network loop (keepalive).
+        work = queue.Queue()
+
+        def worker():
+            while True:
+                item = work.get()
+                if item is None:
+                    return
+                item()
+
+        threading.Thread(target=worker, daemon=True).start()
+
+        def connected(client, _u, _f, rc, _p=None):
+            if rc == 0 or getattr(rc, "value", 1) == 0:
+                for t in agent.subscriptions():
+                    client.subscribe(t, qos=1)
+                work.put(agent.on_connect)
+
+        cl.on_connect = connected
+        cl.on_message = lambda _c, _u, m: work.put(lambda: agent.on_message(m.topic, m.payload))
+        try:
+            cl.connect(c["iotDataEndpoint"], 8883, keepalive=60)
+            cl.loop_forever()
+        except (OSError, ssl.SSLError) as e:
+            log(f"IoT Core not reachable: {type(e).__name__}")
+        work.put(None)
+        time.sleep(30)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+EOF
+}
+
+content_unit_jobs_agent() {
+  cat <<'EOF'
+[Unit]
+Description=IoT fleet jobs agent (one-off actions through AWS IoT Jobs)
+After=network-online.target iot-firewall-refresh.service time-sync.target
+Wants=network-online.target
+ConditionPathExists=/var/lib/iot-fleet-device/enrolled
+ConditionPathExists=/etc/greengrass/config.yaml
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/iot-jobs-agent
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+# Greengrass nucleus lite package staged by HostUpdate, installed at boot.
+content_staged_upgrade() {
+  cat <<'EOF'
 #!/bin/bash
-# Managed by edge-host-prep. Patch helper run over the secure tunnel.
-#   detect | scan [--refresh] | apply <host-prep-sha256> [pkg=ver ...] (host-prep on stdin)
-#   verify <host-prep-sha256> [pkg=ver ...] | reboot
+# Managed by edge-host-prep. Installs the Greengrass nucleus lite package that
+# HostUpdate staged (nucleus lite cannot replace itself during a deployment).
+# Runs at boot after Greengrass has started; if Greengrass does not reconnect
+# with the new package, the previous one is reinstalled. The outcome goes to
+# host-update.state (NUCLEUS_RESULT), reported by the jobs agent's check.
 set -euo pipefail
-HP=@ROOT@/usr/local/sbin/edge-host-prep
-die() { echo "ERROR: $*" >&2; exit 2; }
-need_sha()  { [[ "${1:-}" =~ ^[0-9a-f]{64}$ ]] || die "invalid host-prep sha256"; }
-need_pkgs() { local p; for p; do [[ "$p" =~ ^[a-z0-9][a-z0-9+.-]*=[A-Za-z0-9.+~:-]+$ ]] || die "invalid package spec '$p'"; done; }
-hp_sha() { [ -f "$HP" ] && sha256sum "$HP" | cut -c1-64 || echo none; }
-cmd="${1:-}"; shift || true
-case "$cmd" in
-  detect)
-    . @ROOT@/etc/os-release
-    echo "os=$ID"; echo "version_id=$VERSION_ID"; echo "codename=${VERSION_CODENAME:-}"
-    echo "platform=$(cat @ROOT@/etc/iot-fleet/platform 2>/dev/null || echo unknown)"
-    echo "arch=$(uname -m)"; echo "kernel=$(uname -r)"; echo "hostname=$(hostname)"
-    echo "host_prep_sha256=$(hp_sha)" ;;
-  scan)
-    [ "${1:-}" = "--refresh" ] && apt-get update -q >/dev/null
-    "$HP" check 2>/dev/null | sed 's/^/drift=/' || true
-    apt-get -s -q upgrade | awk '/^Inst /{gsub(/[\[\]()]/,""); print "pkg="$2"="$4}' ;;
-  apply)
-    need_sha "${1:-}"; sha="$1"; shift; need_pkgs "$@"
-    tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
-    cat > "$tmp"
-    [ "$(sha256sum "$tmp" | cut -c1-64)" = "$sha" ] || die "host-prep on stdin does not match $sha"
-    export DEBIAN_FRONTEND=noninteractive
-    apt-get update -q >/dev/null
-    bash "$tmp" apply
-    if [ "$#" -gt 0 ]; then apt-get install -y -q --only-upgrade -o Dpkg::Options::=--force-confold "$@"; fi
-    [ -f @ROOT@/var/run/reboot-required ] && echo reboot_required=yes || echo reboot_required=no ;;
-  verify)
-    need_sha "${1:-}"; sha="$1"; shift; need_pkgs "$@"
-    [ "$(hp_sha)" = "$sha" ] && echo host_prep=ok || echo host_prep=mismatch
-    for p in "$@"; do
-      n="${p%%=*}"; v="${p#*=}"
-      [ "$(dpkg-query -W -f='${Version}' "$n" 2>/dev/null)" = "$v" ] || echo "missing=$n"
-    done
-    "$HP" check 2>/dev/null | sed 's/^/drift=/' || true
-    echo done ;;
-  reboot) shutdown -r +1 "IoT fleet patch reboot" ;;
-  *) die "usage: edge-patch detect|scan|apply|verify|reboot" ;;
-esac
+D="${FLEET_NUCLEUS_DIR:-/var/lib/iot-fleet-device/nucleus}"
+ST="${FLEET_HOST_UPDATE_STATE:-/var/lib/iot-fleet-device/host-update.state}"
+HP="${FLEET_HOST_PREP:-/usr/local/sbin/edge-host-prep}"
+SVC="${FLEET_GG_SERVICE:-greengrass-lite.target}"
+SKIP_SYSTEM="${FLEET_SKIP_SYSTEM:-0}"
+TIMEOUT="${FLEET_CONNECT_TIMEOUT:-300}"
+PATTERN="${FLEET_CONNECT_PATTERN:-Connected to IoT core|Successfully connected|MQTT connection established}"
+S="$D/staged"; C="$D/current"; P="$D/previous"
+kv() { [ -f "$1" ] || return 0; sed -n "s/^$2=\(.*\)\$/\1/p" "$1" | tail -1; }
+setkv() {
+  touch "$ST"; { grep -v "^$1=" "$ST" || true; echo "$1=$2"; } > "$ST.tmp"; mv -f "$ST.tmp" "$ST"
+}
+connected() {
+  if [ -n "${FLEET_CONNECT_CHECK:-}" ]; then eval "$FLEET_CONNECT_CHECK"; return; fi
+  local since="$1" i
+  for i in $(seq 1 "$TIMEOUT"); do
+    journalctl --since "@$since" -u 'ggl.*' -q 2>/dev/null | grep -qE "$PATTERN" && return 0
+    sleep 1
+  done
+  return 1
+}
+install_dir() { "$HP" apply --greengrass "$1" >/dev/null && { [ "$SKIP_SYSTEM" = 1 ] || systemctl restart "$SVC"; }; }
+[ -s "$S/artifacts.lock" ] || exit 0
+ver="$(kv "$S/artifacts.lock" GREENGRASS_LITE_VERSION)"
+rm -rf "$P"; [ ! -d "$C" ] || cp -a "$C" "$P"
+since="$(date +%s)"
+if install_dir "$S" && connected "$since"; then
+  result="ok $ver"; echo "nucleus lite $ver installed"
+else
+  echo "nucleus lite $ver failed; reinstalling the previous package" >&2
+  if [ -s "$P/artifacts.lock" ]; then install_dir "$P" || echo "previous package could not be reinstalled" >&2; fi
+  result="rolled-back $ver"
+fi
+rm -rf "$S"
+setkv NUCLEUS_STAGED none; setkv NUCLEUS_RESULT "$result"
+[ ! -e "${FLEET_REBOOT_FLAG:-/var/run/reboot-required}" ] && setkv REBOOT_REQUIRED no || true
+EOF
+}
+
+content_unit_staged_upgrade() {
+  cat <<'EOF'
+[Unit]
+Description=Install the Greengrass nucleus lite package staged by HostUpdate
+After=greengrass-lite.target network-online.target iot-firewall-refresh.service
+ConditionPathExists=/var/lib/iot-fleet-device/nucleus/staged/artifacts.lock
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/iot-staged-upgrade
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target
 EOF
 }
 
@@ -865,10 +1194,13 @@ $UNITS/iot-firewall-refresh.timer|644|root:root|content_timer_refresh
 $UNITS/iot-firstboot.service|644|root:root|content_unit_firstboot
 $UNITS/iot-growfs.service|644|root:root|content_unit_growfs
 $UNITS/iot-hostkey.service|644|root:root|content_unit_hostkey
+$UNITS/iot-jobs-agent.service|644|root:root|content_unit_jobs_agent
+$UNITS/iot-staged-upgrade.service|644|root:root|content_unit_staged_upgrade
 $SBIN/iot-growfs|755|root:root|content_growfs
 $SBIN/iot-wifi|755|root:root|content_wifi
 $SBIN/iot-firstboot|755|root:root|content_firstboot
-$SBIN/edge-patch|755|root:root|content_patch
+$SBIN/iot-jobs-agent|755|root:root|content_jobs_agent
+$SBIN/iot-staged-upgrade|755|root:root|content_staged_upgrade
 $SBIN/iot-rotate-device|755|root:root|content_rotate
 $SBIN/edge-host-prep|755|root:root|content_self
 EOF
@@ -924,9 +1256,12 @@ cmd_check() {
     [ "$(passwd -S "$MGR" 2>/dev/null | awk '{print $2}')" = L ] || { echo "$MGR password not locked"; drift=1; }
     for g in "${GROUPS_GGC[@]}"; do id -nG ggc_user 2>/dev/null | grep -qw "$g" || { echo "ggc_user missing or not in $g"; drift=1; }; done
     [ "$(stat -c %U:%G "$SERVICE_DATA" 2>/dev/null)" = ggc_user:ggc_group ] || { echo "$SERVICE_DATA not owned by ggc_user:ggc_group"; drift=1; }
-    for u in iot-firewall.service iot-firewall-refresh.timer iot-hostkey.service ssh.service; do
+    for u in iot-firewall.service iot-firewall-refresh.timer iot-hostkey.service ssh.service iot-staged-upgrade.service; do
       systemctl is-enabled --quiet "$u" 2>/dev/null || { echo "$u not enabled"; drift=1; }
     done
+    if [ -e "$ROOT/var/lib/iot-fleet-device/enrolled" ]; then
+      systemctl is-enabled --quiet iot-jobs-agent.service 2>/dev/null || { echo "iot-jobs-agent.service not enabled"; drift=1; }
+    fi
     for u in ssh.socket systemd-resolved.service; do
       ! systemctl is-enabled --quiet "$u" 2>/dev/null || { echo "$u is enabled"; drift=1; }
     done
@@ -969,7 +1304,14 @@ install_greengrass() {   # install_greengrass <dir with artifacts.lock, .deb, Am
   install -m 0644 "$d/AmazonRootCA1.pem" "$ROOT$GG_DIR/AmazonRootCA1.pem"
   install -m 0644 "$lock" "$ROOT$CONF_DIR/artifacts.lock"
   if [ "$SKIP_SYSTEM" = 1 ] || [ "$(dpkg-query -W -f='${Version}' "$pkg" 2>/dev/null)" != "$ver" ]; then
-    sysrun apt-get install -y -q "$d/$deb"
+    # --allow-downgrades: iot-staged-upgrade reinstalls the previous package if a new one fails
+    sysrun apt-get install -y -q --allow-downgrades "$d/$deb"
+  fi
+  # keep the installed package: the fallback for the next staged upgrade
+  local keep="$ROOT/var/lib/iot-fleet-device/nucleus/current"
+  if [ "$(cd "$d" && pwd -P)" != "$(cd "$keep" 2>/dev/null && pwd -P)" ]; then
+    rm -rf "$keep"; install -d -m 0700 "$keep"
+    cp "$lock" "$d/$deb" "$d/AmazonRootCA1.pem" "$keep/"
   fi
 }
 
@@ -1065,14 +1407,15 @@ cmd_apply() {
 
   # ---- services
   local gg_svc; gg_svc="$(kv "$ROOT$CONF_DIR/station.conf" GG_SERVICE)"; gg_svc="${gg_svc:-greengrass-lite.target}"
-  sysrun systemctl enable iot-firewall.service iot-firewall-refresh.timer iot-hostkey.service iot-growfs.service ssh.service
+  sysrun systemctl enable iot-firewall.service iot-firewall-refresh.timer iot-hostkey.service iot-growfs.service ssh.service iot-staged-upgrade.service
   sysrun systemctl disable ssh.socket systemd-resolved.service
   sysrun systemctl mask systemd-resolved.service
   if [ -e "$ROOT/var/lib/iot-fleet-device/enrolled" ]; then
     sysrun systemctl disable iot-firstboot.service
+    sysrun systemctl enable iot-jobs-agent.service
   else
     sysrun systemctl enable iot-firstboot.service
-    sysrun systemctl disable "$gg_svc"        # starts only after enrollment
+    sysrun systemctl disable "$gg_svc" iot-jobs-agent.service   # start only after enrollment
   fi
   runtime modprobe -r dvb_usb_rtl28xxu || true
   runtime udevadm control --reload-rules
@@ -1092,10 +1435,11 @@ case "${1:-}" in
   apply) [ "$SKIP_SYSTEM" = 1 ] || [ "$(id -u)" = 0 ] || die "run with sudo"; shift; cmd_apply "$@" ;;
   show-file)
     case "${2:-}" in
-      iot-firstboot) content_firstboot ;; iot-rotate-device) content_rotate ;; edge-patch) content_patch ;;
+      iot-firstboot) content_firstboot ;; iot-rotate-device) content_rotate ;; iot-staged-upgrade) content_staged_upgrade ;;
+      iot-jobs-agent) content_jobs_agent ;;
       firewall.nft) content_firewall ;; iot-firewall-refresh) content_firewall_refresh ;; sshd) content_sshd ;;
       iot-wifi) content_wifi ;; iot-growfs) content_growfs ;; netplan) content_netplan ;;
-      *) die "show-file: iot-firstboot|iot-rotate-device|edge-patch|firewall.nft|iot-firewall-refresh|sshd|iot-wifi|iot-growfs|netplan" ;;
+      *) die "show-file: iot-firstboot|iot-jobs-agent|iot-rotate-device|iot-staged-upgrade|firewall.nft|iot-firewall-refresh|sshd|iot-wifi|iot-growfs|netplan" ;;
     esac ;;
   *) n=$(grep -n '^# Installed copy' "$0" | cut -d: -f1); sed -n "2,${n}s/^# \{0,1\}//p" "$0"; exit 2 ;;
 esac

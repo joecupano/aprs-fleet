@@ -10,7 +10,7 @@ iot/
 enrollments/
 ssh/
 rotations/
-patches/
+jobs/
 retirements/
 releases/*.history
 releases/*.canary-ok

@@ -2,7 +2,7 @@
 
 This document walks you through turning a Raspberry Pi 4/5 or an Intel N100 NUC into an enrolled edge device: building its image, preparing each device, and approving it when it first boots. You need a finished [first-time setup](FIRST-TIME-SETUP.md).
 
-You build one image per platform (`rpi`, `nuc`) per management station, and again when the device baseline or Greengrass changes. You repeat the per-device steps for every new device. The image carries no service software: services (APRS, and any others) arrive through Greengrass once the device is enrolled into their rings.
+You build one image per platform (`rpi`, `nuc`) per management station, and again when the device baseline or Greengrass changes. You repeat the per-device steps for every new device. The image carries no service software: its one service (APRS, ADSB, …) arrives through Greengrass once the device is enrolled into that service's ring.
 
 **Images are built entirely on the administrator workstation.** The management station builds nothing and runs no image commands. It only publishes its *public* identity, which every image must contain so that devices can recognise the station: the station CA certificate, the `iot-fleet` SSH public key and its address. `mgt-station/install.sh` writes these to `/etc/iot-fleet/public/` (readable by anyone, no secrets), and the workstation copies them with `scp`. The image scripts refuse to run on the management station.
 
@@ -33,7 +33,7 @@ The image is the same for every device of a platform and holds nothing secret: n
 3. It connects to the management station's enrollment service over MQTT/TLS. It checks the management station against the station CA built into the image, and logs in with the one-time token, which it reads, in order, from the Pi card's boot partition, the NUC's EFI partition, or a USB stick labelled `IOT-TOKEN`.
 4. It asks to be enrolled, reporting its OS, architecture and platform, then waits. **Nothing happens in AWS yet.**
 5. An administrator checks the request on the management station and approves it into its rings. Only then does AWS IoT issue the device's certificate from its CSR.
-6. The device collects its certificate, starts Greengrass, receives its rings' deployments, and from then on is managed only through secure tunnels opened from the management station.
+6. The device collects its certificate, starts Greengrass, receives its rings' deployments, and from then on is managed only through AWS: Greengrass deployments (services and host updates), AWS IoT Jobs (reboots, checks, certificate rotation) and, for interactive shells, secure tunnels opened from the management station.
 
 See [Who proves what, and how](FIRST-TIME-SETUP.md#who-proves-what-and-how) for how the keys and certificates fit together.
 
@@ -52,7 +52,8 @@ workstation/image.sh pin-base nuc https://cloud-images.ubuntu.com/releases/noble
 # Greengrass nucleus lite, per architecture (sha256 from the release page)
 workstation/image.sh pin-greengrass --arch arm64 2.2.0 <arm64-deb-url> <sha256>
 workstation/image.sh pin-greengrass --arch amd64 2.2.0 <amd64-deb-url> <sha256>
-git add workstation/image/base-images.lock workstation/image/greengrass/artifacts.lock && git commit -m "Pin edge image inputs"
+workstation/image.sh hostupdate-artifact               # the same nucleus lite pins, for host updates (HostUpdate component)
+git add workstation/image/base-images.lock workstation/image/greengrass/artifacts.lock mgt-station/services/base/components/com.ne2z.platform.HostUpdate/nucleus-*.zip && git commit -m "Pin edge image inputs"
 
 # one bundle per platform
 workstation/image.sh bundle --platform rpi --station <you>@<management-station>   # writes edge-image-bundle-rpi.tar
@@ -61,8 +62,9 @@ workstation/image.sh bundle --platform nuc --station <you>@<management-station> 
 
 - **`pin-base`** downloads the release's `SHA256SUMS` and its signature `SHA256SUMS.gpg`, verifies the signature with Ubuntu's own keyring (`ubuntu-archive-keyring` for cdimage.ubuntu.com, `ubuntu-cloudimage-keyring` for cloud-images.ubuntu.com), checks that the signed list holds the sha256 you gave, then downloads the image and checks it. It writes `workstation/image/base-images.lock`. The Pi image (`preinstalled-server-arm64+raspi`) boots both Pi 4 and Pi 5. The NUC image is Ubuntu's amd64 server cloud image; the baseline adds the generic kernel, firmware and microcode for real hardware.
 - **`pin-greengrass`** downloads the nucleus lite `.deb` for one architecture, checks it against the release page's SHA-256 and its `Architecture` field, checks Amazon Root CA 1, and writes `workstation/image/greengrass/artifacts.lock` (pinning one architecture keeps the other's pin). The downloads are cached under `build/` and not committed; on another checkout they are downloaded again and checked against the locks.
+- **`hostupdate-artifact`** packs the same pinned `.deb` per architecture into `nucleus-aarch64.zip` and `nucleus-x86_64.zip` in the HostUpdate component, so enrolled devices get that nucleus lite through a Base release. Re-run it, and bump the component's version, whenever you pin a new Greengrass version.
 - **`bundle`** copies the management station's public files from `/etc/iot-fleet/public/` with `scp`, checks them, and packs the platform's bundle: this checkout's `host-prep.sh` (the device baseline), the station's `station.conf`, CA certificate and SSH public key, and that architecture's pinned Greengrass files. It contains **no secrets**.
-- **Same baseline as the station.** The management station also publishes the SHA-256 of its `host-prep.sh`. `bundle` refuses to continue if this checkout's copy differs, because new devices would then start on a different baseline from the one `iotctl patch` maintains. Check out the commit the station runs, or update the station first. `--allow-baseline-mismatch` overrides the check; such devices show as baseline `outdated` until patched.
+- **Same baseline as the station.** The management station also publishes the SHA-256 of its `host-prep.sh`. `bundle` refuses to continue if this checkout's copy differs, because new devices would then start on a different baseline from the one the Base release's HostUpdate component maintains. Check out the commit the station runs, or update the station first. `--allow-baseline-mismatch` overrides the check; such devices converge on the Base release's baseline once enrolled.
 - **No SSH access to the station from here?** Copy the four files in `/etc/iot-fleet/public/` some other way and use `bundle --platform <p> --from <dir>`.
 
 ### 2. Build the image (workstation)
@@ -74,8 +76,8 @@ sudo workstation/image/build-image.sh --platform nuc --bundle edge-image-bundle-
 ```
 
 - **What it does:** checks the base image against `base-images.lock` and the bundle against its `SHA256SUMS`; copies the base image to a raw image and grows it to 8 GB (`--size`); loop-mounts it; runs `host-prep.sh apply --image --platform <p>` in a chroot (the arm64 Pi image runs through `qemu-user-static` on an x86_64 workstation); removes SSH host keys, the machine-id, apt lists and logs; writes `/etc/iot-fleet/image-release`; and compresses the result to `build/image/edge-<platform>-<date>-<baseline>.img.xz`.
-- **Records:** `build/image/<image>.manifest` lists the base image and its sha256, the `host-prep.sh` SHA-256 and version, the Greengrass version, the bundle's files and checksum, the station key fingerprint and the image's sha256. `iotctl patch detect <thing>` later reports which baseline each device runs.
-- **Packages** come from the live Ubuntu archives at build time, so two builds of the same commit can differ in package versions; the manifest records the inputs, and `iotctl patch` keeps devices current afterwards.
+- **Records:** `build/image/<image>.manifest` lists the base image and its sha256, the `host-prep.sh` SHA-256 and version, the Greengrass version, the bundle's files and checksum, the station key fingerprint and the image's sha256. `iotctl device check <thing>` later reports which baseline each device runs.
+- **Packages** come from the live Ubuntu archives at build time, so two builds of the same commit can differ in package versions; the manifest records the inputs, and once enrolled, the Base release's HostUpdate component upgrades each device to the release's pinned Ubuntu snapshot.
 - `host-prep.sh apply` refuses anything but Ubuntu 24.04. It creates `iot-admin` (the only account), installs the firewall and Greengrass nucleus lite, purges cloud-init, snapd, unattended-upgrades and the WiFi supplicant, limits networking to wired Ethernet, and enables first-boot enrollment. On first boot each device grows its root filesystem to the whole disk (`iot-growfs`).
 
 #### What the image contains
@@ -89,7 +91,7 @@ sudo workstation/image/build-image.sh --platform nuc --bundle edge-image-bundle-
 
 #### When to build a new image
 
-- The device baseline (`edge/host-prep.sh`), a base image or the pinned Greengrass version changes. Enrolled devices get baseline changes through `iotctl patch` instead; see [DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#patch-the-os-and-baseline).
+- The device baseline (`edge/host-prep.sh`), a base image or the pinned Greengrass version changes. Enrolled devices get baseline, package and nucleus lite changes through a Base release instead; see [DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#host-updates).
 - The management station's SSH key, CA or address changes. Re-run `mgt-station/install.sh` on the station so it republishes `/etc/iot-fleet/public/`, then create new bundles. See [DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#management-station-key-or-ca-change).
 
 ---
@@ -180,8 +182,8 @@ iotctl enroll approve edge-rpi-1a2b3c4d --base Base-Canary --service APRS-Canary
   - issues the certificate from the device's CSR, binds it exclusively to the thing, records its `platform` and `arch` as thing attributes, adds the thing to its rings, and pins the device's SSH host key
   - releases the certificate to the device
 - **Which rings:**
-  - `--base` is required: exactly one of `Base-Canary` or `Base-Prod`. The Base ring carries the secure tunnel, the only management path to the device.
-  - `--service <ring>` (repeatable) adds the services the device runs, at most one ring per service. With no `--service` the device runs only the Base components; add services later with `iotctl rings add` ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#change-a-devices-rings)).
+  - `--base` is required: exactly one of `Base-Canary` or `Base-Prod`. The Base ring carries the secure tunnel and host updates.
+  - `--service <ring>` is required, exactly once: every device runs exactly one service (for example `APRS-Canary` on one device, `ADSB-Canary` on another). Switch it later with `iotctl rings add <thing> <ring> --switch-service` ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#change-a-devices-rings)).
   - Enroll new devices into canary rings unless you have a reason not to. Any production ring (`Base-Prod`, `APRS-Prod`, …) also requires `--approve-production`.
 - **Refusals:** a request whose thing name is already in use, already in another group, or claimed by two tokens is refused or held as a conflict. `iotctl enroll reject <thing|token> --reason …` closes a request and revokes its token.
 - **Retries:** an interrupted approval is safe to re-run; it never creates a second active certificate.

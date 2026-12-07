@@ -11,7 +11,7 @@ The fleet has three X.509 hierarchies and one set of pinned SSH keys. Each one d
 | Station CA | self-signed, on the management station | the station (root) | the enrollment broker's TLS server certificate | Devices, at first boot | Devices authenticate the station before sending enrollment data |
 | Roles Anywhere CA | self-signed, on the management station (on-premises VMs only) | the station (root) | the station's TLS client certificate | AWS IAM Roles Anywhere (trust anchor) | the station authenticates to AWS without long-lived keys |
 | AWS IoT | Amazon's IoT CA; servers chain to Amazon Root CA 1 | AWS | one certificate per device, issued from the device's CSR | AWS IoT Core, the credentials provider, Greengrass | Devices authenticate to AWS (mutual TLS) |
-| SSH (not X.509) | none; keys are pinned | the station | none | Devices (station key), the station (Device host keys) | administrator shells and patching over IoT secure tunnels |
+| SSH (not X.509) | none; keys are pinned | the station | none | Devices (station key), the station (Device host keys) | administrator shells over IoT secure tunnels |
 
 The station never signs a device certificate. AWS IoT never sees the station CA. Devices never trust the Roles Anywhere CA. So compromising one hierarchy doesn't give an attacker the others.
 
@@ -73,7 +73,7 @@ The device key is created on the device. The station's job is to decide, with a 
 2. **Channel:** MQTT over TLS (mosquitto `tls_version tlsv1.2`) to the station's broker on port 8884. The device validates the broker chain against the station CA only (`CERT_REQUIRED`, `PROTOCOL_TLS_CLIENT`, so the hostname is checked against the SAN). The client authenticates with a username and password, not a client certificate: the one-time enrollment token.
 3. **Token:** a 64-bit random ID plus a 256-bit random secret. The station stores only SHA-256 of the secret in the token record, and a PBKDF2-SHA512 hash in the broker's password file. Broker ACLs limit each token to its own topics. The token is a bearer secret and the only thing that links a request to a device someone prepared.
 4. **Request checks (station):** the CSR's self-signature must verify; its CN must equal the claimed thing name; it is limited in size. The station records the CSR's SHA-256 and the SHA-256 of its public key (SPKI DER). If the same token later sends a different CSR or host key, the request is marked `conflict`.
-5. **Approval (person, on the station):** `iotctl enroll approve <thing> --base <Base ring> [--service <ring>]...`. The confirmation string names the thing and every ring, so the person approves exactly that set. The reported OS, architecture and platform must be a supported target and match the name (`edge-rpi-…` is `aarch64`, `edge-nuc-…` is `x86_64`); they are recorded as the thing attributes `platform` and `arch`. The certificate is issued:
+5. **Approval (person, on the station):** `iotctl enroll approve <thing> --base <Base ring> --service <service ring>` (exactly one service per device). The confirmation string names the thing and both rings, so the person approves exactly that set. The reported OS, architecture and platform must be a supported target and match the name (`edge-rpi-…` is `aarch64`, `edge-nuc-…` is `x86_64`); they are recorded as the thing attributes `platform` and `arch`. The certificate is issued:
    - `CreateCertificateFromCsr`, created **INACTIVE**, with the ARN journalled first so a retry never issues a second certificate;
    - the station checks that the issued certificate's public key equals the CSR's;
    - the IoT policy is attached, then the certificate is bound to the thing with an `EXCLUSIVE_THING` association;
@@ -88,7 +88,8 @@ The device key is created on the device. The station's job is to decide, with a 
 | Connection | Server authenticated by | Client authenticated by |
 |---|---|---|
 | Device → station broker (enrollment only) | broker cert chained to the station CA; SAN matches `STATION_HOST` | enrollment token (password) |
-| Device → AWS IoT Core / Greengrass / credentials provider | AWS server certs chained to Amazon Root CA 1 (ATS endpoints) | device certificate (mutual TLS) |
+| Device → AWS IoT Core / Greengrass / credentials provider (nucleus lite, and the jobs agent as `<thing>#jobs`) | AWS server certs chained to Amazon Root CA 1 (ATS endpoints) | device certificate (mutual TLS) |
+| Device → `snapshot.ubuntu.com` (HostUpdate) | Ubuntu's server certificate (standard CA store), through the station's pass-through; packages are also checked against Ubuntu's archive signing keys | none |
 | Device → S3, CloudWatch | AWS server certs (the device's standard CA store) | SigV4 with 1-hour credentials from the role alias |
 | Station → AWS (`ec2`) | AWS server certs | SigV4 with instance-profile credentials (IMDSv2) |
 | Station → AWS (`rolesanywhere`) | AWS server certs | `aws_signing_helper` signs with the client key; Roles Anywhere checks the chain against the trust anchor and returns 1-hour credentials (`--duration-seconds 3600`). The role trust policy requires `aws:SourceArn` = the trust anchor |
@@ -104,8 +105,8 @@ The device key is created on the device. The station's job is to decide, with a 
 | Broker certificate | `install.sh` | **automatic**: the daily root timer renews it with a new key when fewer than 30 days remain, or when the SAN would change; then mosquitto restarts | no CRL; devices trust the CA, not the leaf |
 | Roles Anywhere CA | first `install.sh` (`rolesanywhere`) | not renewed within its 10 years | disable or replace the trust anchor in AWS (step 8) |
 | Roles Anywhere client | `install.sh` | **automatic**: a new key and certificate when fewer than 30 days remain. The new pair is tested against AWS (`sts get-caller-identity` as `iot-fleet`) before an atomic switch of `current`. The previous pair is kept for rollback | no CRL configured; withdraw by disabling the trust anchor or the profile |
-| Device certificate | enrollment approval | `iotctl rotate`: new key on the device, new certificate, overlap while both are ACTIVE, automatic restore on the device if Greengrass doesn't reconnect, then `finalize` sets the old certificate INACTIVE (reversible) and shreds the old key. The new CSR must not reuse the current key | `iotctl rotate revoke` sets it **REVOKED** (irreversible); `iotctl retire` revokes and unbinds everything |
-| Station SSH key | first `install.sh` | manual two-step baseline change through `iotctl patch` ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#management-station-key-or-ca-change)) | remove it from the baseline |
+| Device certificate | enrollment approval | `iotctl rotate`, over AWS IoT Jobs (the CSR comes back in the job's status, the certificate goes out in a second job): new key on the device, new certificate, overlap while both are ACTIVE, automatic restore on the device if Greengrass doesn't reconnect, then `finalize` sets the old certificate INACTIVE (reversible) and shreds the old key. The new CSR must not reuse the current key | `iotctl rotate revoke` sets it **REVOKED** (irreversible); `iotctl retire` revokes and unbinds everything |
+| Station SSH key | first `install.sh` | manual two-step baseline change through Base releases ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#management-station-key-or-ca-change)) | remove it from the baseline |
 | Device host key | first boot | regenerated only by reflashing | unpinned by `iotctl retire` |
 
 All station renewals and failures are written to `/var/log/iot-fleet/audit.log` and syslog. `iotctl station certs` shows expiry for every station certificate, and `iotctl rotate inventory` for device certificates.

@@ -3,34 +3,37 @@
 #
 #   (run through: iotctl rotate ...)
 #   inventory [--days N]          read-only; flags certs expiring within N days (default 60)
-#   start <thing> [--confirm <thing>:rotate]
-#       Over a secure tunnel: the Pi generates the new key + CSR (key stays on
-#       the Pi), the station issues + attaches + activates the certificate, and
-#       the Pi switches to it, restoring the previous pair by itself if
-#       Greengrass does not reconnect. The old certificate stays ACTIVE.
+#   start <thing> [--wait SECONDS] [--confirm <thing>:rotate]
+#       Through AWS IoT Jobs (iot-jobs-agent on the device): the device
+#       generates the new key + CSR (the key never leaves it) and returns the
+#       CSR; the station issues + attaches + activates the certificate and sends
+#       it back in a second job; the device switches to it, restoring the
+#       previous pair by itself if Greengrass does not reconnect. The old
+#       certificate stays ACTIVE. If the device is offline, re-run start later:
+#       it resumes the same jobs.
 #   issue <thing> <csr> [--confirm <thing>:rotate]   (manual variant of the AWS half)
 #   verify <thing>
 #       Reconnect (HEALTHY since rotation start), latest deployment SUCCEEDED,
 #       and a fresh authorized upload. Run after start, and again after finalize.
 #   finalize <thing> [--confirm <thing>:finalize]
 #       Deactivate the previous certificate (INACTIVE, reversible) and destroy
-#       the previous key on the Pi.
+#       the previous key on the device (job).
 #   rollback <thing> [--confirm <thing>:rollback]
 #       Reactivate the previous certificate, deactivate the new one, and put the
-#       previous pair back on the Pi.
+#       previous pair back on the device (job).
 #   revoke <thing> <certificate-id> [--confirm <thing>:revoke]
 #       Suspected compromise: REVOKE a certificate immediately (irreversible).
 #
-# State: rotations/<thing>/{old.arn,new.arn,state,started_at}. Every step can be
-# re-run; at most two certificates are ACTIVE at any time (old + new).
+# State: rotations/<thing>/{old.arn,new.arn,state,started_at,<step>.job}. Every
+# step can be re-run; at most two certificates are ACTIVE at any time (old + new).
 set -euo pipefail
 # shellcheck source=../lib/common.sh
 source "$(cd "$(dirname "$0")/.." && pwd)/lib/common.sh"
 # shellcheck source=../lib/iot.sh
 source "$FLEET_ROOT/lib/iot.sh"
-# shellcheck source=../lib/tunnel.sh
-source "$FLEET_ROOT/lib/tunnel.sh"
-usage() { sed -n '2,27s/^# \{0,1\}//p' "$0"; exit 2; }
+# shellcheck source=../lib/jobs.sh
+source "$FLEET_ROOT/lib/jobs.sh"
+usage() { sed -n '2,30s/^# \{0,1\}//p' "$0"; exit 2; }
 
 rot_dir() { local d; d="$(state_dir rotations)/$1"; mkdir -p "$d"; chmod 700 "$d"; printf '%s' "$d"; }
 get_state() { cat "$1/state" 2>/dev/null || echo none; }
@@ -85,7 +88,7 @@ cmd_issue() {
     [ "$a" = "$old" ] || [ "$a" = "$new" ] || die "unexpected ACTIVE certificate $(cert_id "$a") on $thing; refusing to add another"
   done
   cert_pem "$old" "$dir/old.pem.crt"
-  [ "$(cert_pubkey_sha "$dir/old.pem.crt")" != "$(csr_pubkey_sha "$csr")" ] || die "CSR reuses the current key; generate a new key on the Pi"
+  [ "$(cert_pubkey_sha "$dir/old.pem.crt")" != "$(csr_pubkey_sha "$csr")" ] || die "CSR reuses the current key; generate a new key on the device"
   if [ -s "$dir/new.csr" ] && ! cmp -s "$csr" "$dir/new.csr"; then
     die "a different CSR is already in progress for $thing (rotations/$thing/new.csr)"
   fi
@@ -98,19 +101,67 @@ cmd_issue() {
   log "Issued $(cert_id "$new") for $thing."
 }
 
-# Automated rotation: device steps run over one secure tunnel.
+# rot_job <dir> <step> <action> <thing> <wait> [doc]: run one device step as a job,
+# or resume the job recorded for that step. Returns like job_wait.
+rot_job() {
+  local dir="$1" step="$2" action="$3" thing="$4" wait="$5" doc="${6:-}" id="" res rc=0
+  if [ -s "$dir/$step.job" ]; then
+    id="$(cat "$dir/$step.job")"; need_job_id "$id"
+    res="$(job_status "$id" "$thing")" || exit 1
+    case "$res" in
+      SUCCEEDED) ROT_JOB="$id"; return 0 ;;
+      QUEUED|IN_PROGRESS) log "Resuming: waiting for $id" ;;
+      *) id="" ;;                                   # failed earlier: a new job
+    esac
+  fi
+  if [ -z "$id" ]; then id="$(job_create "$action" "$thing" "$doc")"; echo "$id" > "$dir/$step.job"; fi
+  ROT_JOB="$id"
+  res="$(job_wait "$id" "$thing" "$wait")" || rc=$?
+  case "$rc" in
+    0) log "$id: SUCCEEDED" ;;
+    1) warn "$id: $res $(job_detail "$id" "$thing" reason)"; rm -f "$dir/$step.job" ;;
+    *) warn "$id is still $res; $thing runs it when it is online. Resume with: iotctl rotate start $thing" ;;
+  esac
+  return "$rc"
+}
+
+# Automated rotation: both device steps are AWS IoT Jobs.
 cmd_start() {
-  local thing="${1:-}" confirm=""; shift || usage
-  [ "${1:-}" = "--confirm" ] && confirm="$2"
-  need_thing "$thing"; load_env
+  local thing="${1:-}" confirm="" wait=600; shift || usage
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --confirm) confirm="${2:-}"; shift 2 ;;
+      --wait) wait="${2:-}"; shift 2; [[ "$wait" =~ ^[0-9]{1,5}$ ]] || die "--wait needs seconds" ;;
+      *) die "unknown option $1" ;;
+    esac
+  done
+  need_enrolled "$thing"
   require_confirmation "$thing:rotate" "$confirm"
-  local dir; dir="$(rot_dir "$thing")"
-  tunnel_open "$thing"
-  tunnel_exec iot-rotate-device csr > "$dir/device-new.csr"
-  cmd_issue "$thing" "$dir/device-new.csr" --confirm "$thing:rotate"
-  dir="$(rot_dir "$thing")"
-  TUNNEL_INPUT="$dir/device.pem.crt" tunnel_exec iot-rotate-device activate >/dev/null
-  log "Pi switched to the new certificate. Next: iotctl rotate verify $thing"
+  local dir st; dir="$(rot_dir "$thing")"; st="$(get_state "$dir")"
+  case "$st" in
+    finalized|rolled-back) mv "$dir" "$dir.$(date -u +%Y%m%dT%H%M%SZ)"; dir="$(rot_dir "$thing")"; st=none ;;
+    verified) die "rotation already verified; finalize or roll back first" ;;
+  esac
+  if [ "$st" != issued ]; then
+    rot_job "$dir" csr rotate-csr "$thing" "$wait" || exit 1
+    job_detail "$ROT_JOB" "$thing" csr > "$dir/device-new.csr"
+    cmd_issue "$thing" "$dir/device-new.csr" --confirm "$thing:rotate"
+  fi
+  [ ! -f "$dir/activated" ] || { log "$thing already switched. Next: iotctl rotate verify $thing"; return 0; }
+  local doc="$dir/activate.json"
+  python3 -I -c 'import json,sys; print(json.dumps({"action": "rotate-activate", "certificate": open(sys.argv[1]).read()}))' \
+    "$dir/device.pem.crt" > "$doc"
+  if ! rot_job "$dir" activate rotate-activate "$thing" "$wait" "$doc"; then
+    die "$thing did not switch to the new certificate (it keeps or restores the previous pair). Retry: iotctl rotate start $thing, or undo: iotctl rotate rollback $thing"
+  fi
+  touch "$dir/activated"
+  log "$thing switched to the new certificate. Next: iotctl rotate verify $thing"
+}
+
+# device_step <thing> <step> <action>: best-effort device job for finalize/rollback
+device_step() {
+  [ "${FLEET_ROTATE_DEVICE_STEPS:-1}" = 1 ] || return 0
+  rot_job "$(rot_dir "$1")" "$2" "$3" "$1" "${FLEET_ROTATE_WAIT:-300}"
 }
 
 cmd_verify() {
@@ -129,7 +180,7 @@ cmd_verify() {
   [ "$dep" = SUCCEEDED ] && log "latest deployment SUCCEEDED" || { warn "latest deployment status $dep"; fails=1; }
   # An upload since the switch proves the new certificate obtains AWS credentials.
   resolve_rings "$thing"
-  check_fresh_uploads "$thing" "$since" "${SERVICE_RINGS[@]}" || fails=1
+  check_fresh_uploads "$thing" "$since" "$SERVICE_RING" || fails=1
   [ "$fails" = 0 ] || die "rotation not verified. Before finalize you can roll back: ops/rotate.sh rollback $thing"
   if [ "$st" = issued ]; then set_state "$dir" verified
   else log "post-finalize check passed: $thing works without its previous certificate"; fi
@@ -139,18 +190,17 @@ cmd_finalize() {
   local thing="${1:-}" confirm=""; shift || usage
   [ "${1:-}" = "--confirm" ] && confirm="$2"
   need_thing "$thing"; load_env
-  local dir; dir="$(rot_dir "$thing")"
-  [ "$(get_state "$dir")" = verified ] || die "finalize requires a verified rotation (state $(get_state "$dir"))"
+  local dir st; dir="$(rot_dir "$thing")"; st="$(get_state "$dir")"
+  case "$st" in verified|finalized) ;; *) die "finalize requires a verified rotation (state $st)" ;; esac
   local old; old="$(cat "$dir/old.arn")"
   require_confirmation "$thing:finalize" "$confirm"
   [ "$(cert_status "$old")" = INACTIVE ] || aws iot update-certificate --certificate-id "$(cert_id "$old")" --new-status INACTIVE
   set_state "$dir" finalized
   local enr="$FLEET_STATE_DIR/enrollments/$thing"
   [ -d "$enr" ] && cp "$dir/new.arn" "$enr/cert.arn"
-  if [ "${FLEET_ROTATE_DEVICE_STEPS:-1}" = 1 ]; then
-    tunnel_open "$thing"; tunnel_exec iot-rotate-device finalize >/dev/null
-  fi
-  log "Previous certificate $(cert_id "$old") is INACTIVE and the old key is destroyed on the Pi."
+  device_step "$thing" finalize rotate-finalize \
+    || warn "the previous key is not destroyed on $thing yet; re-run: iotctl rotate finalize $thing (the certificate is already INACTIVE)"
+  log "Previous certificate $(cert_id "$old") is INACTIVE; the device destroys its old key."
   log "Re-run 'iotctl rotate verify $thing' in ~10 minutes."
 }
 
@@ -170,10 +220,8 @@ cmd_rollback() {
   set_state "$dir" rolled-back
   local enr="$FLEET_STATE_DIR/enrollments/$thing"
   [ -d "$enr" ] && cp "$dir/old.arn" "$enr/cert.arn"
-  if [ "${FLEET_ROTATE_DEVICE_STEPS:-1}" = 1 ]; then
-    tunnel_open "$thing"; tunnel_exec iot-rotate-device rollback >/dev/null \
-      || warn "could not reach $thing; it restores the previous pair itself if the new one fails"
-  fi
+  device_step "$thing" rollback rotate-rollback \
+    || warn "$thing has not restored its previous pair yet; it does so by itself if the new one fails"
 }
 
 cmd_revoke() {

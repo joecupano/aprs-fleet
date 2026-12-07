@@ -14,7 +14,7 @@ What a component may rely on, on every device:
 
 | Area | Guaranteed |
 |---|---|
-| OS | Ubuntu 24.04 LTS, 64-bit, kept current by operator-approved patches (`iotctl patch`) |
+| OS | Ubuntu 24.04 LTS, 64-bit, kept current by Base releases (the HostUpdate component, pinned to an Ubuntu snapshot) |
 | User | components run as `ggc_user`, never root |
 | Libraries and runtimes | glibc and every package Ubuntu marks required or important; `libusb-1.0`, `libudev`, `libdbus`; `python3` with `boto3` and `paho-mqtt`; BlueZ (`bluetoothd`) |
 | Device access | `ggc_user` is in `plugdev` (every USB device), `dialout` (USB serial: `/dev/ttyUSB*`, `/dev/ttyACM*`) and `bluetooth` (the BlueZ D-Bus API) |
@@ -26,7 +26,7 @@ What a component may rely on, on every device:
 
 What a component must **not** assume or do:
 
-- **No root, no host changes.** Recipes run with `RequiresPrivilege: false`. A component never installs packages, edits files outside its own work folder and `/var/lib/iot-services/<service>/`, or loads kernel modules. If a service genuinely needs a host change (a new udev rule, say), that is a change to the baseline, `edge/host-prep.sh`, made and rolled out through `iotctl patch` before the service depends on it ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#patch-the-os-and-baseline)).
+- **No root, no host changes.** Recipes run with `RequiresPrivilege: false`; `iotctl release` refuses a root recipe in any service but Base. A component never installs packages, edits files outside its own work folder and `/var/lib/iot-services/<service>/`, or loads kernel modules. If a service genuinely needs a host change (a new udev rule, say), that is a change to the baseline, `edge/host-prep.sh`, rolled out as a Base release before the service depends on it ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#host-updates)).
 - **No internet.** The device firewall allows traffic only to the management station, on every interface, and the station's DNS answers only AWS names. Anything a component needs must be in its artifacts or come from AWS.
 - **No WiFi or Bluetooth networking.** WiFi has no supplicant and is never associated. Bluetooth networking (`bnep`) is blocked. Radios are for sensing only.
 - **No listening ports** reachable from outside: inbound traffic is dropped. Local sockets between your own components are fine.
@@ -190,7 +190,7 @@ bssid=aa:bb:cc:dd:ee:ff freq=2437 signal=-61.00 ssid=Example Net
 
 - **Local data** goes under `/var/lib/iot-services/<service>/`. Keep it bounded: delete what has been uploaded, and cap what hasn't, because a device can be offline for days and the disk is shared.
 - **Uploads:** declare a dependency on `aws.greengrass.TokenExchangeService` and use the AWS SDK's default credentials. The device role allows writing only to `s3://<data bucket>/<DATA_PREFIX>/thing=<thing>/`, where `<thing>` is the device's own thing name (read it from the `AWS_IOT_THING_NAME` environment variable Greengrass sets). Use a layout like the APRS Uploader's, `<prefix>/thing=<thing>/dt=<YYYY-MM-DD>/…`.
-- **Freshness:** if the service has a `DATA_PREFIX`, `iotctl release verify-canary` and `iotctl patch verify` require a new object under the device's prefix after the change. A service that uploads rarely should upload a small heartbeat on start.
+- **Freshness:** if the service has a `DATA_PREFIX`, `iotctl release verify-canary` (for this service and for Base releases) and `iotctl rotate verify` require a new object under the device's prefix after the change. A service that uploads rarely should upload a small heartbeat on start.
 - A new `DATA_PREFIX` needs the device and station policies re-rendered: re-run steps 5 and 8 from the workstation ([APP-MANAGEMENT.md, Adding a service](APP-MANAGEMENT.md#adding-a-service)).
 
 ## Before the first release
