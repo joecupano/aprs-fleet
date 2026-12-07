@@ -17,7 +17,7 @@ test_install_creates_accounts_state_and_configs() {
   run_ok "$REPO/mgt-station/install.sh" --env "$SENV"
   grep -qx 'groupadd iot-management' "$FLEET_SYSRUN_LOG"
   grep -qx 'useradd --system --home-dir /var/lib/iot-fleet --no-create-home --shell /usr/sbin/nologin --user-group iot-fleet' "$FLEET_SYSRUN_LOG"
-  grep -qx 'systemctl enable --now mosquitto.service dnsmasq.service chrony.service iot-enrolld.service' "$FLEET_SYSRUN_LOG"
+  grep -qx 'systemctl enable --now mosquitto.service dnsmasq.service chrony.service apt-cacher-ng.service iot-enrolld.service' "$FLEET_SYSRUN_LOG"
   grep -qx 'systemctl enable --now iot-fleet-renew-certs.timer' "$FLEET_SYSRUN_LOG"
   # code installed read-only, workstation files and tests excluded; state private
   assert_file "$(sf /opt/iot-fleet/iotctl)"; [ -x "$(sf /opt/iot-fleet/iotctl)" ] || fail "iotctl not executable"
@@ -47,7 +47,7 @@ test_install_creates_accounts_state_and_configs() {
   grep -q 'include /etc/nginx/streams-enabled/\*.conf;' "$(sf /etc/nginx/nginx.conf)"
 }
 
-test_rendered_gateway_only_serves_the_pis() {
+test_rendered_gateway_only_serves_the_edge_devices() {
   station_env
   run_ok "$REPO/mgt-station/install.sh" --env "$SENV"
   local n; n="$(sf /etc/nginx/streams-enabled/iot-fleet.conf)"
@@ -63,6 +63,34 @@ test_rendered_gateway_only_serves_the_pis() {
   grep -qx 'pattern write iotfleet/enroll/%u/request' "$(sf /etc/iot-fleet/mqtt/acl)"
   grep -qx 'pattern read iotfleet/enroll/%u/response' "$(sf /etc/iot-fleet/mqtt/acl)"
   grep -qx 'allow 192.0.2.0/24' "$(sf /etc/chrony/conf.d/iot-fleet.conf)"
+}
+
+# apt for the devices: Ubuntu archives only, reachable only from the device networks
+test_apt_cache_serves_only_ubuntu_archives_to_devices() {
+  station_env
+  run_ok "$REPO/mgt-station/install.sh" --env "$SENV"
+  local a; a="$(sf /etc/apt-cacher-ng/zz-iot-fleet.conf)"
+  grep -qx 'BindAddress: 127.0.0.1' "$a"                       # never listens on the device network itself
+  grep -qx 'ForceManaged: 1' "$a"; grep -qxF 'PassThroughPattern: ^$' "$a"
+  assert_eq "$(grep -c '^Remap-' "$a")" 3
+  grep -qx 'Remap-iotports: http://ports.ubuntu.com/ubuntu-ports ; http://ports.ubuntu.com/ubuntu-ports' "$a"
+  ! grep -E '^Remap-' "$a" | grep -vqE 'https?://(archive|security|ports)\.ubuntu\.com/' || fail "non-Ubuntu backend"
+  # nginx publishes it on the edge address, with the same device-network ACL as the AWS pass-through
+  local n; n="$(sf /etc/nginx/streams-enabled/iot-fleet.conf)"
+  python3 -I - "$n" <<'EOF'
+import re, sys
+conf = open(sys.argv[1]).read()
+blk = [b for b in re.findall(r"server \{(.*?)\n  \}", conf, re.S) if "3142" in b]
+assert len(blk) == 1, blk
+b = blk[0]
+assert "listen 192.0.2.10:3142;" in b and "proxy_pass 127.0.0.1:3142;" in b, b
+assert "allow 192.0.2.0/24;" in b and "allow 198.51.100.0/24;" in b and "deny all;" in b, b
+assert b.index("allow") < b.index("deny all"), b
+EOF
+  grep -qx 'systemctl restart apt-cacher-ng.service' "$FLEET_SYSRUN_LOG"
+  # the device baseline points apt at the same port
+  assert_contains "$(bash "$REPO/edge/host-prep.sh" show-file iot-firewall-refresh)" 'Acquire::http::Proxy "http://%s:3142"'
+  assert_contains "$(bash "$REPO/edge/host-prep.sh" show-file firewall.nft)" '@station4 tcp dport { 443, 3142,'
 }
 
 test_reinstall_keeps_ca_keys_and_tokens() {
@@ -102,9 +130,9 @@ EOF
 
 test_install_refuses_unsafe_station_env() {
   station_env
-  sed 's#^PI_NETWORKS=.*#PI_NETWORKS=0.0.0.0/0#' "$SENV" > "$T/open.env"
+  sed 's#^EDGE_NETWORKS=.*#EDGE_NETWORKS=0.0.0.0/0#' "$SENV" > "$T/open.env"
   run_fail "$REPO/mgt-station/install.sh" --env "$T/open.env"
-  assert_contains "$OUT" "PI_NETWORKS"
+  assert_contains "$OUT" "EDGE_NETWORKS"
   { cat "$SENV"; echo "AWS_ACCESS_KEY_ID=AKIAEXAMPLEEXAMPLE00"; } > "$T/keys.env"
   run_fail "$REPO/mgt-station/install.sh" --env "$T/keys.env"
   assert_contains "$OUT" "static AWS credentials are not allowed"

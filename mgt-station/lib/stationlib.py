@@ -4,14 +4,17 @@
   check-env FILE [--allow-missing-ra]  validate station.env
   render KIND --env FILE         print one config (no system changes):
      mosquitto | mosquitto-acl | nginx | dnsmasq | chrony | sudoers |
-     aws-config | enrolld-unit | renew-unit | renew-timer | pi-station-conf
+     aws-config | enrolld-unit | renew-unit | renew-timer | edge-station-conf |
+     apt-cacher-ng
   check-creds DIR                fail if any AWS config/credentials file under DIR
                                  holds static access keys (short-lived only)
 
-The station is the Pis' only network peer: their DNS server (answers
+The station is the edge devices' only network peer: their DNS server (answers
 *.amazonaws.com with the station address, nothing else), NTP server,
-enrollment MQTT/TLS broker, and a TLS pass-through (SNI allow-list) to the AWS
-endpoints Greengrass needs. TLS to AWS stays end to end between Pi and AWS.
+enrollment MQTT/TLS broker, a TLS pass-through (SNI allow-list) to the AWS
+endpoints Greengrass needs, and an apt cache for the Ubuntu archives (patching).
+TLS to AWS stays end to end between device and AWS; apt verifies Ubuntu's
+signatures, so neither path lets the station forge content.
 """
 import argparse
 import ipaddress
@@ -28,8 +31,8 @@ KEYS = {
     "TES_ALIAS": r"^[A-Za-z0-9=,@-]{1,128}$",
     "DEVICE_POLICY": r"^[A-Za-z0-9+=,.@_-]{1,128}$",
     "STATION_HOST": r"^[A-Za-z0-9.:-]{1,253}$",
-    "STATION_PI_IP": None,           # validated as an IP address
-    "PI_NETWORKS": None,             # comma-separated CIDRs
+    "STATION_EDGE_IP": None,           # validated as an IP address
+    "EDGE_NETWORKS": None,             # comma-separated CIDRs
     "STATION_ENROLL_PORT": r"^[0-9]{2,5}$",
     "CRED_MODE": r"^(ec2|rolesanywhere)$",
 }
@@ -40,6 +43,11 @@ OPTIONAL = {
     "GG_SERVICE": r"^[A-Za-z0-9@._-]{1,64}$",
     "SUDO_NOPASSWD": r"^[01]$",
 }
+APT_PORT = 3142
+# Ubuntu 24.04 for amd64 (archive, security) and arm64 (ports)
+APT_ARCHIVES = (("archive", "http://archive.ubuntu.com/ubuntu"),
+                ("security", "http://security.ubuntu.com/ubuntu"),
+                ("ports", "http://ports.ubuntu.com/ubuntu-ports"))
 STATE = "/var/lib/iot-fleet"
 FLEET = "/opt/iot-fleet"
 
@@ -74,15 +82,15 @@ def check_env(env, allow_missing_ra=False):
         if rx and not re.match(rx, v):
             problems.append(f"{k} missing or malformed")
     try:
-        ipaddress.ip_address(env.get("STATION_PI_IP", ""))
+        ipaddress.ip_address(env.get("STATION_EDGE_IP", ""))
     except ValueError:
-        problems.append("STATION_PI_IP must be an IP address the Pis can reach")
+        problems.append("STATION_EDGE_IP must be an IP address the edge devices can reach")
     try:
-        nets = [ipaddress.ip_network(c.strip(), strict=False) for c in env.get("PI_NETWORKS", "").split(",") if c.strip()]
+        nets = [ipaddress.ip_network(c.strip(), strict=False) for c in env.get("EDGE_NETWORKS", "").split(",") if c.strip()]
         if not nets or any(n.prefixlen == 0 for n in nets):
             raise ValueError
     except ValueError:
-        problems.append("PI_NETWORKS must list the Pi networks as CIDRs (not 0.0.0.0/0)")
+        problems.append("EDGE_NETWORKS must list the edge device networks as CIDRs (not 0.0.0.0/0)")
     for k, rx in OPTIONAL.items():
         if env.get(k) and not re.match(rx, env[k]):
             problems.append(f"{k} malformed")
@@ -96,7 +104,7 @@ def check_env(env, allow_missing_ra=False):
 
 
 def networks(env):
-    return [str(ipaddress.ip_network(c.strip(), strict=False)) for c in env["PI_NETWORKS"].split(",") if c.strip()]
+    return [str(ipaddress.ip_network(c.strip(), strict=False)) for c in env["EDGE_NETWORKS"].split(",") if c.strip()]
 
 
 def sni_allowlist(region):
@@ -118,7 +126,7 @@ def render(kind, env):
         return f"""# Managed by iot-fleet station install. Enrollment broker only.
 per_listener_settings true
 
-# Pis: MQTT over TLS, one-time token login (username = token id)
+# Edge devices: MQTT over TLS, one-time token login (username = token id)
 listener {port}
 certfile /etc/iot-fleet/mqtt/server.crt
 keyfile /etc/iot-fleet/mqtt/server.key
@@ -152,7 +160,7 @@ topic write iotfleet/enroll/+/response
         for p in ("443", "8443", "8883"):
             servers += f"""
   server {{
-    listen {env['STATION_PI_IP']}:{p};
+    listen {env['STATION_EDGE_IP']}:{p};
 {allow}
     deny all;
     ssl_preread on;
@@ -160,8 +168,19 @@ topic write iotfleet/enroll/+/response
     proxy_pass $iot_fleet_upstream:{p};
   }}
 """
+        servers += f"""
+  # apt cache (apt-cacher-ng on localhost) for the edge devices only
+  server {{
+    listen {env['STATION_EDGE_IP']}:{APT_PORT};
+{allow}
+    deny all;
+    proxy_connect_timeout 10s;
+    proxy_pass 127.0.0.1:{APT_PORT};
+  }}
+"""
         return f"""# Managed by iot-fleet station install. TLS pass-through (no decryption) from
-# the Pis to the allow-listed AWS endpoints; everything else is refused.
+# the edge devices to the allow-listed AWS endpoints, and their apt cache;
+# everything else is refused.
 stream {{
   resolver 127.0.0.53 valid=60s ipv6=off;
   log_format iotfleet '$remote_addr $ssl_preread_server_name $server_port $status $bytes_sent $bytes_received $session_time';
@@ -173,17 +192,32 @@ stream {{
 {servers}}}
 """
     if kind == "dnsmasq":
-        return f"""# Managed by iot-fleet station install. DNS for the Pis only.
-listen-address={env['STATION_PI_IP']}
+        return f"""# Managed by iot-fleet station install. DNS for the edge devices only.
+listen-address={env['STATION_EDGE_IP']}
 bind-interfaces
 no-resolv
 no-hosts
 # AWS names resolve to the station's TLS pass-through; nothing else resolves.
-address=/amazonaws.com/{env['STATION_PI_IP']}
-address=/{env['STATION_HOST']}/{env['STATION_PI_IP']}
+address=/amazonaws.com/{env['STATION_EDGE_IP']}
+address=/{env['STATION_HOST']}/{env['STATION_EDGE_IP']}
+"""
+    if kind == "apt-cacher-ng":
+        remaps = "\n".join(f"Remap-iot{n}: {u} ; {u}" for n, u in APT_ARCHIVES)
+        return f"""# Managed by iot-fleet station install. apt cache for the edge devices.
+# Devices reach it through nginx on STATION_EDGE_IP:{APT_PORT} (device networks only).
+# Only the Ubuntu archives below are fetched; apt on the devices verifies
+# Ubuntu's signatures, so the cache cannot alter packages.
+BindAddress: 127.0.0.1
+Port: {APT_PORT}
+{remaps}
+# refuse any URL outside the archives above, and never tunnel (CONNECT)
+ForceManaged: 1
+PassThroughPattern: ^$
+ReportPage:
+ExThreshold: 4
 """
     if kind == "chrony":
-        return "# Managed by iot-fleet station install: NTP for the Pis\n" + "".join(f"allow {n}\n" for n in networks(env))
+        return "# Managed by iot-fleet station install: NTP for the edge devices\n" + "".join(f"allow {n}\n" for n in networks(env))
     if kind == "sudoers":
         nopw = "NOPASSWD: " if env.get("SUDO_NOPASSWD") == "1" else ""
         return f"""# Managed by iot-fleet station install.
@@ -255,8 +289,8 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 """
-    if kind == "pi-station-conf":
-        lines = ["# Baked into the Pi image: how to reach the management station",
+    if kind == "edge-station-conf":
+        lines = ["# Baked into the edge image: how to reach the management station",
                  f"STATION_HOST={env['STATION_HOST']}", f"STATION_ENROLL_PORT={port}"]
         if env.get("GG_SERVICE"):
             lines.append(f"GG_SERVICE={env['GG_SERVICE']}")
