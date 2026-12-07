@@ -40,7 +40,7 @@ Every command runs as `iotctl …` from your own account on the management stati
 
 Why the platform components live in their own service: Greengrass merges the deployments of every ring a device is in. If two services each pinned their own SecureTunneling version, a device running both would get conflicting versions and its deployment would fail. Keeping AWS components in Base alone avoids this, and lets platform updates roll out on their own schedule.
 
-Greengrass nucleus lite itself is not a component here. It is installed from the `.deb` pinned in the image ([DEVICE-SETUP.md](DEVICE-SETUP.md#1-pin-greengrass-and-create-the-image-bundle-workstation)).
+Greengrass nucleus lite itself is not a component here. It is installed from the `.deb` pinned in the image ([DEVICE-SETUP.md](DEVICE-SETUP.md#1-pin-the-inputs-and-create-the-bundles-workstation)).
 
 ## How changes reach devices
 
@@ -49,7 +49,8 @@ Greengrass nucleus lite itself is not a component here. It is installed from the
 | A service's component versions | that service's release: canary → production (`iotctl release`), this document |
 | SecureTunneling or SystemLogForwarder versions | a Base release: `Base-Canary` → `Base-Prod`, this document |
 | Component settings (frequency, gain, upload interval…) | the service's `deployment.template.json` or its release settings, then a release, this document |
-| A new service | [Adding a service](#adding-a-service), below |
+| A component's bundled programs (a newer Ubuntu package, another library) | its `artifact.lock` → `workstation/components/build-artifact.sh` → a new component version → a release ([Self-contained artifacts](#self-contained-artifacts)) |
+| A new service | [Adding a service](#adding-a-service), below; writing one: [SERVICE-AUTHORING.md](SERVICE-AUTHORING.md) |
 | OS packages, udev/modprobe, firewall, sshd, first-boot agent, rotation helper | `edge/host-prep.sh` → `iotctl patch` ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#patch-the-os-and-baseline)) |
 | Greengrass nucleus lite | a new image ([DEVICE-SETUP.md](DEVICE-SETUP.md#when-to-build-a-new-image)). **Upgrading nucleus lite on enrolled devices is not automated yet**: reflash with a new image and re-enroll |
 | Management station key, CA and address | a new image; running devices: [DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#management-station-key-or-ca-change) |
@@ -153,7 +154,7 @@ APRS (`mgt-station/services/aprs/`):
 
 ## Adding a service
 
-1. **Create the folder** `mgt-station/services/<service>/` (lowercase, for example `adsb/`), with:
+1. **Create the folder** `mgt-station/services/<service>/` (lowercase, for example `adsb/`). [SERVICE-AUTHORING.md](SERVICE-AUTHORING.md) covers what components may rely on and how to write them. The folder holds:
    - **`service.conf`**: see `services/aprs/service.conf` for every key.
      - `SERVICE` names the rings (`ADSB` gives `ADSB-Canary` and `ADSB-Prod`).
      - `COMPONENT_PREFIX` must be `com.ne2z.<service>.`, and every component in `COMPONENTS` must start with it.

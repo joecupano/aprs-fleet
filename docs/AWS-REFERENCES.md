@@ -92,7 +92,7 @@ Used by step 8 with `rolesanywhere <ca.pem>` and `CRED_MODE=rolesanywhere`. The 
 
 ### 1.4 Device identity: AWS IoT X.509 certificates
 
-Used by enrollment (`create-certificate-from-csr`), rotation and retirement. Each Pi generates its own key and sends a CSR. AWS IoT signs it, and the private key never leaves the Pi.
+Used by enrollment (`create-certificate-from-csr`), rotation and retirement. Each device generates its own key and sends a CSR. AWS IoT signs it, and the private key never leaves the device.
 
 - [X.509 client certificates in AWS IoT](https://docs.aws.amazon.com/iot/latest/developerguide/x509-client-certs.html)
 - [Device authentication and authorization](https://docs.aws.amazon.com/iot/latest/developerguide/device-authentication.html)
@@ -146,7 +146,7 @@ Used by step 5. A device presents its X.509 certificate to the IoT credentials p
 
 ### 1.7 Enrollment and secure remote access
 
-Used by enrollment and `iotctl tunnel`. Tunnels replace inbound SSH on the Pis, so no Pi exposes a listening port.
+Used by enrollment and `iotctl tunnel`. Tunnels replace inbound SSH on the devices, so no device exposes a listening port.
 
 - [AWS IoT Secure Tunneling](https://docs.aws.amazon.com/iot/latest/developerguide/secure-tunneling.html)
 - [How secure tunneling works](https://docs.aws.amazon.com/iot/latest/developerguide/secure-tunneling-concepts.html)
