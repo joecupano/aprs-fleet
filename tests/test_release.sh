@@ -38,7 +38,7 @@ got = {k: v["componentVersion"] for k, v in b1["components"].items()}
 assert got == {"aws.greengrass.SecureTunneling": "2.12.0", "aws.greengrass.SystemLogForwarder": "1.0.3",
                "com.ne2z.platform.HostUpdate": "1.0.0"}, got
 hu = json.loads(b1["components"]["com.ne2z.platform.HostUpdate"]["configurationUpdate"]["merge"])
-assert hu == {"Snapshot": "20261201T000000Z", "Release": "b1"}, hu
+assert hu == {"Release": "b1"}, hu
 assert b1["targetArn"].endswith("thinggroup/Base-Canary") and b1["tags"]["service"] == "Base"
 EOF
   assert_no_aws
@@ -157,9 +157,10 @@ test_production_needs_a_canary_per_architecture() {
   assert_aws_count create-deployment 2
 }
 
-host_report() {   # host_report <reboot_required>: what the canary's check job reports
-  local hp; hp="$(sha256sum "$REPO/mgt-station/services/base/components/com.ne2z.platform.HostUpdate/host-prep.sh" | cut -c1-64)"
-  printf '{"drift": "none", "host_update_release": "b1", "host_update_snapshot": "20261201T000000Z", "host_update_result": "ok", "host_update_detail": "none", "reboot_required": "%s", "host_prep_sha256": "%s", "nucleus_result": "none"}' "$1" "$hp" > "$T/host-report.json"
+host_report() {   # host_report <reboot_required> [packages_sha256]: what the canary's check job reports
+  local hp to="$(printf 'c%.0s' $(seq 64))"; hp="$(sha256sum "$REPO/mgt-station/services/base/components/com.ne2z.platform.HostUpdate/host-prep.sh" | cut -c1-64)"
+  printf '{"drift": "none", "host_update_release": "b1", "host_update_packages_to": "%s", "packages_sha256": "%s", "host_update_result": "ok", "host_update_detail": "none", "reboot_required": "%s", "host_prep_sha256": "%s", "nucleus_result": "none", "arch": "aarch64"}' \
+    "$to" "${2:-$to}" "$1" "$hp" > "$T/host-report.json"
 }
 
 # Base carries platform components (and host updates) under every service: its
@@ -198,9 +199,13 @@ EOF
   run_fail "$R" verify-canary base b1 edge-rpi-0000abcd
   assert_contains "$OUT" "reboot it: iotctl device reboot edge-rpi-0000abcd"
   assert_no_file "$FLEET_STATE_DIR/releases/base/b1.canary-aarch64-aprs"
+  # packages not at the change set's state (e.g. changed by hand in a shell): not verified
+  host_report no "$(printf 'd%.0s' $(seq 64))"
+  run_fail "$R" verify-canary base b1 edge-rpi-0000abcd
+  assert_contains "$OUT" "is not the change set's"
   host_report no
   run_ok "$R" verify-canary base b1 edge-rpi-0000abcd
-  assert_contains "$OUT" "host: host_update_snapshot = 20261201T000000Z"
+  assert_contains "$OUT" "host: packages at the change set's state"
   assert_contains "$OUT" "fresh aprs upload"
   assert_file "$FLEET_STATE_DIR/releases/base/b1.canary-aarch64-aprs"
   run_fail "$R" deploy Base-Prod b1 --confirm Base-Prod:b1
@@ -263,12 +268,12 @@ EOF
   assert_no_aws                                   # APRS has only its own components
   run_fail "$R" prepare aprs r2 --config MYCALL=N0CALL-10
   assert_contains "$OUT" "immutable"
-  run_fail "$R" prepare base p1                    # the Ubuntu snapshot is part of every Base release
-  assert_contains "$OUT" "set --config SNAPSHOT=<value>"
+  run_fail "$R" prepare base p0 --config SNAPSHOT=20261201T000000Z   # packages are in HostUpdate, not a setting
+  assert_contains "$OUT" "has no config SNAPSHOT"
   : > "$FAKE_AWS_LOG"
-  run_ok "$R" prepare base p1 --config SNAPSHOT=20261201T000000Z
+  run_ok "$R" prepare base p1
   grep -qx 'COMPONENT=com.ne2z.platform.HostUpdate=1.0.0' "$FLEET_STATE_DIR/releases/base/p1.env"
-  grep -qx 'CONFIG_SNAPSHOT=20261201T000000Z' "$FLEET_STATE_DIR/releases/base/p1.env"
+  ! grep -q '^CONFIG_' "$FLEET_STATE_DIR/releases/base/p1.env" || fail "Base has no release settings"
   grep -qx 'COMPONENT=aws.greengrass.SecureTunneling=1.0.19' "$FLEET_STATE_DIR/releases/base/p1.env"
   grep -qx 'COMPONENT=aws.greengrass.SystemLogForwarder=1.0.3' "$FLEET_STATE_DIR/releases/base/p1.env"
   assert_aws_count list-component-versions 2

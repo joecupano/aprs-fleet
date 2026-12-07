@@ -54,7 +54,7 @@ flowchart LR
 | Credential | Key | Issuer | Validity | Extensions | Private key location |
 |---|---|---|---|---|---|
 | Station CA | EC P-256 | self | 10 years | `basicConstraints=critical,CA:TRUE`, SKI/AKI (OpenSSL `v3_ca` defaults; no `keyUsage`, no `pathlen`) | `/etc/iot-fleet/private/station-ca.key`, root, 0600 |
-| Enrollment broker | EC P-256, new key each renewal | Station CA | 825 days | SAN = `STATION_HOST` (DNS or IP) + `STATION_EDGE_IP`; `extendedKeyUsage=serverAuth`; `basicConstraints=CA:FALSE`; random 128-bit serial | `/etc/iot-fleet/mqtt/server.key`, `root:mosquitto` 0640 |
+| Enrollment broker | EC P-256, new key each renewal | Station CA | 825 days | SAN = `STATION_HOST` (DNS or IP) + `STATION_EDGE_IP` (the address devices use); `extendedKeyUsage=serverAuth`; `basicConstraints=CA:FALSE`; random 128-bit serial | `/etc/iot-fleet/mqtt/server.key`, `root:mosquitto` 0640 |
 | Roles Anywhere CA | EC P-256 | self | 10 years | `basicConstraints=critical,CA:TRUE`; `keyUsage=critical,keyCertSign,cRLSign` | `/etc/iot-fleet/private/rolesanywhere-ca.key`, root, 0600 |
 | Roles Anywhere client | EC P-256, new key each renewal | Roles Anywhere CA | 365 days | `basicConstraints=critical,CA:FALSE`; `keyUsage=critical,digitalSignature`; `extendedKeyUsage=clientAuth`; random 128-bit serial | `/var/lib/iot-fleet/rolesanywhere/current/key.pem`, `iot-fleet` 0600 |
 | Device certificate | EC P-256, generated on the device | AWS IoT (`CreateCertificateFromCsr`) | set by AWS IoT; `iotctl rotate inventory` reports `notAfter` | as issued by AWS IoT; CSR subject `CN=<thing>` | device, `/etc/greengrass/device.key`, 0600 |
@@ -87,13 +87,14 @@ The device key is created on the device. The station's job is to decide, with a 
 
 | Connection | Server authenticated by | Client authenticated by |
 |---|---|---|
-| Device → station broker (enrollment only) | broker cert chained to the station CA; SAN matches `STATION_HOST` | enrollment token (password) |
+| Device → station broker (enrollment only) | broker cert chained to the station CA; SAN matches the station's edge IP (`STATION_EDGE_IP`) | enrollment token (password) |
 | Device → AWS IoT Core / Greengrass / credentials provider (nucleus lite, and the jobs agent as `<thing>#jobs`) | AWS server certs chained to Amazon Root CA 1 (ATS endpoints) | device certificate (mutual TLS) |
-| Device → `snapshot.ubuntu.com` (HostUpdate) | Ubuntu's server certificate (standard CA store), through the station's pass-through; packages are also checked against Ubuntu's archive signing keys | none |
 | Device → S3, CloudWatch | AWS server certs (the device's standard CA store) | SigV4 with 1-hour credentials from the role alias |
 | Station → AWS (`ec2`) | AWS server certs | SigV4 with instance-profile credentials (IMDSv2) |
 | Station → AWS (`rolesanywhere`) | AWS server certs | `aws_signing_helper` signs with the client key; Roles Anywhere checks the chain against the trust anchor and returns 1-hour credentials (`--duration-seconds 3600`). The role trust policy requires `aws:SourceArn` = the trust anchor |
 | Station → device SSH, inside an IoT secure tunnel | Device host key pinned at enrollment | station ed25519 key, accepted only from localhost, so only through the tunnel |
+
+**Packages are verified on the workstation and delivered by AWS.** `workstation/hostupdate.sh` downloads them from Ubuntu's snapshot service, where apt checks Ubuntu's archive signatures and each package's hash. Each `.deb`'s SHA-256 goes into the change set's `changes.lock`. Greengrass checks the artifact digests the station registered, and the device checks each `.deb` against `changes.lock` before apt sees it. Devices never contact Ubuntu.
 
 **The station's TLS pass-through never terminates TLS.** nginx reads only the SNI (`ssl_preread`) to route allow-listed AWS hostnames. The device's mutual TLS with AWS is end to end, so the station can't read, alter or forge it, and holds nothing that could.
 

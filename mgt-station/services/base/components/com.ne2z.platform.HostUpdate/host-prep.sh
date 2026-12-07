@@ -16,15 +16,19 @@
 #       Brings the host to the baseline (idempotent):
 #         os         Ubuntu 24.04 only. cloud-init, snapd, unattended-upgrades,
 #                    wpasupplicant, NetworkManager and ModemManager are purged
-#                    and pinned out; updates come only through HostUpdate
+#                    and pinned out. No network package sources and no update
+#                    timers (apt-daily, motd-news, ua, fwupd, update-notifier
+#                    masked): the device never starts an update. Packages
+#                    change only through HostUpdate change sets (Greengrass)
 #         account    iot-admin is the ONLY login account: key-only (password
 #                    locked), key = the management station's iot-fleet key,
 #                    accepted only from localhost (i.e. through a secure tunnel),
 #                    full sudo. Any other human account is locked and expired.
 #         network    wired Ethernet only (DHCP, systemd-networkd); WiFi is never
 #                    associated. nftables: all inbound dropped; outbound only to
-#                    the station (DNS, NTP, enrollment MQTT/TLS, TLS pass-through
-#                    to AWS, apt cache). The station is the only DNS, NTP and apt source.
+#                    the station, by IP (DNS, NTP, enrollment MQTT/TLS, TLS
+#                    pass-through to AWS). The station is the only DNS and NTP
+#                    server; no DNS is ever sent anywhere else, not even at first boot.
 #         ssh        sshd on localhost only, key-only, AllowUsers iot-admin
 #         first boot iot-firstboot: key + CSR + SSH host key, enrollment over
 #                    MQTT/TLS with the one-time token (boot partition, EFI
@@ -44,6 +48,13 @@
 #       --station-conf/--station-ca/--station-key and --greengrass are required on
 #       the first apply; later applies keep what is installed.
 #       --image   image-build chroot: no live-system actions
+#   bash host-prep.sh package-state [--admindir DIR] [--lock FILE] [--sha]
+#       The device's package state: sorted name=version of every installed
+#       package (dpkg database DIR, default /var/lib/dpkg), leaving out the
+#       Greengrass nucleus lite package named in FILE (default
+#       /etc/iot-fleet/artifacts.lock; it changes only through the staged
+#       upgrade). --sha prints its SHA-256: what HostUpdate change sets are
+#       built from and verified against (device, jobs agent, workstation).
 #   bash host-prep.sh show-file NAME     print an embedded file (tests, review)
 #
 # Applied at image build (workstation/image) and afterwards ONLY by the
@@ -52,7 +63,7 @@
 set -euo pipefail
 umask 022
 
-HOST_PREP_VERSION=5
+HOST_PREP_VERSION=6
 ROOT="${FLEET_HOST_ROOT:-}"            # tests: fake filesystem root
 SKIP_SYSTEM="${FLEET_SKIP_SYSTEM:-0}"  # tests: log system commands instead of running them
 # The baseline contract for components: these libraries and tools are always present.
@@ -63,6 +74,12 @@ PACKAGES_nuc=(linux-generic linux-firmware intel-microcode)
 # Never on a device: they reconfigure it outside HostUpdate, read
 # user-data from the boot partition, associate WiFi or probe USB serial devices.
 PURGED=(cloud-init snapd unattended-upgrades wpasupplicant network-manager modemmanager)
+# Ubuntu units that would start an update or contact Ubuntu by themselves: masked.
+NO_SELF_UPDATE_UNITS=(apt-daily.timer apt-daily.service apt-daily-upgrade.timer apt-daily-upgrade.service
+                      motd-news.timer motd-news.service fwupd-refresh.timer fwupd-refresh.service
+                      update-notifier-download.timer update-notifier-download.service
+                      update-notifier-motd.timer update-notifier-motd.service
+                      ua-timer.timer ua-timer.service esm-cache.service apt-news.service)
 GROUPS_GGC=(plugdev dialout bluetooth)
 SERVICE_DATA=/var/lib/iot-services
 MGR=iot-admin
@@ -72,6 +89,7 @@ GG_DIR=/etc/greengrass
 SBIN=/usr/local/sbin
 UNITS=/etc/systemd/system
 IMAGE_MODE=0
+APT_SOURCES_REMOVED=0
 PLATFORM=""
 
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -98,6 +116,23 @@ content_udev_usb() {
 content_sudoers_wifi() {
   printf '%s\n' "# Managed by edge-host-prep: components may read WiFi scan results, nothing else" \
     "ggc_user ALL=(root) NOPASSWD: $SBIN/iot-wifi scan"
+}
+
+content_apt_offline() {
+  printf '%s\n' "// Managed by edge-host-prep: no network package sources and no periodic apt." \
+    "// Packages change only through HostUpdate change sets pushed by Greengrass." \
+    'APT::Periodic::Enable "0";' 'APT::Periodic::Update-Package-Lists "0";' \
+    'APT::Periodic::Download-Upgradeable-Packages "0";' 'APT::Periodic::Unattended-Upgrade "0";' \
+    'Acquire::Languages "none";'
+}
+
+content_apt_sources() {
+  printf '%s\n' "# Managed by edge-host-prep: no network package sources on an edge device." \
+    "# Packages change only through HostUpdate change sets pushed by Greengrass."
+}
+
+content_motd_news() {
+  printf '%s\n' "# Managed by edge-host-prep: the device never contacts motd.ubuntu.com" "ENABLED=0"
 }
 
 content_apt_pin() {
@@ -241,7 +276,6 @@ delete table inet iotfw
 table inet iotfw {
   set station4 { type ipv4_addr; }
   set station6 { type ipv6_addr; }
-  set firstboot_dns4 { type ipv4_addr; }
 
   chain input {
     type filter hook input priority filter; policy drop;
@@ -261,11 +295,10 @@ table inet iotfw {
     ct state established,related accept
     udp sport 68 udp dport 67 accept
     icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } accept
-    ip daddr @station4 tcp dport { 443, 3142, 8443, 8883, 8884 } accept
+    ip daddr @station4 tcp dport { 443, 8443, 8883, 8884 } accept
     ip daddr @station4 udp dport { 53, 123 } accept
-    ip6 daddr @station6 tcp dport { 443, 3142, 8443, 8883, 8884 } accept
+    ip6 daddr @station6 tcp dport { 443, 8443, 8883, 8884 } accept
     ip6 daddr @station6 udp dport { 53, 123 } accept
-    ip daddr @firstboot_dns4 meta l4proto { tcp, udp } th dport 53 accept
     limit rate 6/minute log prefix "iotfw-drop " level info
   }
 }
@@ -276,44 +309,23 @@ content_firewall_refresh() {
   cat <<'EOF'
 #!/bin/bash
 # Managed by edge-host-prep. Loads the firewall and points the station set,
-# resolv.conf, timesyncd and apt at the management station.
+# resolv.conf and timesyncd at the management station, named by IP in
+# station.conf (no DNS lookup, ever, to anyone but the station).
 #   iot-firewall-refresh --base   load rules only (early boot, sets empty)
-#   iot-firewall-refresh          also resolve the station and fill the sets
+#   iot-firewall-refresh          also fill the station set
 set -euo pipefail
 CONF=/etc/iot-fleet/station.conf
-CACHE=/var/lib/iot-fleet-device/station-ip
 kv() { sed -n "s/^$1=\(.*\)$/\1/p" "$CONF" | tail -1 | tr -d '"'"'"; }
 nft -f /etc/iot-fleet/firewall.nft
 [ "${1:-}" = "--base" ] && exit 0
-host="$(kv STATION_HOST)"
-is_ip() { [[ "$1" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ || "$1" == *:* ]]; }
-ip=""
-if is_ip "$host"; then ip="$host"
-else
-  # The station answers its own name, so try it first via the cached address.
-  ip="$(getent ahostsv4 "$host" 2>/dev/null | awk 'NR==1{print $1}')" || true
-  if [ -z "$ip" ] && [ ! -s "$CACHE" ]; then
-    # First boot with a DNS name only: allow DNS to the DHCP-provided resolvers
-    # just long enough to learn the station address.
-    for r in $(sed -n 's/^DNS=//p' /run/systemd/netif/leases/* 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' | sort -u); do
-      nft add element inet iotfw firstboot_dns4 "{ $r }"
-      printf 'nameserver %s\n' "$r" > /etc/resolv.conf
-    done
-    ip="$(getent ahostsv4 "$host" 2>/dev/null | awk 'NR==1{print $1}')" || true
-    nft flush set inet iotfw firstboot_dns4
-  fi
-  [ -n "$ip" ] || ip="$(cat "$CACHE" 2>/dev/null || true)"
-fi
-[ -n "$ip" ] || { echo "cannot resolve station $host" >&2; exit 1; }
-install -d -m 0700 "$(dirname "$CACHE")"; echo "$ip" > "$CACHE"
+ip="$(kv STATION_HOST)"
+[[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ || ( "$ip" =~ ^[0-9A-Fa-f:]+$ && "$ip" == *:* ) ]] \
+  || { echo "station.conf: STATION_HOST must be the station's IP address, not '$ip'" >&2; exit 1; }
 if [[ "$ip" == *:* ]]; then nft add element inet iotfw station6 "{ $ip }"; else nft add element inet iotfw station4 "{ $ip }"; fi
 printf '# Managed by iot-firewall-refresh: the station is the only resolver\nnameserver %s\n' "$ip" > /etc/resolv.conf
 install -d /etc/systemd/timesyncd.conf.d
 printf '[Time]\nNTP=%s\nFallbackNTP=\n' "$ip" > /etc/systemd/timesyncd.conf.d/iot-fleet.conf
 systemctl try-restart systemd-timesyncd.service || true
-h="$ip"; [[ "$ip" == *:* ]] && h="[$ip]"
-printf '// Managed by iot-firewall-refresh: packages only through the station apt cache\nAcquire::http::Proxy "http://%s:3142";\nAcquire::https::Proxy "DIRECT";\n' "$h" \
-  > /etc/apt/apt.conf.d/90iot-fleet-proxy
 EOF
 }
 
@@ -397,7 +409,7 @@ iot-management member to approve the request. On approval it installs the
 certificate, configures Greengrass nucleus lite and starts it.
 Exit codes: 0 enrolled, 1 retry later, 3 rejected (do not retry).
 """
-import hashlib, json, os, re, subprocess, sys, time
+import hashlib, ipaddress, json, os, re, subprocess, sys, time
 
 R = os.environ.get("IOT_DEVICE_ROOT", "")
 CONF = R + "/etc/iot-fleet/station.conf"
@@ -428,8 +440,10 @@ def conf():
         m = re.match(r"^([A-Z_]+)=(.*)$", line.strip())
         if m:
             out[m.group(1)] = m.group(2).strip().strip("'\"")
-    if not re.match(r"^[A-Za-z0-9.:-]{1,253}$", out.get("STATION_HOST", "")):
-        raise SystemExit("station.conf: invalid STATION_HOST")
+    try:                                   # the station by IP: no DNS lookup
+        ipaddress.ip_address(out.get("STATION_HOST", ""))
+    except ValueError:
+        raise SystemExit("station.conf: STATION_HOST must be the station's IP address")
     return out
 
 
@@ -903,11 +917,13 @@ class Agent:
         _, nucleus, _ = self.sys.run("dpkg-query", "-W", "-f=${Version}", pkg) if pkg else (1, "", "")
         osr = self.sys.os_release()
         _, sha, _ = self.sys.run("sha256sum", HOST_PREP)
+        _, pstate, _ = self.sys.run(HOST_PREP, "package-state", "--sha")
         self.update(job, "SUCCEEDED", {
             "drift": "none" if rc == 0 else (out + err).strip() or "unknown",
             "host_prep_sha256": sha[:64] or "none",
             "host_update_release": hu.get("RELEASE", "none"),
-            "host_update_snapshot": hu.get("SNAPSHOT", "none"),
+            "packages_sha256": pstate.strip()[:64] or "unknown",
+            "host_update_packages_to": hu.get("PACKAGES_TO", "none"),
             "host_update_result": hu.get("RESULT", "none"),
             "host_update_detail": hu.get("DETAIL") or "none",
             "reboot_required": "yes" if os.path.exists(REBOOT_REQUIRED) or hu.get("NUCLEUS_STAGED", "none") != "none" else "no",
@@ -1184,6 +1200,8 @@ managed_files() {
 /etc/sudoers.d/iot-admin|440|root:root|content_sudoers
 /etc/sudoers.d/iot-wifi|440|root:root|content_sudoers_wifi
 /etc/apt/preferences.d/iot-fleet|644|root:root|content_apt_pin
+/etc/apt/apt.conf.d/99iot-fleet-offline|644|root:root|content_apt_offline
+/etc/default/motd-news|644|root:root|content_motd_news
 /etc/netplan/90-iot-fleet.yaml|600|root:root|content_netplan
 /etc/ssh/sshd_config.d/10-iot-fleet.conf|644|root:root|content_sshd
 $CONF_DIR/firewall.nft|644|root:root|content_firewall
@@ -1207,6 +1225,9 @@ EOF
 }
 
 mode_of() { stat -c %a "$1" 2>/dev/null || echo none; }
+network_sources() {   # apt source files other than the managed empty sources.list
+  local f; for f in "$ROOT"/etc/apt/sources.list.d/*; do [ -e "$f" ] && echo "${f#"$ROOT"}"; done; return 0
+}
 other_humans() {   # login-capable accounts other than iot-admin
   awk -F: -v m="$MGR" '$3>=1000 && $3<65534 && $1!=m && $7!~/(nologin|false)$/ {print $1}' "$(passwd_file)" 2>/dev/null
 }
@@ -1237,6 +1258,13 @@ cmd_check() {
   [ "$(mode_of "$ROOT$SERVICE_DATA")" = 750 ] || { echo "dir $SERVICE_DATA missing or mode not 750"; drift=1; }
   [ ! -L "$ROOT/etc/resolv.conf" ] || { echo "/etc/resolv.conf is a symlink (systemd-resolved): the station must be the only resolver"; drift=1; }
   for path in $(other_netplan); do echo "netplan file $path (only 90-iot-fleet.yaml is allowed)"; drift=1; done
+  if [ "$IMAGE_MODE" != 1 ] || [ "$APT_SOURCES_REMOVED" = 1 ]; then
+    for path in $(network_sources); do echo "network package source $path (packages arrive only in HostUpdate change sets)"; drift=1; done
+    cmp -s <(content_apt_sources) "$ROOT/etc/apt/sources.list" 2>/dev/null || { echo "/etc/apt/sources.list must hold no sources"; drift=1; }
+  fi
+  for u in "${NO_SELF_UPDATE_UNITS[@]}"; do
+    [ "$(readlink "$ROOT$UNITS/$u" 2>/dev/null)" = /dev/null ] || { echo "$u not masked (the device must never start an update)"; drift=1; }
+  done
   local lock="$ROOT$CONF_DIR/artifacts.lock" u
   if [ ! -s "$lock" ]; then echo "artifacts.lock missing"; drift=1
   elif [ "$(sha256sum "$ROOT$GG_DIR/AmazonRootCA1.pem" 2>/dev/null | cut -c1-64)" != "$(kv "$lock" AMAZON_ROOT_CA1_SHA256)" ]; then
@@ -1287,7 +1315,8 @@ check_station_conf() {
   [ -f "$f" ] || die "--station-conf $f not found"
   ! grep -vE '^(#.*|[A-Z_]+=[A-Za-z0-9.:_-]*|)$' "$f" | grep -q . || die "station.conf: only KEY=VALUE lines with simple values are allowed"
   host="$(kv "$f" STATION_HOST)"; port="$(kv "$f" STATION_ENROLL_PORT)"
-  [[ "$host" =~ ^[A-Za-z0-9.:-]{1,253}$ ]] || die "station.conf: invalid STATION_HOST"
+  [[ "$host" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ || ( "$host" =~ ^[0-9A-Fa-f:]+$ && "$host" == *:* ) ]] \
+    || die "station.conf: STATION_HOST must be the station's IP address (devices never use DNS for it)"
   [[ "${port:-8884}" =~ ^[0-9]{2,5}$ ]] || die "station.conf: invalid STATION_ENROLL_PORT"
 }
 
@@ -1313,6 +1342,14 @@ install_greengrass() {   # install_greengrass <dir with artifacts.lock, .deb, Am
     rm -rf "$keep"; install -d -m 0700 "$keep"
     cp "$lock" "$d/$deb" "$d/AmazonRootCA1.pem" "$keep/"
   fi
+}
+
+remove_network_sources() {
+  local f; for f in $(network_sources); do rm -f "$ROOT$f"; done
+  install -d "$ROOT/etc/apt"; content_apt_sources > "$ROOT/etc/apt/sources.list"
+  # drop the downloaded indexes too: apt has nothing to fetch from and nothing to pick from
+  find "$ROOT/var/lib/apt/lists" -mindepth 1 -maxdepth 1 -type f ! -name lock -delete 2>/dev/null || true
+  APT_SOURCES_REMOVED=1
 }
 
 cmd_apply() {
@@ -1357,7 +1394,12 @@ cmd_apply() {
     for p in "${PURGED[@]}"; do ! pkg_installed "$p" || purge+=("$p"); done
     if [ "${#purge[@]}" -gt 0 ]; then apt-get purge -y -q "${purge[@]}" && apt-get autoremove -y -q --purge; fi
     for p in "${PACKAGES[@]}" $(platform_packages "$PLATFORM"); do pkg_installed "$p" || missing+=("$p"); done
-    if [ "${#missing[@]}" -gt 0 ]; then apt-get update -q && apt-get install -y -q "${missing[@]}"; fi
+    if [ "${#missing[@]}" -gt 0 ]; then
+      # only the image build (on the workstation) reaches Ubuntu; a device gets
+      # packages only in HostUpdate change sets
+      [ "$IMAGE_MODE" = 1 ] || die "package(s) ${missing[*]} missing: add them in a HostUpdate change set (workstation/hostupdate.sh)"
+      apt-get update -q && apt-get install -y -q "${missing[@]}"
+    fi
     getent group ggc_group >/dev/null || groupadd --system ggc_group
     id ggc_user >/dev/null 2>&1 || useradd --system --gid ggc_group --no-create-home --shell /usr/sbin/nologin ggc_user
     usermod -aG "$(IFS=,; echo "${GROUPS_GGC[*]}")" ggc_user
@@ -1379,6 +1421,12 @@ cmd_apply() {
     # test mode: mirror the shell change in the fake root so check sees it
     [ "$SKIP_SYSTEM" != 1 ] || sed -i "s#^\($u:\([^:]*:\)\{5\}\)[^:]*\$#\1/usr/sbin/nologin#" "$(passwd_file)"
     echo "Locked account '$u': only $MGR may log in."
+  done
+
+  # ---- no network package sources (after the image build's last install)
+  remove_network_sources
+  local u; for u in "${NO_SELF_UPDATE_UNITS[@]}"; do
+    install -d "$ROOT$UNITS"; ln -sfn /dev/null "$ROOT$UNITS/$u"      # = systemctl mask, offline
   done
 
   # ---- files
@@ -1430,7 +1478,24 @@ cmd_apply() {
   cmd_check
 }
 
+cmd_package_state() {
+  local adm="$ROOT/var/lib/dpkg" lock="$ROOT$CONF_DIR/artifacts.lock" sha=0 skip list
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --admindir) adm="$2"; shift 2 ;; --lock) lock="$2"; shift 2 ;; --sha) sha=1; shift ;;
+      *) die "package-state: unknown option $1" ;;
+    esac
+  done
+  [ -f "$adm/status" ] || die "package-state: no dpkg database in $adm"
+  skip="$(kv "$lock" GREENGRASS_LITE_PACKAGE)"
+  list="$("${FLEET_DPKG_QUERY:-dpkg-query}" --admindir="$adm" -W -f='${Status}|${Package}=${Version}\n' \
+          | sed -n 's/^install ok installed|//p' | { if [ -n "$skip" ]; then grep -v -- "^$skip=" || true; else cat; fi; } \
+          | LC_ALL=C sort -u)"
+  if [ "$sha" = 1 ]; then printf '%s\n' "$list" | sha256sum | cut -c1-64; else printf '%s\n' "$list"; fi
+}
+
 case "${1:-}" in
+  package-state) shift; cmd_package_state "$@" ;;
   check) [ "$SKIP_SYSTEM" = 1 ] || [ "$(id -u)" = 0 ] || die "run with sudo"; cmd_check ;;
   apply) [ "$SKIP_SYSTEM" = 1 ] || [ "$(id -u)" = 0 ] || die "run with sudo"; shift; cmd_apply "$@" ;;
   show-file)

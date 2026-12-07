@@ -4,7 +4,7 @@
 # opens a tunnel or runs a command on the device.
 #
 #   check <thing> [--wait SECONDS]
-#       Host baseline drift, host update release/snapshot/result, pending
+#       Host baseline drift, host update release/result, package state, pending
 #       reboot, Greengrass nucleus lite version, OS and arch (read-only).
 #   reboot <thing> [--wait SECONDS] [--confirm <thing>:reboot]
 #       Reboots the device and waits until it reports from its next boot.

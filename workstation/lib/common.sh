@@ -8,7 +8,7 @@
 #   FLEET_ENV_FILE   environment file (default: /etc/iot-fleet/station.env on the
 #                   management station, else $FLEET_ROOT/env.sh for AWS bootstrap)
 #   FLEET_ACTOR      the person acting (set by iotctl from SUDO_USER)
-#   FLEET_STATE_DIR  where releases/, enrollments/, rotations/, patches/,
+#   FLEET_STATE_DIR  where releases/, enrollments/, rotations/, jobs/,
 #                   retirements/ and build/ live (default: $FLEET_ROOT)
 #   FLEET_POLL_SLEEP seconds between status polls (default 10; tests use 0)
 

@@ -221,7 +221,8 @@ check_public() {   # check_public <dir>: the station's public files, as publishe
   [ "$(grep -c . "$d/station-key.pub")" = 1 ] && grep -qE '^ssh-ed25519 [A-Za-z0-9+/]{68}( [^[:space:]]+)?$' "$d/station-key.pub" \
     || die "station-key.pub is not an ssh-ed25519 public key"
   ! grep -vE '^(#.*|[A-Z_]+=[A-Za-z0-9@.:_-]*|)$' "$d/station.conf" | grep -q . || die "station.conf: unexpected content"
-  grep -qE '^STATION_HOST=[A-Za-z0-9.:-]{1,253}$' "$d/station.conf" || die "station.conf: missing or invalid STATION_HOST"
+  grep -qE '^STATION_HOST=([0-9]{1,3}(\.[0-9]{1,3}){3}|[0-9A-Fa-f:]*:[0-9A-Fa-f:]*)$' "$d/station.conf" \
+    || die "station.conf: STATION_HOST must be the station's IP address (re-run mgt-station/install.sh on the station; devices never use DNS for it)"
   grep -qE '^[0-9a-f]{64}  host-prep\.sh$' "$d/host-prep.sha256" || die "host-prep.sha256: unexpected content"
 }
 

@@ -282,22 +282,32 @@ cmd_deploy() {
 
 # --------------------------------------------------------------------- verify / status
 # host_update_verified <thing> <base rel>: the device reports (check job) that
-# HostUpdate applied this release and snapshot, with no drift, no pending
-# reboot and no rolled-back nucleus package. Logs each result; returns 1 on any failure.
+# HostUpdate applied this release and its package change set (live package
+# state = the change set's resulting state), with no drift, no pending reboot
+# and no rolled-back nucleus package. Logs each result; returns 1 on any failure.
 host_update_verified() {
-  local thing="$1" rel="$2" snap ver hp="" f=0 d
-  snap="$(manifest_values base "$rel" | sed -n 's/^CONFIG_SNAPSHOT=//p')"
+  local thing="$1" rel="$2" ver hp="" to="" f=0 d hu garch
   ver="$(manifest_components base "$rel" | awk '$1=="com.ne2z.platform.HostUpdate" {print $2}')"
-  # the baseline the station ships is the one in the current recipe version
-  [ "$ver" != "$(recipe_version base com.ne2z.platform.HostUpdate)" ] \
-    || hp="$(sha256_file "$FLEET_SERVICES_DIR/base/components/com.ne2z.platform.HostUpdate/host-prep.sh")"
+  hu="$FLEET_SERVICES_DIR/base/components/com.ne2z.platform.HostUpdate"
   job_run check "$thing" "${FLEET_CHECK_WAIT:-300}" || { warn "no host report from $thing"; return 1; }
   d="$(job_details "$JOB_ID" "$thing")"
   val() { awk -F'\t' -v k="$1" '$1==k {print $2; exit}' <<<"$d"; }
   ok() { if [ "$(val "$1")" = "$2" ]; then log "host: $1 = $2"; else warn "host: $1 is '$(val "$1")', expected '$2'${3:+ ($3)}"; f=1; fi; }
+  # what the station ships is the current recipe version: then the device must
+  # also match the station's baseline and change set exactly
+  if [ "$ver" = "$(recipe_version base com.ne2z.platform.HostUpdate)" ]; then
+    hp="$(sha256_file "$hu/host-prep.sh")"
+    garch="$(val arch)"
+    if [ -f "$hu/changes-$garch.zip" ]; then
+      to="$(python3 -I -c 'import sys,zipfile; l=zipfile.ZipFile(sys.argv[1]).read("changes.lock").decode().splitlines(); print(next((x[3:] for x in l if x.startswith("TO=")), ""))' "$hu/changes-$garch.zip")"
+    fi
+  fi
   ok host_update_release "$rel"
-  ok host_update_snapshot "$snap"
   ok host_update_result ok "$(val host_update_detail)"
+  if [ "$(val host_update_packages_to)" = none ] || [ "$(val packages_sha256)" != "$(val host_update_packages_to)" ]; then
+    warn "host: package state '$(val packages_sha256)' is not the change set's '$(val host_update_packages_to)'"; f=1
+  else log "host: packages at the change set's state"; fi
+  [ -z "$to" ] || ok packages_sha256 "$to" "the station's changes-$garch.zip"
   ok drift none
   ok reboot_required no "reboot it: iotctl device reboot $thing"
   [ -z "$hp" ] || ok host_prep_sha256 "$hp"

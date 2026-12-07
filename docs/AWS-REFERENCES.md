@@ -203,7 +203,7 @@ Used by enrollment and `iotctl tunnel`. Tunnels replace inbound SSH on the devic
 - [`aws greengrassv2 describe-component`](https://docs.aws.amazon.com/cli/latest/reference/greengrassv2/describe-component.html)
 - [`aws greengrassv2 create-component-version`](https://docs.aws.amazon.com/cli/latest/reference/greengrassv2/create-component-version.html)
 
-- [Ubuntu snapshot service](https://snapshot.ubuntu.com/) (not AWS: the package snapshot a Base release's `SNAPSHOT` pins; see [Ubuntu's announcement](https://ubuntu.com/blog/ubuntu-snapshots-on-azure-ensuring-predictability-and-consistency-in-cloud-deployments))
+- [Ubuntu snapshot service](https://snapshot.ubuntu.com/) (not AWS, and used only by the workstation: `workstation/hostupdate.sh` builds change sets from a snapshot; devices never contact it; see [Ubuntu's announcement](https://ubuntu.com/blog/ubuntu-snapshots-on-azure-ensuring-predictability-and-consistency-in-cloud-deployments))
 
 ## 4. Amazon S3 (steps 4 and 5, release artifacts, data uploads)
 
