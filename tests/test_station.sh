@@ -17,7 +17,7 @@ test_install_creates_accounts_state_and_configs() {
   run_ok "$REPO/mgt-station/install.sh" --env "$SENV"
   grep -qx 'groupadd iot-management' "$FLEET_SYSRUN_LOG"
   grep -qx 'useradd --system --home-dir /var/lib/iot-fleet --no-create-home --shell /usr/sbin/nologin --user-group iot-fleet' "$FLEET_SYSRUN_LOG"
-  grep -qx 'systemctl enable --now mosquitto.service dnsmasq.service chrony.service apt-cacher-ng.service iot-enrolld.service' "$FLEET_SYSRUN_LOG"
+  grep -qx 'systemctl enable --now mosquitto.service dnsmasq.service chrony.service iot-enrolld.service' "$FLEET_SYSRUN_LOG"
   grep -qx 'systemctl enable --now iot-fleet-renew-certs.timer' "$FLEET_SYSRUN_LOG"
   # code installed read-only, workstation files and tests excluded; state private
   assert_file "$(sf /opt/iot-fleet/iotctl)"; [ -x "$(sf /opt/iot-fleet/iotctl)" ] || fail "iotctl not executable"
@@ -58,10 +58,12 @@ test_rendered_gateway_only_serves_the_edge_devices() {
   grep -q 'data\\.tunneling\\.iot\\.us\\-east\\-1\\.amazonaws\\.com' "$n"
   local d; d="$(sf /etc/dnsmasq.d/iot-fleet.conf)"
   grep -qx 'address=/amazonaws.com/192.0.2.10' "$d"; grep -qx 'no-resolv' "$d"; grep -qx 'listen-address=192.0.2.10' "$d"
-  # HostUpdate: Ubuntu snapshots over HTTPS, passed through (apt verifies Ubuntu's signatures)
-  grep -qx 'address=/snapshot.ubuntu.com/192.0.2.10' "$d"
-  grep -qF '~^snapshot\.ubuntu\.com$ $ssl_preread_server_name;' "$n"
-  assert_eq "$(grep -c 'ubuntu' "$d")" 1                        # no other Ubuntu (or other) names resolve
+  # nothing but AWS resolves or passes: no Ubuntu names, S3 only the fleet's buckets
+  ! grep -qi 'ubuntu' "$d" "$n" || fail "an Ubuntu name is reachable"
+  assert_eq "$(grep -c '^address=' "$d")" 1
+  grep -qF '~^iot\-fleet\-data\-111122223333\.s3\.amazonaws\.com$ $ssl_preread_server_name;' "$n"
+  ! grep -qF '[a-z0-9.-]+\.s3' "$n" || fail "wildcard S3 bucket pattern"
+  ! grep -q '3142' "$n" || fail "apt cache still published"
   local m; m="$(sf /etc/mosquitto/conf.d/iot-fleet.conf)"
   grep -qx 'listener 8884' "$m"; grep -qx 'allow_anonymous false' "$m"; grep -qx 'listener 1884 127.0.0.1' "$m"
   grep -qx 'pattern write iotfleet/enroll/%u/request' "$(sf /etc/iot-fleet/mqtt/acl)"
@@ -69,32 +71,45 @@ test_rendered_gateway_only_serves_the_edge_devices() {
   grep -qx 'allow 192.0.2.0/24' "$(sf /etc/chrony/conf.d/iot-fleet.conf)"
 }
 
-# apt for the devices: Ubuntu archives only, reachable only from the device networks
-test_apt_cache_serves_only_ubuntu_archives_to_devices() {
+# S3 through the pass-through: only the fleet's buckets and the listed AWS-owned
+# Greengrass buckets, by virtual-hosted name; path-style and other buckets refused
+test_s3_passthrough_only_fleet_and_listed_buckets() {
   station_env
-  run_ok "$REPO/mgt-station/install.sh" --env "$SENV"
-  local a; a="$(sf /etc/apt-cacher-ng/zz-iot-fleet.conf)"
-  grep -qx 'BindAddress: 127.0.0.1' "$a"                       # never listens on the device network itself
-  grep -qx 'ForceManaged: 1' "$a"; grep -qxF 'PassThroughPattern: ^$' "$a"
-  assert_eq "$(grep -c '^Remap-' "$a")" 3
-  grep -qx 'Remap-iotports: http://ports.ubuntu.com/ubuntu-ports ; http://ports.ubuntu.com/ubuntu-ports' "$a"
-  ! grep -E '^Remap-' "$a" | grep -vqE 'https?://(archive|security|ports)\.ubuntu\.com/' || fail "non-Ubuntu backend"
-  # nginx publishes it on the edge address, with the same device-network ACL as the AWS pass-through
+  local env="$T/station.env"; cp "$SENV" "$env"            # never edit the shared fixture
+  echo 'DEVICE_EXTRA_BUCKETS=aws-gg-artifacts-example,second.bucket' >> "$env"
+  run_ok "$REPO/mgt-station/install.sh" --env "$env"
   local n; n="$(sf /etc/nginx/streams-enabled/iot-fleet.conf)"
   python3 -I - "$n" <<'EOF'
 import re, sys
 conf = open(sys.argv[1]).read()
-blk = [b for b in re.findall(r"server \{(.*?)\n  \}", conf, re.S) if "3142" in b]
-assert len(blk) == 1, blk
-b = blk[0]
-assert "listen 192.0.2.10:3142;" in b and "proxy_pass 127.0.0.1:3142;" in b, b
-assert "allow 192.0.2.0/24;" in b and "allow 198.51.100.0/24;" in b and "deny all;" in b, b
-assert b.index("allow") < b.index("deny all"), b
+pats = [re.compile(p) for p in re.findall(r"^\s*~(\S+) \$ssl_preread_server_name;$", conf, re.M)]
+ok = lambda h: any(p.match(h) for p in pats)
+for h in ("iot-fleet-data-111122223333.s3.amazonaws.com", "iot-fleet-data-111122223333.s3.us-east-1.amazonaws.com",
+          "iot-fleet-artifacts-111122223333.s3-us-east-1.amazonaws.com", "aws-gg-artifacts-example.s3.us-east-1.amazonaws.com",
+          "second.bucket.s3.amazonaws.com", "abc123-ats.iot.us-east-1.amazonaws.com", "logs.us-east-1.amazonaws.com"):
+    assert ok(h), h
+for h in ("s3.us-east-1.amazonaws.com", "s3.amazonaws.com", "evil-bucket.s3.amazonaws.com",
+          "iot-fleet-data-111122223333.s3.amazonaws.com.evil.example", "x.iot-fleet-data-111122223333.s3.amazonaws.com",
+          "snapshot.ubuntu.com", "archive.ubuntu.com", "secondxbucket.s3.amazonaws.com"):
+    assert not ok(h), h
+assert "$iot_fleet_upstream" in conf.split("log_format", 1)[1].split("\n", 1)[0], "SNI log lacks the upstream"
 EOF
-  grep -qx 'systemctl restart apt-cacher-ng.service' "$FLEET_SYSRUN_LOG"
-  # the device baseline points apt at the same port
-  assert_contains "$(bash "$REPO/edge/host-prep.sh" show-file iot-firewall-refresh)" 'Acquire::http::Proxy "http://%s:3142"'
-  assert_contains "$(bash "$REPO/edge/host-prep.sh" show-file firewall.nft)" '@station4 tcp dport { 443, 3142,'
+  sed -i 's/^DEVICE_EXTRA_BUCKETS=.*/DEVICE_EXTRA_BUCKETS=Bad_Bucket/' "$env"
+  run_fail "$REPO/mgt-station/install.sh" --env "$env"
+  assert_contains "$OUT" "DEVICE_EXTRA_BUCKETS"
+}
+
+# devices: the station by IP only; no apt cache, no network package sources
+test_devices_reach_only_the_station_by_ip() {
+  station_env
+  run_ok "$REPO/mgt-station/install.sh" --env "$SENV"
+  assert_eq "$(grep '^STATION_HOST=' "$(sf /etc/iot-fleet/public/station.conf)")" "STATION_HOST=192.0.2.10"
+  assert_no_file "$(sf /etc/apt-cacher-ng/zz-iot-fleet.conf)"
+  ! grep -q apt-cacher "$FLEET_SYSRUN_LOG" || fail "apt-cacher-ng still managed"
+  local r; r="$(bash "$REPO/edge/host-prep.sh" show-file iot-firewall-refresh)"
+  ! grep -q 'getent\|leases\|3142\|Proxy' <<<"$r" || fail "firewall refresh still resolves names or sets an apt proxy"
+  assert_not_contains "$(bash "$REPO/edge/host-prep.sh" show-file firewall.nft)" '3142'
+  assert_not_contains "$(bash "$REPO/edge/host-prep.sh" show-file firewall.nft)" 'firstboot_dns'
 }
 
 test_reinstall_keeps_ca_keys_and_tokens() {

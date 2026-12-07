@@ -102,18 +102,20 @@ class AgentTest(unittest.TestCase):
     def test_check_reports_state(self):
         os.makedirs(f"{self.t}/root/var/lib/iot-fleet-device", exist_ok=True)
         open(f"{self.t}/root/var/lib/iot-fleet-device/host-update.state", "w").write(
-            "RELEASE=b3\nSNAPSHOT=20261201T000000Z\nRESULT=ok\nNUCLEUS_STAGED=none\n")
+            "RELEASE=b3\nPACKAGES_TO=" + "c" * 64 + "\nRESULT=ok\nNUCLEUS_STAGED=none\n")
         os.makedirs(f"{self.t}/root/var/run", exist_ok=True)
         open(f"{self.t}/root/var/run/reboot-required", "w").write("*** System restart required ***\n")
         self.sys.results["edge-host-prep check"] = (1, "package iw not installed\n", "")
         self.sys.results["sha256sum"] = (0, "a" * 64 + "  /usr/local/sbin/edge-host-prep\n", "")
+        self.sys.results["edge-host-prep package-state"] = (0, "b" * 64 + "\n", "")
         self.job("iotfleet-check-1", {"action": "check"})
         (u,) = self.updates("iotfleet-check-1")
         d = u["statusDetails"]
         self.assertEqual(u["status"], "SUCCEEDED")
         self.assertEqual(d["drift"], "package iw not installed")
         self.assertEqual(d["host_prep_sha256"], "a" * 64)
-        self.assertEqual((d["host_update_release"], d["host_update_snapshot"], d["reboot_required"]), ("b3", "20261201T000000Z", "yes"))
+        self.assertEqual((d["host_update_release"], d["host_update_packages_to"], d["reboot_required"]), ("b3", "c" * 64, "yes"))
+        self.assertEqual(d["packages_sha256"], "b" * 64)          # the live state, from edge-host-prep package-state
         self.assertEqual((d["os"], d["arch"], d["boot_id"]), ("ubuntu:24.04", "aarch64", "boot-1"))
         self.assertTrue(all(isinstance(v, str) and len(v) <= 1000 for v in d.values()))
 

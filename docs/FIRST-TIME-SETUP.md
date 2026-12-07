@@ -211,8 +211,9 @@ The station CA and the Roles Anywhere CA are two separate CAs, both on the manag
 
 **Network**
 
-- **The management station is each device's only peer.** The device drops all inbound traffic and sends traffic only to the management station, on TCP 443/3142/8443/8883/8884 and UDP 53/123 (3142 is the apt cache for the device's normal Ubuntu sources; host updates fetch from Ubuntu's snapshot service through the 443 pass-through). The one exception is described in [DEVICE-SETUP.md](DEVICE-SETUP.md#network-at-first-boot).
-- **The management station's DNS answers only AWS names and its own.** Its TLS pass-through accepts only the device networks and the allow-listed AWS hostnames.
+- **The management station is each device's only peer.** The device drops all inbound traffic and sends traffic only to the management station, by IP, on TCP 443/8443/8883/8884 and UDP 53/123, from its first boot ([DEVICE-SETUP.md](DEVICE-SETUP.md#network-at-first-boot)).
+- **Devices never start an update or fetch a package.** They have no package sources, and Ubuntu's update timers are masked. Every package change is a change set built on the workstation and pushed in the HostUpdate component through Greengrass ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#package-change-sets)).
+- **The management station's DNS answers only AWS names.** Its TLS pass-through accepts only the device networks and the allow-listed AWS hostnames, with S3 limited to the fleet's two buckets and the AWS-owned Greengrass artifact buckets you list in `DEVICE_EXTRA_BUCKETS`. Every name a device asks for is logged in `/var/log/nginx/iot-fleet-stream.log`; refused ones show the upstream `invalid.invalid`.
 - **The pass-through never decrypts.** It forwards the encrypted connection unchanged, so the management station can route AWS traffic and log the hostnames, but cannot read or forge it.
 
 **Accounts**
@@ -435,14 +436,14 @@ Do these steps in order. Each one says which machine it runs on: the **workstati
 
 - **Host:** a dedicated Ubuntu 24.04 (or Debian 13) server or VM, either an EC2 instance or an on-premises VM. A fresh install is best: `install.sh` sets it up from scratch.
 - **Network:**
-  - outbound HTTPS to AWS, and outbound HTTP to `archive.ubuntu.com`, `security.ubuntu.com` and `ports.ubuntu.com` (the devices' apt cache)
-  - reachable by the edge devices, at first boot and afterwards, on TCP 443, 3142, 8443, 8883 and 8884 and UDP 53 and 123. Restrict these to the device networks (`EDGE_NETWORKS`) in your firewall or security group
+  - outbound HTTPS to AWS
+  - reachable by the edge devices, at first boot and afterwards, on TCP 443, 8443, 8883 and 8884 and UDP 53 and 123. Restrict these to the device networks (`EDGE_NETWORKS`) in your firewall or security group
   - reachable from the workstation by SSH
 - **Software `install.sh` installs from the repository** (all prebuilt, nothing compiled here):
   - AWS IoT [`localproxy`](https://github.com/aws-samples/aws-iot-securetunneling-localproxy) in `/usr/local/bin`, installed automatically by `install.sh` from `mgt-station/bin/localproxy` in the repository (prebuilt for Ubuntu 24.04 x86-64)
   - for an on-premises VM only: [`aws_signing_helper`](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html) in `/usr/local/bin`, installed automatically by `install.sh` from `mgt-station/bin/aws_signing_helper` in the repository (prebuilt for Ubuntu 24.04 x86-64)
-- **Software `install.sh` installs for you:** AWS CLI v2 (the official installer, if `aws` is missing), mosquitto, nginx (stream module), dnsmasq, chrony, apt-cacher-ng and python3-paho-mqtt.
-- **Package updates for the devices:** devices reach no archive directly. `apt-cacher-ng` on the management station listens on localhost and fetches only from the three Ubuntu archives above; nginx publishes it on `STATION_EDGE_IP:3142` to the device networks only. apt on each device still verifies Ubuntu's signatures, so the cache can serve packages but not alter them.
+- **Software `install.sh` installs for you:** AWS CLI v2 (the official installer, if `aws` is missing), mosquitto, nginx (stream module), dnsmasq, chrony and python3-paho-mqtt.
+- **Package updates for the devices:** the station serves none. Devices reach no package archive, directly or through the station; their packages change only through HostUpdate change sets.
 
 ### S1. Prepare the host and SSH access (management station host, then workstation)
 
@@ -470,8 +471,9 @@ Keep this file in the checkout: it is the master copy. `install.sh` copies it to
 | Setting | Value | Where to get it |
 |---|---|---|
 | `AWS_REGION`, `ACCOUNT_ID`, `DATA_BUCKET`, `ART_BUCKET`, `TES_ROLE`, `TES_ALIAS`, `DEVICE_POLICY` | the same values as in `workstation/env.sh` | `workstation/env.sh` on the administrator's workstation (written by step 3). Copy those lines; do not copy `workstation/env.sh` itself, which also holds your SSO profile |
-| `STATION_HOST` | how the devices will reach the management station: its IP address (preferred) or DNS name | your network. An IP avoids a brief DNS lookup on a device's first boot (see [Network at first boot](DEVICE-SETUP.md#network-at-first-boot)) |
-| `STATION_EDGE_IP` | the management station's own address on the edge device network. DNS, NTP, the TLS pass-through and the apt cache listen here | your network (`ip addr` on the management station) |
+| `STATION_HOST` | the management station's own name (or IP), used in its certificates and by administrators. Devices do not use it | your network |
+| `STATION_EDGE_IP` | the management station's own address on the edge device network. Devices reach the station only by this IP (it is built into the image); DNS, NTP, enrollment and the TLS pass-through listen here | your network (`ip addr` on the management station) |
+| `DEVICE_EXTRA_BUCKETS` (optional) | AWS-owned S3 buckets Greengrass downloads AWS-provided component artifacts from, comma-separated. Leave unset at first; the lab shows the names ([TESTING.md](TESTING.md)) | the SNI log after the first Base deployment |
 | `EDGE_NETWORKS` | the networks the edge devices connect from, as comma-separated CIDRs, never `0.0.0.0/0` | your network |
 | `STATION_ENROLL_PORT` | `8884`, unless you have a reason to change it | leave as is |
 | `CRED_MODE` | `ec2` if the management station is an EC2 instance, `rolesanywhere` if it is an on-premises VM | where it runs; it must match the step 8 form you use |

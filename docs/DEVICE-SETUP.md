@@ -73,11 +73,16 @@ workstation/image.sh bundle --platform nuc --station <you>@<management-station> 
 workstation/image/build-image.sh --platform rpi --bundle edge-image-bundle-rpi.tar --prepare-only   # checks every input, no root
 sudo workstation/image/build-image.sh --platform rpi --bundle edge-image-bundle-rpi.tar
 sudo workstation/image/build-image.sh --platform nuc --bundle edge-image-bundle-nuc.tar
+
+# record each image's package state, for HostUpdate change sets; commit it
+workstation/hostupdate.sh states add arm64 build/image/edge-rpi-<date>-<baseline>.dpkg-status
+workstation/hostupdate.sh states add amd64 build/image/edge-nuc-<date>-<baseline>.dpkg-status
+git add mgt-station/services/base/components/com.ne2z.platform.HostUpdate/states && git commit -m "Record image package states"
 ```
 
 - **What it does:** checks the base image against `base-images.lock` and the bundle against its `SHA256SUMS`; copies the base image to a raw image and grows it to 8 GB (`--size`); loop-mounts it; runs `host-prep.sh apply --image --platform <p>` in a chroot (the arm64 Pi image runs through `qemu-user-static` on an x86_64 workstation); removes SSH host keys, the machine-id, apt lists and logs; writes `/etc/iot-fleet/image-release`; and compresses the result to `build/image/edge-<platform>-<date>-<baseline>.img.xz`.
-- **Records:** `build/image/<image>.manifest` lists the base image and its sha256, the `host-prep.sh` SHA-256 and version, the Greengrass version, the bundle's files and checksum, the station key fingerprint and the image's sha256. `iotctl device check <thing>` later reports which baseline each device runs.
-- **Packages** come from the live Ubuntu archives at build time, so two builds of the same commit can differ in package versions; the manifest records the inputs, and once enrolled, the Base release's HostUpdate component upgrades each device to the release's pinned Ubuntu snapshot.
+- **Records:** `build/image/<image>.manifest` lists the base image and its sha256, the `host-prep.sh` SHA-256 and version, the Greengrass version, the bundle's files and checksum, the station key fingerprint, the image's package state (`PACKAGES_SHA256`) and the image's sha256. `build/image/<image>.dpkg-status` is the image's dpkg database: record it with `hostupdate.sh states add` so change sets cover devices running this image. `iotctl device check <thing>` later reports which baseline and package state each device has.
+- **Packages** come from the live Ubuntu archives at build time, on the workstation, so two builds of the same commit can differ in package versions; each build's package state is recorded. The finished image has no package sources and its update timers are masked: once enrolled, a device's packages change only through HostUpdate change sets ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#package-change-sets)).
 - `host-prep.sh apply` refuses anything but Ubuntu 24.04. It creates `iot-admin` (the only account), installs the firewall and Greengrass nucleus lite, purges cloud-init, snapd, unattended-upgrades and the WiFi supplicant, limits networking to wired Ethernet, and enables first-boot enrollment. On first boot each device grows its root filesystem to the whole disk (`iot-growfs`).
 
 #### What the image contains
@@ -199,7 +204,7 @@ The device destroys its token once enrolled. It then runs whatever releases are 
 
 ## Network at first boot
 
-After enrollment, a device talks only to the management station, and only over wired Ethernet: WiFi is never associated. The one exception is the very first boot of an image that names the management station by DNS name instead of IP address in `STATION_HOST`: DNS to the DHCP-provided resolvers is allowed just long enough to learn the management station's address, then closed. To avoid even that, use an IP address in `STATION_HOST`.
+From its first boot, a device talks only to the management station, and only over wired Ethernet: WiFi is never associated. The image names the station by its IP address (`STATION_EDGE_IP`, published by the station as `STATION_HOST` in `station.conf`), so the device never sends a DNS query to any server but the station's; `bundle` refuses a `station.conf` that names the station otherwise. The only other traffic is DHCP and IPv6 neighbor discovery on the local link, which bring the network up.
 
 ## Troubleshooting
 

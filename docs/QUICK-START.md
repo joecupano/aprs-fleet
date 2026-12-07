@@ -10,7 +10,7 @@ The steps alone, for readers who already know AWS Organizations, IAM Identity Ce
 ## Before you start
 
 - **Workstation:** Ubuntu 24.04 (WSL2 works), a browser, and SSH access to the management station.
-- **Management station:** a fresh, dedicated Ubuntu Server 24.04 host with outbound HTTPS to AWS. Edge devices must reach it on TCP 443, 3142, 8443, 8883 and 8884 and UDP 53 and 123. Allow these only from the device networks. It also needs outbound HTTP to the Ubuntu archives (the devices' apt cache).
+- **Management station:** a fresh, dedicated Ubuntu Server 24.04 host with outbound HTTPS to AWS. Edge devices must reach it on TCP 443, 8443, 8883 and 8884 and UDP 53 and 123. Allow these only from the device networks.
 - **AWS console, before anything else**, in the account that becomes the Organization's management account ([Step 2 prerequisites](FIRST-TIME-SETUP.md#step-2-workstation2_configure_credentialssh-then-workstation2_configure_credentialssh---org)):
   1. Root user: MFA on, no access keys.
   2. An AWS Organization (all features) with two new member accounts: the **fleet account** (for example `aprs-fleet`) and the **TEAM account** (for example `aprs-team`). Root MFA on each.
@@ -101,8 +101,8 @@ Edit it and replace every placeholder:
 | Setting | Value |
 |---|---|
 | `AWS_REGION`, `ACCOUNT_ID`, `DATA_BUCKET`, `ART_BUCKET`, `TES_ROLE`, `TES_ALIAS`, `DEVICE_POLICY` | copy these values from `workstation/env.sh` on the workstation (not the whole file) |
-| `STATION_HOST` | the address the devices use to reach the management station; an IP address is best |
-| `STATION_EDGE_IP` | the management station's own IP address on the edge device network |
+| `STATION_HOST` | the management station's own name (or IP); devices do not use it |
+| `STATION_EDGE_IP` | the management station's own IP address on the edge device network; devices reach the station only by this IP |
 | `EDGE_NETWORKS` | the edge device networks as comma-separated CIDRs; never `0.0.0.0/0` |
 | `STATION_ENROLL_PORT` | `8884` |
 | `CRED_MODE` | `ec2` or `rolesanywhere` |
@@ -186,7 +186,19 @@ sudo workstation/image/build-image.sh --platform rpi --bundle edge-image-bundle-
 sudo workstation/image/build-image.sh --platform nuc --bundle edge-image-bundle-nuc.tar
 ```
 
-The images are written to `build/image/edge-<platform>-<date>-<baseline>.img.xz`, each with a manifest.
+The images are written to `build/image/edge-<platform>-<date>-<baseline>.img.xz`, each with a manifest and its package state (`.dpkg-status`).
+
+### I4. HostUpdate artifacts (packages reach devices only this way)
+
+```bash
+workstation/hostupdate.sh states add arm64 build/image/edge-rpi-<date>-<baseline>.dpkg-status
+workstation/hostupdate.sh states add amd64 build/image/edge-nuc-<date>-<baseline>.dpkg-status
+workstation/image.sh hostupdate-artifact                         # nucleus lite, from the Greengrass pin
+workstation/hostupdate.sh build --snapshot <YYYYMMDDTHHMMSSZ>    # first change set: updates since the images were built
+git add mgt-station/services/base/components/com.ne2z.platform.HostUpdate && git commit -m "HostUpdate artifacts"
+```
+
+Then update the management station's checkout and re-run `install.sh` ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#update-the-management-stations-code)).
 
 ## Done
 

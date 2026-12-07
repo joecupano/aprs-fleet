@@ -90,7 +90,7 @@ test_station_publishes_only_public_identity() {
   for f in "$PUB"/*; do assert_eq "$(stat -c %a "$f")" 644 "($f)"; done
   cmp -s "$PUB/station-ca.pem" "$T/sroot/etc/iot-fleet/station-ca.pem" || fail "published CA differs"
   cmp -s "$PUB/station-key.pub" "$T/sroot/var/lib/iot-fleet/ssh/id_ed25519.pub" || fail "published key differs"
-  grep -qx 'STATION_HOST=iot-mgmt.example.net' "$PUB/station.conf"
+  grep -qx 'STATION_HOST=192.0.2.10' "$PUB/station.conf"   # the edge IP: devices never use DNS for the station
   assert_eq "$(cat "$PUB/host-prep.sha256")" "$(cd "$REPO/edge" && sha256sum host-prep.sh)"
   ! grep -rq "PRIVATE KEY" "$PUB" || fail "private key published"
 }
@@ -212,6 +212,8 @@ fake_rootfs() {   # an Ubuntu 24.04 root, as the base image would provide
   printf 'root:x:0:0::/root:/bin/bash\nggc_user:x:998:998::/nonexistent:/usr/sbin/nologin\n' > "$R/etc/passwd"
   echo key > "$R/etc/ssh/ssh_host_ed25519_key"; echo id > "$R/etc/machine-id"; echo log > "$R/var/log/syslog"
   echo list > "$R/var/lib/apt/lists/x"; ln -s ../run/systemd/resolve/stub-resolv.conf "$R/etc/resolv.conf"
+  mkdir -p "$R/var/lib/dpkg"
+  printf 'Package: base-files\nStatus: install ok installed\nVersion: 13ubuntu10\nArchitecture: all\nMaintainer: t <t@t>\nDescription: t\n' > "$R/var/lib/dpkg/status"
   cat > "$T/chroot" <<'EOF'
 #!/bin/bash
 # stand-in for chroot: run the image's apply script against the directory, system actions logged
@@ -257,6 +259,10 @@ test_build_applies_baseline_into_root_and_strips_identity() {
     assert_eq "$(stat -c %s "$R/var/log/syslog")" 0
     assert_no_file "$R/var/lib/apt/lists/x"
     assert_no_file "$R/root/iot-build"; assert_no_file "$R/usr/sbin/policy-rc.d"
+    # the image's package state, for HostUpdate change sets
+    local m; m="$(ls "$FLEET_STATE_DIR"/build/image/edge-$p-*.manifest)"
+    cmp -s "${m%.manifest}.dpkg-status" "$R/var/lib/dpkg/status" || fail "image package state not recorded"
+    grep -qx "PACKAGES_SHA256=$(printf 'base-files=13ubuntu10\n' | sha256sum | cut -c1-64)" "$m"
     [ ! -L "$R/etc/resolv.conf" ] && ! grep -q nameserver "$R/etc/resolv.conf" || fail "workstation resolver left in the image"
     ! grep -rq "PRIVATE KEY" "$R" || fail "private key material in the image"
     rm -rf "$FLEET_STATE_DIR/build" "$FLEET_STATE_DIR/image" "$T/pub" "$T/sroot"
@@ -277,17 +283,14 @@ test_build_refuses_non_ubuntu_root_and_needs_root_for_images() {
   run_fail "$BI" --platform rpi --bundle "$T/b-rpi.tar" --size 2G --prepare-only; assert_contains "$OUT" "4G..64G"
 }
 
-# HostUpdate: the workstation builds nucleus-<arch>.zip from the image pin, and the
-# component's apply script on the device accepts exactly that (test mode: system
-# commands are logged, not run).
+# HostUpdate: the workstation builds nucleus-<arch>.zip from the image pin
+# (change sets and the device side: tests/test_hostupdate.sh).
 hostupdate_env() {
   img_env; pinned
   cp -r "$REPO/mgt-station/services" "$T/svc"; export FLEET_SERVICES_DIR="$T/svc"
   HU="$T/svc/base/components/com.ne2z.platform.HostUpdate"
   export FLEET_SKIP_SYSTEM=1 FLEET_SYSRUN_LOG="$T/sysrun.log" FLEET_DEVICE_STATE="$T/dev" FLEET_REBOOT_FLAG="$T/reboot-required"
 }
-apply_hu() { run_ok bash "$HU/apply-host-update.sh" "$HU" "$HU/nucleus-$1.zip" "$2" "$3"; }
-hu_state() { sed -n "s/^$1=//p" "$T/dev/host-update.state"; }
 
 test_hostupdate_artifact_is_deterministic_and_single_arch() {
   hostupdate_env
@@ -303,59 +306,8 @@ test_hostupdate_artifact_is_deterministic_and_single_arch() {
   local s1; s1="$(sha256sum "$HU/nucleus-x86_64.zip")"
   run_ok "$W" hostupdate-artifact
   assert_eq "$(sha256sum "$HU/nucleus-x86_64.zip")" "$s1"
-  # the recipe now passes the publish check
-  run_ok python3 -I "$REPO/mgt-station/lib/fleetlib.py" check-recipe --dir "$HU" --component com.ne2z.platform.HostUpdate --version 1.0.0
 }
 
-test_apply_host_update_baseline_snapshot_and_staged_nucleus() {
-  hostupdate_env
-  run_ok "$W" hostupdate-artifact
-  FLEET_FAKE_NUCLEUS_VERSION=2.1.0 apply_hu aarch64 20261201T000000Z b1
-  grep -qx "bash $HU/host-prep.sh apply" "$T/sysrun.log"
-  grep -q "^apt-get .*Dir::State::Lists=$T/dev/apt-snapshot-lists .*Acquire::https::Proxy=DIRECT .* -q update$" "$T/sysrun.log"
-  grep -q '^apt-get .* upgrade --with-new-pkgs$' "$T/sysrun.log"
-  ! grep -v '^apt-get\|^bash ' "$T/sysrun.log" | grep -q . || fail "unexpected system command: $(cat "$T/sysrun.log")"
-  assert_eq "$(hu_state RESULT) $(hu_state RELEASE) $(hu_state SNAPSHOT)" "ok b1 20261201T000000Z"
-  assert_eq "$(hu_state HOST_PREP_SHA256)" "$(sha256sum "$REPO/edge/host-prep.sh" | cut -c1-64)"
-  # installed 2.1.0, zip pins 2.2.0: staged for the next boot, reboot required
-  assert_eq "$(hu_state NUCLEUS_STAGED) $(hu_state REBOOT_REQUIRED)" "2.2.0 yes"
-  grep -qx 'GREENGRASS_LITE_VERSION=2.2.0' "$T/dev/nucleus/staged/artifacts.lock"
-  assert_file "$T/dev/nucleus/staged/$(deb arm64)"; assert_file "$T/dev/nucleus/staged/AmazonRootCA1.pem"
-  # Greengrass runs it again at every start: same release, nothing redone
-  : > "$T/sysrun.log"
-  apply_hu aarch64 20261201T000000Z b1
-  assert_contains "$OUT" "already applied"
-  [ ! -s "$T/sysrun.log" ] || fail "re-applied the same release"
-  # a new snapshot with the nucleus already current: nothing staged
-  FLEET_FAKE_NUCLEUS_VERSION=2.2.0 apply_hu aarch64 20261215T000000Z b2
-  assert_eq "$(hu_state NUCLEUS_STAGED) $(hu_state REBOOT_REQUIRED)" "none no"
-  assert_no_file "$T/dev/nucleus/staged"
-}
-
-test_apply_host_update_refuses_bad_inputs() {
-  hostupdate_env
-  run_ok "$W" hostupdate-artifact
-  run_fail bash "$HU/apply-host-update.sh" "$HU" "$HU/nucleus-aarch64.zip" "" b1
-  assert_contains "$OUT" "set CONFIG_SNAPSHOT in the Base release"
-  assert_eq "$(hu_state RESULT)" failed
-  run_fail bash "$HU/apply-host-update.sh" "$HU" "$HU/nucleus-aarch64.zip" '20261201T000000Z;reboot' b1
-  run_fail bash "$HU/apply-host-update.sh" "$HU" "$HU/nucleus-aarch64.zip" 20261201T000000Z 'B1 x'
-  # a zip with anything else in it, or a .deb that does not match its lock
-  python3 -I - "$HU/nucleus-aarch64.zip" "$T/evil.zip" "$T/swapped.zip" <<'PY'
-import sys, zipfile
-src = zipfile.ZipFile(sys.argv[1])
-with zipfile.ZipFile(sys.argv[2], "w") as z:
-    for n in src.namelist(): z.writestr(n, src.read(n))
-    z.writestr("../../etc/cron.d/x", "* * * * * root id\n")
-with zipfile.ZipFile(sys.argv[3], "w") as z:
-    for n in src.namelist(): z.writestr(n, b"not the pinned package" if n.endswith(".deb") else src.read(n))
-PY
-  run_fail bash "$HU/apply-host-update.sh" "$HU" "$T/evil.zip" 20261201T000000Z b1
-  assert_contains "$OUT" "nucleus zip rejected"
-  run_fail bash "$HU/apply-host-update.sh" "$HU" "$T/swapped.zip" 20261201T000000Z b1
-  assert_contains "$OUT" "sha256 mismatch"
-  [ ! -s "$T/sysrun.log" ] || fail "changed the host before validating its inputs"
-}
 
 test_image_steps_refuse_to_run_on_the_management_station() {
   img_env; touch "$T/station.env"; export FLEET_STATION_ENV_MARKER="$T/station.env"

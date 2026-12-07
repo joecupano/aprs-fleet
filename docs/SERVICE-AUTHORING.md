@@ -14,7 +14,7 @@ What a component may rely on, on every device:
 
 | Area | Guaranteed |
 |---|---|
-| OS | Ubuntu 24.04 LTS, 64-bit, kept current by Base releases (the HostUpdate component, pinned to an Ubuntu snapshot) |
+| OS | Ubuntu 24.04 LTS, 64-bit, kept current by Base releases (HostUpdate package change sets built on the workstation; devices never fetch packages) |
 | User | components run as `ggc_user`, never root |
 | Libraries and runtimes | glibc and every package Ubuntu marks required or important; `libusb-1.0`, `libudev`, `libdbus`; `python3` with `boto3` and `paho-mqtt`; BlueZ (`bluetoothd`) |
 | Device access | `ggc_user` is in `plugdev` (every USB device), `dialout` (USB serial: `/dev/ttyUSB*`, `/dev/ttyACM*`) and `bluetooth` (the BlueZ D-Bus API) |

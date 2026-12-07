@@ -34,13 +34,13 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
   export FAKE_AWS_LOG="$T/aws.log" FAKE_AWS_STATE="$T/fake"
   mkdir -p "$T/releases/aprs" "$T/releases/base"
   printf 'SERVICE=APRS\nRELEASE=r1\nCOMPONENT=com.ne2z.aprs.Receiver=2.0.0\nCOMPONENT=com.ne2z.aprs.Uploader=2.0.0\nCONFIG_MYCALL=N0CALL-10\n' > "$T/releases/aprs/r1.env"
-  printf 'SERVICE=Base\nRELEASE=r1\nCOMPONENT=aws.greengrass.SecureTunneling=2.0.1\nCOMPONENT=aws.greengrass.SystemLogForwarder=1.0.3\nCOMPONENT=com.ne2z.platform.HostUpdate=1.0.0\nCONFIG_SNAPSHOT=20261201T000000Z\n' > "$T/releases/base/r1.env"
+  printf 'SERVICE=Base\nRELEASE=r1\nCOMPONENT=aws.greengrass.SecureTunneling=2.0.1\nCOMPONENT=aws.greengrass.SystemLogForwarder=1.0.3\nCOMPONENT=com.ne2z.platform.HostUpdate=1.0.0\n' > "$T/releases/base/r1.env"
   for ring in $(python3 -I mgt-station/lib/fleetlib.py rings --services mgt-station/services); do mgt-station/ops/release.sh render "$ring" r1 >/dev/null; done
   mgt-station/ops/policy.sh render --out "$T/policies" >/dev/null 2>&1
   (set -a; . "$REPO/tests/fixtures/env.sh"; python3 -I mgt-station/lib/fleetlib.py render-policy station --out "$T/policies/station.json")
   for f in "$T"/build/*.json "$T"/policies/*.json; do python3 -I -m json.tool "$f" >/dev/null; echo "  valid: $(basename "$f")"; done
   [ ! -s "$T/aws.log" ] || { echo "rendering called AWS"; exit 1; }
-  for k in mosquitto mosquitto-acl nginx dnsmasq chrony sudoers aws-config enrolld-unit renew-unit renew-timer edge-station-conf apt-cacher-ng; do
+  for k in mosquitto mosquitto-acl nginx dnsmasq chrony sudoers aws-config enrolld-unit renew-unit renew-timer edge-station-conf; do
     python3 -I mgt-station/lib/stationlib.py render "$k" --env tests/fixtures/station.env > "$T/station-$k"
     echo "  rendered: station $k"
   done

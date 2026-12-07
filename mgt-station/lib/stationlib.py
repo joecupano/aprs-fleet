@@ -4,17 +4,18 @@
   check-env FILE [--allow-missing-ra]  validate station.env
   render KIND --env FILE         print one config (no system changes):
      mosquitto | mosquitto-acl | nginx | dnsmasq | chrony | sudoers |
-     aws-config | enrolld-unit | renew-unit | renew-timer | edge-station-conf |
-     apt-cacher-ng
+     aws-config | enrolld-unit | renew-unit | renew-timer | edge-station-conf
   check-creds DIR                fail if any AWS config/credentials file under DIR
                                  holds static access keys (short-lived only)
 
 The station is the edge devices' only network peer: their DNS server (answers
 *.amazonaws.com with the station address, nothing else), NTP server,
-enrollment MQTT/TLS broker, a TLS pass-through (SNI allow-list) to the AWS
-endpoints Greengrass needs, and an apt cache for the Ubuntu archives (patching).
-TLS to AWS stays end to end between device and AWS; apt verifies Ubuntu's
-signatures, so neither path lets the station forge content.
+enrollment MQTT/TLS broker, and a TLS pass-through (SNI allow-list) to the
+AWS endpoints Greengrass needs, with S3 limited to the fleet's buckets (and the
+AWS-owned Greengrass artifact buckets in DEVICE_EXTRA_BUCKETS). Devices
+reach nothing else: no Ubuntu archives, no package cache; packages arrive only
+in HostUpdate change sets through Greengrass. TLS to AWS stays end to end
+between device and AWS, so the station cannot read or forge it.
 """
 import argparse
 import ipaddress
@@ -42,12 +43,10 @@ OPTIONAL = {
     "RA_ROLE_ARN": r"^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,64}$",
     "GG_SERVICE": r"^[A-Za-z0-9@._-]{1,64}$",
     "SUDO_NOPASSWD": r"^[01]$",
+    # AWS-owned buckets Greengrass downloads AWS-provided component artifacts
+    # from (found in the lab from refused names in the SNI log), comma-separated
+    "DEVICE_EXTRA_BUCKETS": r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](,[a-z0-9][a-z0-9.-]{1,61}[a-z0-9])*$",
 }
-APT_PORT = 3142
-# Ubuntu 24.04 for amd64 (archive, security) and arm64 (ports)
-APT_ARCHIVES = (("archive", "http://archive.ubuntu.com/ubuntu"),
-                ("security", "http://security.ubuntu.com/ubuntu"),
-                ("ports", "http://ports.ubuntu.com/ubuntu-ports"))
 STATE = "/var/lib/iot-fleet"
 FLEET = "/opt/iot-fleet"
 
@@ -107,18 +106,26 @@ def networks(env):
     return [str(ipaddress.ip_network(c.strip(), strict=False)) for c in env["EDGE_NETWORKS"].split(",") if c.strip()]
 
 
-def sni_allowlist(region):
-    r = re.escape(region)
+def device_buckets(env):
+    extra = [b for b in env.get("DEVICE_EXTRA_BUCKETS", "").split(",") if b]
+    return [env["DATA_BUCKET"], env["ART_BUCKET"]] + extra
+
+
+def sni_allowlist(env):
+    r = re.escape(env["AWS_REGION"])
+    s3 = []
+    for b in device_buckets(env):
+        # virtual-hosted names only: a path-style host (s3.<region>.amazonaws.com)
+        # hides the bucket from SNI, so it is refused
+        s3.append(rf"^{re.escape(b)}\.s3[.-]{r}\.amazonaws\.com$")
+        s3.append(rf"^{re.escape(b)}\.s3\.amazonaws\.com$")
     return [
         rf"^[a-z0-9]+-ats\.iot\.{r}\.amazonaws\.com$",           # IoT Core MQTT (data endpoint)
         rf"^[a-z0-9]+\.credentials\.iot\.{r}\.amazonaws\.com$",  # credentials provider (TES)
         rf"^greengrass-ats\.iot\.{r}\.amazonaws\.com$",          # Greengrass data plane
         rf"^data\.tunneling\.iot\.{r}\.amazonaws\.com$",         # secure tunneling (device side)
         rf"^logs\.{r}\.amazonaws\.com$",                         # CloudWatch Logs
-        rf"^([a-z0-9.-]+\.)?s3[.-]{r}\.amazonaws\.com$",         # S3 (uploads, artifacts)
-        r"^[a-z0-9.-]+\.s3\.amazonaws\.com$",                    # S3 global virtual-host names
-        r"^snapshot\.ubuntu\.com$",                             # Ubuntu snapshots (HostUpdate packages)
-    ]
+    ] + s3                                                       # S3: the fleet's buckets only
 
 
 def render(kind, env):
@@ -156,7 +163,7 @@ topic write iotfleet/enroll/+/response
 """
     if kind == "nginx":
         allow = "\n".join(f"    allow {n};" for n in networks(env))
-        pats = "\n".join(f"    ~{p} $ssl_preread_server_name;" for p in sni_allowlist(env["AWS_REGION"]))
+        pats = "\n".join(f"    ~{p} $ssl_preread_server_name;" for p in sni_allowlist(env))
         servers = ""
         for p in ("443", "8443", "8883"):
             servers += f"""
@@ -169,23 +176,13 @@ topic write iotfleet/enroll/+/response
     proxy_pass $iot_fleet_upstream:{p};
   }}
 """
-        servers += f"""
-  # apt cache (apt-cacher-ng on localhost) for the edge devices only
-  server {{
-    listen {env['STATION_EDGE_IP']}:{APT_PORT};
-{allow}
-    deny all;
-    proxy_connect_timeout 10s;
-    proxy_pass 127.0.0.1:{APT_PORT};
-  }}
-"""
         return f"""# Managed by iot-fleet station install. TLS pass-through (no decryption) from
-# the edge devices to the allow-listed AWS endpoints and the Ubuntu snapshot
-# service, and their apt cache;
-# everything else is refused.
+# the edge devices to the allow-listed AWS endpoints; everything else is
+# refused. The log shows every name a device asked for; refused ones have the
+# upstream invalid.invalid.
 stream {{
   resolver 127.0.0.53 valid=60s ipv6=off;
-  log_format iotfleet '$remote_addr $ssl_preread_server_name $server_port $status $bytes_sent $bytes_received $session_time';
+  log_format iotfleet '$remote_addr $ssl_preread_server_name $iot_fleet_upstream $server_port $status $bytes_sent $bytes_received $session_time';
   access_log /var/log/nginx/iot-fleet-stream.log iotfleet;
   map $ssl_preread_server_name $iot_fleet_upstream {{
 {pats}
@@ -199,26 +196,9 @@ listen-address={env['STATION_EDGE_IP']}
 bind-interfaces
 no-resolv
 no-hosts
-# AWS names and the Ubuntu snapshot service (HostUpdate) resolve to the
-# station's TLS pass-through; nothing else resolves.
+# AWS names resolve to the station's TLS pass-through (which allows only
+# listed names); nothing else resolves.
 address=/amazonaws.com/{env['STATION_EDGE_IP']}
-address=/snapshot.ubuntu.com/{env['STATION_EDGE_IP']}
-address=/{env['STATION_HOST']}/{env['STATION_EDGE_IP']}
-"""
-    if kind == "apt-cacher-ng":
-        remaps = "\n".join(f"Remap-iot{n}: {u} ; {u}" for n, u in APT_ARCHIVES)
-        return f"""# Managed by iot-fleet station install. apt cache for the edge devices.
-# Devices reach it through nginx on STATION_EDGE_IP:{APT_PORT} (device networks only).
-# Only the Ubuntu archives below are fetched; apt on the devices verifies
-# Ubuntu's signatures, so the cache cannot alter packages.
-BindAddress: 127.0.0.1
-Port: {APT_PORT}
-{remaps}
-# refuse any URL outside the archives above, and never tunnel (CONNECT)
-ForceManaged: 1
-PassThroughPattern: ^$
-ReportPage:
-ExThreshold: 4
 """
     if kind == "chrony":
         return "# Managed by iot-fleet station install: NTP for the edge devices\n" + "".join(f"allow {n}\n" for n in networks(env))
@@ -294,8 +274,9 @@ Persistent=true
 WantedBy=timers.target
 """
     if kind == "edge-station-conf":
-        lines = ["# Baked into the edge image: how to reach the management station",
-                 f"STATION_HOST={env['STATION_HOST']}", f"STATION_ENROLL_PORT={port}"]
+        # by IP: devices never ask any DNS server but the station's
+        lines = ["# Baked into the edge image: how to reach the management station (by IP)",
+                 f"STATION_HOST={env['STATION_EDGE_IP']}", f"STATION_ENROLL_PORT={port}"]
         if env.get("GG_SERVICE"):
             lines.append(f"GG_SERVICE={env['GG_SERVICE']}")
         return "\n".join(lines) + "\n"

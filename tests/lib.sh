@@ -61,7 +61,7 @@ COMPONENT=com.ne2z.aprs.Uploader=$3
 ${4:+CONFIG_MYCALL=$4}
 EOF
 }
-write_base_manifest() {  # write_base_manifest <rel> <securetunneling> [logforwarder] [hostupdate] [snapshot]
+write_base_manifest() {  # write_base_manifest <rel> <securetunneling> [logforwarder] [hostupdate]
   mkdir -p "$FLEET_STATE_DIR/releases/base"
   cat > "$FLEET_STATE_DIR/releases/base/$1.env" <<EOF
 SERVICE=Base
@@ -69,7 +69,6 @@ RELEASE=$1
 COMPONENT=aws.greengrass.SecureTunneling=$2
 COMPONENT=aws.greengrass.SystemLogForwarder=${3:-1.0.3}
 COMPONENT=com.ne2z.platform.HostUpdate=${4:-1.0.0}
-CONFIG_SNAPSHOT=${5:-20261201T000000Z}
 EOF
 }
 

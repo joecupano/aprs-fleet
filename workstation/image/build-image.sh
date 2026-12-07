@@ -145,6 +145,10 @@ EOF
   if [ -s /run/systemd/resolve/resolv.conf ]; then cp /run/systemd/resolve/resolv.conf "$r/etc/resolv.conf"; else cp /etc/resolv.conf "$r/etc/resolv.conf"; fi
   log "applying host baseline v$HP_VER in the image ($plat)"
   "$CHROOT" "$r" /root/iot-build/apply.sh || die "host-prep.sh apply failed inside the image"
+  # ---- the image's package state: what HostUpdate change sets are built from
+  cp "$r/var/lib/dpkg/status" "$WORK/$IMG_NAME.dpkg-status"
+  echo "PACKAGES_SHA256=$(bash "$B/host-prep.sh" package-state --admindir "$r/var/lib/dpkg" --lock "$B/greengrass/artifacts.lock" --sha 2>/dev/null)" >> "$MANIFEST"
+  log "package state recorded: $WORK/$IMG_NAME.dpkg-status. Record it for change sets: workstation/hostupdate.sh states add $( [ "$plat" = rpi ] && echo arm64 || echo amd64) $WORK/$IMG_NAME.dpkg-status"
   # ---- strip build-time and per-device state
   printf '# Managed by iot-firewall-refresh: the station is the only resolver\n' > "$r/etc/resolv.conf"
   rm -f "$r/usr/sbin/policy-rc.d"

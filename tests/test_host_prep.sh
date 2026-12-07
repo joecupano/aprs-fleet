@@ -22,7 +22,7 @@ EOF
   printf '#!/bin/bash\necho "shutdown $*" >> "$APT_LOG"\n' > "$T/bin/shutdown"
   chmod +x "$T/bin/"*; export PATH="$T/bin:$PATH"
   # station inputs (as found in the image bundle)
-  printf 'STATION_HOST=iot-mgmt.example.net\nSTATION_ENROLL_PORT=8884\n' > "$T/in/station.conf"
+  printf 'STATION_HOST=192.0.2.10\nSTATION_ENROLL_PORT=8884\n' > "$T/in/station.conf"
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$T/in/ca.key" \
     -subj "/CN=station CA" -days 2 -out "$T/in/station-ca.pem" 2>/dev/null
   ssh-keygen -q -t ed25519 -N '' -C 'iot-fleet@station' -f "$T/in/station-key"
@@ -97,9 +97,9 @@ test_apply_builds_single_account_station_only_baseline() {
   local fw; fw="$(f /etc/iot-fleet/firewall.nft)"
   grep -q 'type filter hook input priority filter; policy drop;' "$fw"
   grep -q 'type filter hook output priority filter; policy drop;' "$fw"
-  grep -q 'ip daddr @station4 tcp dport { 443, 3142, 8443, 8883, 8884 } accept' "$fw"
+  grep -q 'ip daddr @station4 tcp dport { 443, 8443, 8883, 8884 } accept' "$fw"
   grep -q 'ip daddr @station4 udp dport { 53, 123 } accept' "$fw"
-  ! grep -E 'accept' "$fw" | grep -vE '@station|@firstboot_dns4|lo"|established|dport 67|dport 68|icmp' | grep -q . || fail "unexpected accept rule"
+  ! grep -E 'accept' "$fw" | grep -vE '@station|lo"|established|dport 67|dport 68|icmp' | grep -q . || fail "unexpected accept rule"
   # network: wired only, DNS never from DHCP, resolv.conf a plain file (no resolved stub)
   local np; np="$(f /etc/netplan/90-iot-fleet.yaml)"
   assert_eq "$(stat -c %a "$np")" 600
@@ -121,7 +121,7 @@ test_apply_builds_single_account_station_only_baseline() {
   assert_eq "$(cat "$(f /etc/iot-fleet/platform)")" rpi
   # station identity, pinned Greengrass nucleus lite, first boot pending
   cmp -s "$(f /etc/iot-fleet/station-ca.pem)" "$T/in/station-ca.pem"
-  grep -qx 'STATION_HOST=iot-mgmt.example.net' "$(f /etc/iot-fleet/station.conf)"
+  grep -qx 'STATION_HOST=192.0.2.10' "$(f /etc/iot-fleet/station.conf)"
   cmp -s "$(f /etc/greengrass/AmazonRootCA1.pem)" "$T/in/greengrass/AmazonRootCA1.pem"
   grep -qx "apt-get install -y -q --allow-downgrades $T/in/greengrass/aws-greengrass-lite_2.2.0_arm64.deb" "$FLEET_SYSRUN_LOG"
   grep -qx 'systemctl enable iot-firstboot.service' "$FLEET_SYSRUN_LOG"
@@ -254,6 +254,43 @@ test_check_flags_network_drift() {
   first_apply
   assert_no_file "$(f /etc/netplan/50-cloud-init.yaml)"
   [ ! -L "$(f /etc/resolv.conf)" ] || fail "resolv.conf still a symlink"
+}
+
+# the device never starts an update and has no network package source: Ubuntu's
+# sources and indexes are removed, periodic apt is off, update timers masked
+test_no_network_package_sources_and_no_self_update() {
+  host_env
+  mkdir -p "$(f /etc/apt/sources.list.d)" "$(f /var/lib/apt/lists/partial)"
+  echo 'Types: deb' > "$(f /etc/apt/sources.list.d/ubuntu.sources)"
+  echo 'deb http://ports.ubuntu.com/ubuntu-ports noble main' > "$(f /etc/apt/sources.list)"
+  echo x > "$(f /var/lib/apt/lists/ports.ubuntu.com_ubuntu-ports_dists_noble_InRelease)"
+  PLATFORM=rpi first_apply --image
+  assert_no_file "$(f /etc/apt/sources.list.d/ubuntu.sources)"
+  assert_no_file "$(f /var/lib/apt/lists/ports.ubuntu.com_ubuntu-ports_dists_noble_InRelease)"
+  ! grep -v '^#' "$(f /etc/apt/sources.list)" | grep -q . || fail "sources.list still lists a source"
+  grep -qx 'APT::Periodic::Enable "0";' "$(f /etc/apt/apt.conf.d/99iot-fleet-offline)"
+  grep -qx 'ENABLED=0' "$(f /etc/default/motd-news)"
+  local u
+  for u in apt-daily.timer apt-daily-upgrade.timer motd-news.timer fwupd-refresh.timer ua-timer.timer esm-cache.service apt-news.service update-notifier-download.timer; do
+    assert_eq "$(readlink "$(f /etc/systemd/system/$u)")" /dev/null "($u masked)"
+  done
+  run_ok bash "$HP" check
+  # drift: a source comes back, or a timer is unmasked
+  echo 'Types: deb' > "$(f /etc/apt/sources.list.d/extra.sources)"
+  rm "$(f /etc/systemd/system/apt-daily.timer)"
+  run_fail bash "$HP" check
+  assert_contains "$OUT" "network package source /etc/apt/sources.list.d/extra.sources"
+  assert_contains "$OUT" "apt-daily.timer not masked"
+}
+
+test_station_must_be_named_by_ip() {
+  host_env
+  printf 'STATION_HOST=iot-mgmt.example.net\nSTATION_ENROLL_PORT=8884\n' > "$T/in/station.conf"
+  run_fail bash "$HP" apply --platform rpi --station-conf "$T/in/station.conf" --station-ca "$T/in/station-ca.pem" \
+    --station-key "$T/in/station-key.pub" --greengrass "$T/in/greengrass"
+  assert_contains "$OUT" "STATION_HOST must be the station's IP address"
+  printf 'STATION_HOST=fd00::10\nSTATION_ENROLL_PORT=8884\n' > "$T/in/station.conf"
+  first_apply
 }
 
 # iot-wifi parses iw output into fixed fields and never prints anything else

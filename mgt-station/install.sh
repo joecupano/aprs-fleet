@@ -19,9 +19,9 @@
 #   /etc/iot-fleet/private   the two CA keys (root only, 0700)
 #   /usr/local/bin/iotctl    what people run: sudo -u iot-fleet .../iotctl
 # Installs AWS CLI v2 if missing. Configures mosquitto (enrollment, MQTT/TLS),
-# nginx stream (TLS pass-through to AWS, and the apt cache, for the edge devices),
-# apt-cacher-ng (Ubuntu archives only), dnsmasq (DNS) and chrony (NTP) for the
-# edge devices, iot-enrolld, and AWS credentials for iot-fleet: EC2 instance profile or
+# nginx stream (TLS pass-through to the allow-listed AWS endpoints), dnsmasq
+# (DNS) and chrony (NTP) for the edge devices; no package cache: devices get
+# packages only in HostUpdate change sets through Greengrass; iot-enrolld, and AWS credentials for iot-fleet: EC2 instance profile or
 # IAM Roles Anywhere. No AWS access keys are stored, ever.
 #
 # Certificates are issued and renewed by renew-certs.sh, here and daily by
@@ -64,7 +64,7 @@ fi
 if [ "$SKIP_SYSTEM" != 1 ]; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -q
-  apt-get install -y -q mosquitto nginx libnginx-mod-stream dnsmasq chrony apt-cacher-ng python3 python3-paho-mqtt openssl openssh-client curl unzip git
+  apt-get install -y -q mosquitto nginx libnginx-mod-stream dnsmasq chrony python3 python3-paho-mqtt openssl openssh-client curl unzip git
   # AWS CLI v2 (the official installer; --update makes re-runs safe)
   if ! command -v aws >/dev/null; then
     case "$(uname -m)" in x86_64|aarch64) ;; *) die "AWS CLI v2 has no Linux installer for $(uname -m)" ;; esac
@@ -182,9 +182,9 @@ own -R "$SVC:$SVC" "$ROOT$STATE"
 render() { slib render "$1" --env "$ROOT$ETC/station.env" > "$2.tmp" && chmod "$3" "$2.tmp" && mv -f "$2.tmp" "$2"; }
 if [ "$nopw" = 1 ] && ! grep -q '^SUDO_NOPASSWD=' "$ROOT$ETC/station.env"; then echo "SUDO_NOPASSWD=1" >> "$ROOT$ETC/station.env"; fi
 install -d -m 0755 "$ROOT/etc/mosquitto/conf.d" "$ROOT/etc/nginx/streams-enabled" "$ROOT/etc/dnsmasq.d" \
-  "$ROOT/etc/chrony/conf.d" "$ROOT/etc/apt-cacher-ng" "$ROOT/etc/sudoers.d" "$ROOT/etc/systemd/system" "$ROOT/usr/local/bin"
+  "$ROOT/etc/chrony/conf.d" "$ROOT/etc/sudoers.d" "$ROOT/etc/systemd/system" "$ROOT/usr/local/bin"
 
-# ---- public identity for Pi images. The station builds no images: the
+# ---- public identity for device images. The station builds no images: the
 # administrator's workstation fetches these (public, read-only) files with
 # workstation/image.sh bundle. Re-published on every run, so a changed key,
 # CA or address shows up here after install.sh.
@@ -202,7 +202,6 @@ render mosquitto-acl "$ROOT$ETC/mqtt/acl" 0644
 render nginx         "$ROOT/etc/nginx/streams-enabled/iot-fleet.conf" 0644
 render dnsmasq       "$ROOT/etc/dnsmasq.d/iot-fleet.conf" 0644
 render chrony        "$ROOT/etc/chrony/conf.d/iot-fleet.conf" 0644
-render apt-cacher-ng "$ROOT/etc/apt-cacher-ng/zz-iot-fleet.conf" 0644
 render enrolld-unit  "$ROOT/etc/systemd/system/iot-enrolld.service" 0644
 render renew-unit    "$ROOT/etc/systemd/system/iot-fleet-renew-certs.service" 0644
 render renew-timer   "$ROOT/etc/systemd/system/iot-fleet-renew-certs.timer" 0644
@@ -227,7 +226,7 @@ slib check-creds "$ROOT$STATE" >/dev/null
 own -R "$SVC:$SVC" "$ROOT$STATE"
 nginx_conf="$ROOT/etc/nginx/nginx.conf"
 if [ -f "$nginx_conf" ] && ! grep -q 'streams-enabled' "$nginx_conf"; then
-  printf '\n# iot-fleet: TLS pass-through and apt cache for the edge devices\ninclude /etc/nginx/streams-enabled/*.conf;\n' >> "$nginx_conf"
+  printf '\n# iot-fleet: TLS pass-through for the edge devices\ninclude /etc/nginx/streams-enabled/*.conf;\n' >> "$nginx_conf"
 fi
 cat > "$ROOT/usr/local/bin/iotctl" <<EOF
 #!/bin/sh
@@ -239,8 +238,7 @@ chmod 0755 "$ROOT/usr/local/bin/iotctl"
 
 # ---- services
 sysrun systemctl daemon-reload
-sysrun systemctl enable --now mosquitto.service dnsmasq.service chrony.service apt-cacher-ng.service iot-enrolld.service
-sysrun systemctl restart apt-cacher-ng.service
+sysrun systemctl enable --now mosquitto.service dnsmasq.service chrony.service iot-enrolld.service
 sysrun systemctl enable --now iot-fleet-renew-certs.timer
 sysrun nginx -t
 sysrun systemctl enable --now nginx.service
