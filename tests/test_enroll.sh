@@ -5,7 +5,7 @@ source "$(dirname "$0")/lib.sh"
 E="$REPO/mgt-station/ops/enroll.sh"
 THING=edge-rpi-0000abcd
 RINGS=(--base Base-Canary --service APRS-Canary); CSV=Base-Canary,APRS-Canary
-PI_OS='{"id": "raspios", "version_id": "12", "arch": "aarch64", "platform": "rpi4"}'
+PI_OS='{"id": "ubuntu", "version_id": "24.04", "arch": "aarch64", "platform": "rpi4"}'
 ARN="arn:aws:iot:us-east-1:111122223333:cert/$(printf 'a%.0s' {1..64})"
 
 # Queue a first-boot request exactly as the Pi would send it (via enrollsvc).

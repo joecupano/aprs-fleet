@@ -1,44 +1,65 @@
 #!/usr/bin/env bash
-# Host baseline for APRS receivers: everything the Pi needs from the OS, in one
-# file (one sha256), so component recipes never run as root.
-# Identical copies: edge/host-prep.sh (built into Pi images by workstation/)
+# Host baseline for edge devices (Raspberry Pi 4/5 and Intel N100 NUC on Ubuntu
+# 24.04 LTS Server): everything a device needs from the OS, in one file (one
+# sha256), so component recipes never run as root. Service-neutral: services
+# arrive as Greengrass components with self-contained artifacts.
+# Identical copies: edge/host-prep.sh (built into images by workstation/)
 # and mgt-station/edge/host-prep.sh (the station's copy, for patching and the
 # image bundle check). tests/test_layout.sh checks they match.
 #
 #   sudo bash host-prep.sh check
 #       NON-MUTATING. One line per difference from the baseline; exit 1 on drift.
-#   sudo bash host-prep.sh apply [--station-conf F --station-ca F --station-key F]
-#                                [--greengrass DIR] [--image]
+#   sudo bash host-prep.sh apply [--platform rpi|nuc] [--station-conf F --station-ca F
+#                                --station-key F] [--greengrass DIR] [--image]
 #       Brings the host to the baseline (idempotent):
+#         os         Ubuntu 24.04 only. cloud-init, snapd, unattended-upgrades,
+#                    wpasupplicant, NetworkManager and ModemManager are purged
+#                    and pinned out; patches come only through iotctl patch
 #         account    iot-admin is the ONLY login account: key-only (password
 #                    locked), key = the management station's iot-fleet key,
 #                    accepted only from localhost (i.e. through a secure tunnel),
 #                    full sudo. Any other human account is locked and expired.
-#         network    nftables: all inbound dropped; outbound only to the station
-#                    (DNS, NTP, enrollment MQTT/TLS, TLS pass-through to AWS).
-#                    The station is the Pi's only DNS and NTP server.
+#         network    wired Ethernet only (DHCP, systemd-networkd); WiFi is never
+#                    associated. nftables: all inbound dropped; outbound only to
+#                    the station (DNS, NTP, enrollment MQTT/TLS, TLS pass-through
+#                    to AWS, apt cache). The station is the only DNS, NTP and apt source.
 #         ssh        sshd on localhost only, key-only, AllowUsers iot-admin
 #         first boot iot-firstboot: key + CSR + SSH host key, enrollment over
-#                    MQTT/TLS with the one-time token from the boot partition
-#         receiver   rtl-sdr direwolf python3-boto3; DVB-T blacklist; ggc_user in
-#                    plugdev; /var/lib/aprs/logs (ggc_user, 0750)
+#                    MQTT/TLS with the one-time token (boot partition, EFI
+#                    partition or a USB stick labelled IOT-TOKEN); iot-growfs
+#                    grows the root filesystem once
+#         hardware   for components (ggc_user): USB devices (plugdev), USB serial
+#                    (dialout), BlueZ (bluetooth), WiFi scan results through
+#                    sudo iot-wifi scan; /var/lib/iot-services (ggc_user, 0750)
+#                    for service data. DVB-T and Bluetooth networking blacklisted
 #         greengrass Greengrass nucleus lite .deb pinned by artifacts.lock (sha256),
 #                    Amazon Root CA 1; not started until enrollment succeeds
+#       --platform is required on the first apply (image build: the chroot cannot
+#       see the target hardware) and recorded in /etc/iot-fleet/platform.
 #       --station-conf/--station-ca/--station-key and --greengrass are required on
-#       the first apply (image build); later applies keep what is installed.
+#       the first apply; later applies keep what is installed.
 #       --image   image-build chroot: no live-system actions
 #   bash host-prep.sh show-file NAME     print an embedded file (tests, review)
 #
-# Applied at image build (default: on a build Pi; optional: workstation/image/pi-gen) and
-# afterwards ONLY through the patch workflow (iotctl patch), canary first.
+# Applied at image build (workstation/image) and afterwards ONLY through the
+# patch workflow (iotctl patch), canary first.
 # Installed copy: /usr/local/sbin/edge-host-prep
 set -euo pipefail
 umask 022
 
-HOST_PREP_VERSION=3
+HOST_PREP_VERSION=4
 ROOT="${FLEET_HOST_ROOT:-}"            # tests: fake filesystem root
 SKIP_SYSTEM="${FLEET_SKIP_SYSTEM:-0}"  # tests: log system commands instead of running them
-PACKAGES=(rtl-sdr direwolf python3-boto3 python3-paho-mqtt openssh-server nftables openssl)
+# The baseline contract for components: these libraries and tools are always present.
+PACKAGES=(python3 python3-boto3 python3-paho-mqtt openssh-server nftables openssl sudo
+          bluez iw wireless-regdb cloud-guest-utils libusb-1.0-0 libudev1)
+PACKAGES_rpi=(linux-firmware-raspi)
+PACKAGES_nuc=(linux-generic linux-firmware intel-microcode)
+# Never on a device: they reconfigure it outside the patch workflow, read
+# user-data from the boot partition, associate WiFi or probe USB serial devices.
+PURGED=(cloud-init snapd unattended-upgrades wpasupplicant network-manager modemmanager)
+GROUPS_GGC=(plugdev dialout bluetooth)
+SERVICE_DATA=/var/lib/iot-services
 MGR=iot-admin
 MGR_HOME=/home/iot-admin
 CONF_DIR=/etc/iot-fleet
@@ -46,6 +67,7 @@ GG_DIR=/etc/greengrass
 SBIN=/usr/local/sbin
 UNITS=/etc/systemd/system
 IMAGE_MODE=0
+PLATFORM=""
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 sysrun()  { if [ "$SKIP_SYSTEM" = 1 ]; then echo "$*" >> "${FLEET_SYSRUN_LOG:-/dev/null}"; else "$@"; fi; }
@@ -56,8 +78,128 @@ user_exists() { grep -q "^$1:" "$(passwd_file)" 2>/dev/null; }
 
 # =================================================================== embedded files
 content_modprobe() {
-  printf '%s\n' "# Managed by edge-host-prep: keep the DVB-T TV driver off the RTL-SDR dongle" \
-    "blacklist dvb_usb_rtl28xxu" "blacklist rtl2832" "blacklist rtl2830"
+  printf '%s\n' "# Managed by edge-host-prep" \
+    "# keep the DVB-T TV driver off RTL-SDR dongles (components open them through libusb)" \
+    "blacklist dvb_usb_rtl28xxu" "blacklist rtl2832" "blacklist rtl2830" \
+    "# no networking over Bluetooth: the station is the only network peer" \
+    "blacklist bnep" "install bnep /bin/false"
+}
+
+content_udev_usb() {
+  printf '%s\n' "# Managed by edge-host-prep: components (ggc_user, group plugdev) open USB devices" \
+    'SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", MODE="0660", GROUP="plugdev"'
+}
+
+content_sudoers_wifi() {
+  printf '%s\n' "# Managed by edge-host-prep: components may read WiFi scan results, nothing else" \
+    "ggc_user ALL=(root) NOPASSWD: $SBIN/iot-wifi scan"
+}
+
+content_apt_pin() {
+  printf '%s\n' "# Managed by edge-host-prep: never (re)installed on a device" \
+    "Package: ${PURGED[*]}" "Pin: version *" "Pin-Priority: -1"
+}
+
+# Wired Ethernet only. WiFi interfaces get no entry, so they are never associated.
+content_netplan() {
+  cat <<'EOF'
+# Managed by edge-host-prep: wired Ethernet only; DNS comes from the station
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    wired:
+      match:
+        name: "e*"
+      dhcp4: true
+      dhcp6: true
+      dhcp4-overrides:
+        use-dns: false
+        use-ntp: false
+      dhcp6-overrides:
+        use-dns: false
+        use-ntp: false
+EOF
+}
+
+# Read-only WiFi scan for components: one line per access point.
+content_wifi() {
+  cat <<'EOF'
+#!/bin/bash
+# Managed by edge-host-prep. WiFi scan for components (ggc_user, via sudo).
+#   sudo /usr/local/sbin/iot-wifi scan
+# Prints one line per access point: bssid=<mac> freq=<MHz> signal=<dBm> ssid=<text>
+# Scanning only: WiFi is never associated (no supplicant is installed).
+set -euo pipefail
+# sudo resets the environment, so the IOT_WIFI_* overrides only reach it in tests
+export PATH="${IOT_WIFI_PATH:-/usr/sbin:/usr/bin:/sbin:/bin}"
+[ "$#" = 1 ] && [ "$1" = scan ] || { echo "usage: iot-wifi scan" >&2; exit 2; }
+NET="${IOT_WIFI_SYS:-/sys/class/net}"
+for w in "$NET"/*/wireless; do
+  [ -e "$w" ] || continue
+  dev="$(basename "$(dirname "$w")")"
+  [[ "$dev" =~ ^[A-Za-z0-9_.-]{1,15}$ ]] || continue
+  ip link set dev "$dev" up 2>/dev/null || true
+  iw dev "$dev" scan 2>/dev/null | awk '
+    function out() { if (b != "") printf "bssid=%s freq=%s signal=%s ssid=%s\n", b, f, s, n }
+    /^BSS / { out(); b = substr($2, 1, 17); f = ""; s = ""; n = "" }
+    /^[ \t]+freq:/ { f = $2 }
+    /^[ \t]+signal:/ { s = $2 }
+    /^[ \t]+SSID:/ { n = $0; sub(/^[ \t]+SSID: ?/, "", n) }
+    END { out() }' | LC_ALL=C tr -cd '[:print:]\n' \
+    | grep -E '^bssid=[0-9a-f:]{17} freq=[0-9.]* signal=-?[0-9.]* ssid=' || true
+done
+EOF
+}
+
+# Grow the root partition and filesystem to the whole disk, once.
+content_growfs() {
+  cat <<'EOF'
+#!/bin/bash
+# Managed by edge-host-prep. Grows the root partition and filesystem once (first boot).
+set -euo pipefail
+part="$(findmnt -no SOURCE /)"
+disk="/dev/$(lsblk -no PKNAME "$part" | head -1)"
+num="$(cat "/sys/class/block/$(basename "$part")/partition")"
+growpart "$disk" "$num" || [ $? = 1 ]     # 1 = already the full size
+resize2fs "$part"
+install -d -m 0700 /var/lib/iot-fleet-device
+date -u +%FT%TZ > /var/lib/iot-fleet-device/grown
+EOF
+}
+
+content_unit_growfs() {
+  cat <<'EOF'
+[Unit]
+Description=Grow the root filesystem to the whole disk (once)
+ConditionPathExists=!/var/lib/iot-fleet-device/grown
+After=local-fs.target
+Before=iot-firstboot.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/iot-growfs
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+# SSH host key before sshd starts (the image ships none). iot-firstboot reports it.
+content_unit_hostkey() {
+  cat <<'EOF'
+[Unit]
+Description=Generate the SSH host key (first boot)
+ConditionPathExists=!/etc/ssh/ssh_host_ed25519_key
+Before=ssh.service iot-firstboot.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/ssh-keygen -q -t ed25519 -N "" -C "" -f /etc/ssh/ssh_host_ed25519_key
+
+[Install]
+WantedBy=multi-user.target
+EOF
 }
 
 content_sudoers() {
@@ -70,6 +212,7 @@ content_sshd() {
 # Managed by edge-host-prep. Reachable only through an AWS IoT secure tunnel.
 ListenAddress 127.0.0.1
 ListenAddress ::1
+HostKey /etc/ssh/ssh_host_ed25519_key
 AllowUsers $MGR
 PermitRootLogin no
 PasswordAuthentication no
@@ -80,10 +223,6 @@ AllowStreamLocalForwarding no
 PermitTunnel no
 X11Forwarding no
 EOF
-}
-
-content_nm_dns() {
-  printf '%s\n' "# Managed by edge-host-prep: resolv.conf points at the station only" "[main]" "dns=none"
 }
 
 # All inbound dropped; outbound only to the station. Sets are filled by
@@ -117,9 +256,9 @@ table inet iotfw {
     ct state established,related accept
     udp sport 68 udp dport 67 accept
     icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } accept
-    ip daddr @station4 tcp dport { 443, 8443, 8883, 8884 } accept
+    ip daddr @station4 tcp dport { 443, 3142, 8443, 8883, 8884 } accept
     ip daddr @station4 udp dport { 53, 123 } accept
-    ip6 daddr @station6 tcp dport { 443, 8443, 8883, 8884 } accept
+    ip6 daddr @station6 tcp dport { 443, 3142, 8443, 8883, 8884 } accept
     ip6 daddr @station6 udp dport { 53, 123 } accept
     ip daddr @firstboot_dns4 meta l4proto { tcp, udp } th dport 53 accept
     limit rate 6/minute log prefix "iotfw-drop " level info
@@ -132,7 +271,7 @@ content_firewall_refresh() {
   cat <<'EOF'
 #!/bin/bash
 # Managed by edge-host-prep. Loads the firewall and points the station set,
-# resolv.conf and timesyncd at the management station.
+# resolv.conf, timesyncd and apt at the management station.
 #   iot-firewall-refresh --base   load rules only (early boot, sets empty)
 #   iot-firewall-refresh          also resolve the station and fill the sets
 set -euo pipefail
@@ -151,7 +290,7 @@ else
   if [ -z "$ip" ] && [ ! -s "$CACHE" ]; then
     # First boot with a DNS name only: allow DNS to the DHCP-provided resolvers
     # just long enough to learn the station address.
-    for r in $(awk '/^nameserver [0-9.]+$/{print $2}' /run/NetworkManager/no-stub-resolv.conf /run/NetworkManager/resolv.conf 2>/dev/null | sort -u); do
+    for r in $(sed -n 's/^DNS=//p' /run/systemd/netif/leases/* 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' | sort -u); do
       nft add element inet iotfw firstboot_dns4 "{ $r }"
       printf 'nameserver %s\n' "$r" > /etc/resolv.conf
     done
@@ -167,6 +306,9 @@ printf '# Managed by iot-firewall-refresh: the station is the only resolver\nnam
 install -d /etc/systemd/timesyncd.conf.d
 printf '[Time]\nNTP=%s\nFallbackNTP=\n' "$ip" > /etc/systemd/timesyncd.conf.d/iot-fleet.conf
 systemctl try-restart systemd-timesyncd.service || true
+h="$ip"; [[ "$ip" == *:* ]] && h="[$ip]"
+printf '// Managed by iot-firewall-refresh: packages only through the station apt cache\nAcquire::http::Proxy "http://%s:3142";\nAcquire::https::Proxy "DIRECT";\n' "$h" \
+  > /etc/apt/apt.conf.d/90iot-fleet-proxy
 EOF
 }
 
@@ -219,8 +361,8 @@ EOF
 content_unit_firstboot() {
   cat <<'EOF'
 [Unit]
-Description=APRS first-boot enrollment with the management station
-After=network-online.target iot-firewall-refresh.service time-sync.target
+Description=First-boot enrollment with the management station
+After=network-online.target iot-firewall-refresh.service time-sync.target iot-hostkey.service
 Wants=network-online.target iot-firewall-refresh.service
 ConditionPathExists=!/var/lib/iot-fleet-device/enrolled
 ConditionPathExists=!/var/lib/iot-fleet-device/rejected
@@ -241,11 +383,11 @@ EOF
 content_firstboot() {
   cat <<'EOF'
 #!/usr/bin/python3
-"""iot-firstboot (managed by edge-host-prep): enroll this Pi with the management station.
+"""iot-firstboot (managed by edge-host-prep): enroll this device with the management station.
 
 Generates the device key + CSR and the SSH host key locally (keys never leave
-the Pi), authenticates to the station's MQTT/TLS endpoint with the one-time
-token from the boot partition (station CA pinned), and waits for an
+the device), authenticates to the station's MQTT/TLS endpoint with the one-time
+token (station CA pinned), and waits for an
 iot-management member to approve the request. On approval it installs the
 certificate, configures Greengrass nucleus lite and starts it.
 Exit codes: 0 enrolled, 1 retry later, 3 rejected (do not retry).
@@ -255,8 +397,15 @@ import hashlib, json, os, re, subprocess, sys, time
 R = os.environ.get("IOT_DEVICE_ROOT", "")
 CONF = R + "/etc/iot-fleet/station.conf"
 STATE = R + "/var/lib/iot-fleet-device"
-BOOT_TOKEN = R + os.environ.get("IOT_BOOT_TOKEN", "/boot/firmware/iot-enroll.token")
-SERIAL = R + "/sys/firmware/devicetree/base/serial-number"
+PLATFORM_FILE = R + "/etc/iot-fleet/platform"
+# Token locations, in order: Pi boot partition (system-boot), NUC EFI partition,
+# then a removable vfat partition labelled IOT-TOKEN.
+BOOT_TOKENS = [R + "/boot/firmware/iot-enroll.token", R + "/boot/efi/iot-enroll.token"]
+STICK, STICK_MNT, TOKEN_FILE = R + "/dev/disk/by-label/IOT-TOKEN", R + "/run/iot-token", "iot-enroll.token"
+DT = R + "/sys/firmware/devicetree/base"
+DMI = R + "/sys/class/dmi/id"
+NET = R + "/sys/class/net"
+THING_RE = re.compile(r"^edge-(rpi|nuc)-[0-9a-f]{8}$")
 GG = R + "/etc/greengrass"
 KEY, CERT, CA, GGCONF = GG + "/device.key", GG + "/device.pem.crt", GG + "/AmazonRootCA1.pem", GG + "/config.yaml"
 HOSTKEY = R + "/etc/ssh/ssh_host_ed25519_key"
@@ -283,31 +432,116 @@ def run(*cmd, data=None):
     return subprocess.run(cmd, input=data, capture_output=True, check=True).stdout
 
 
+def read_text(path):
+    try:
+        return open(path, "rb").read().replace(b"\0", b"").decode(errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def platform_family():
+    fam = read_text(PLATFORM_FILE)
+    if fam not in ("rpi", "nuc"):
+        raise SystemExit(f"{PLATFORM_FILE}: unknown platform {fam!r} (apply the host baseline)")
+    return fam
+
+
+def platform():
+    """rpi4, rpi5 or nuc: the exact device type, reported to the station."""
+    if platform_family() == "nuc":
+        return "nuc"
+    model = read_text(DT + "/model")
+    m = re.match(r"^Raspberry Pi (?:Compute Module )?([45])\b", model)
+    if not m:
+        raise SystemExit(f"unsupported Raspberry Pi model {model!r}")
+    return "rpi" + m.group(1)
+
+
+def first_wired_mac():
+    """MAC of the first built-in wired NIC (USB adapters come and go)."""
+    for name in sorted(os.listdir(NET)) if os.path.isdir(NET) else []:
+        d = f"{NET}/{name}"
+        if (name == "lo" or not os.path.exists(d + "/device") or os.path.exists(d + "/wireless")
+                or read_text(d + "/type") != "1" or "/usb" in os.path.realpath(d + "/device")):
+            continue
+        mac = read_text(d + "/address").lower()
+        if re.match(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$", mac) and mac != "00:00:00:00:00:00":
+            return mac
+    return ""
+
+
+def nuc_id():
+    # Cheap N100 boards often share an SMBIOS UUID (or have none): the NIC MAC makes it unique.
+    uuid, board, mac = read_text(DMI + "/product_uuid").lower(), read_text(DMI + "/board_serial"), first_wired_mac()
+    if not mac:
+        raise SystemExit("no built-in wired network interface found")
+    return hashlib.sha256(f"{uuid}|{board}|{mac}".encode()).hexdigest()[:8]
+
+
 def thing_name():
-    serial = open(SERIAL, "rb").read().replace(b"\0", b"").decode().strip().lower()
-    t = "edge-rpi-" + serial[-8:]
-    if not re.match(r"^edge-(rpi|nuc)-[0-9a-f]{8}$", t):
-        raise SystemExit(f"unexpected serial {serial!r}")
+    """Derived once from the hardware, then kept (a NIC change cannot rename a pending device)."""
+    saved = STATE + "/thing"
+    if os.path.exists(saved):
+        t = read_text(saved)
+        if THING_RE.match(t):
+            return t
+    if platform_family() == "rpi":
+        serial = read_text(DT + "/serial-number").lower()
+        t = "edge-rpi-" + serial[-8:]
+    else:
+        t = "edge-nuc-" + nuc_id()
+    if not THING_RE.match(t):
+        raise SystemExit(f"cannot derive a thing name (got {t!r})")
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    open(saved, "w").write(t + "\n")
     return t
 
 
+def _mount(*args):
+    if not R:                                      # tests: the stick is a plain directory
+        subprocess.run(["mount", *args], check=True, capture_output=True)
+
+
+def _capture(path, saved):
+    """Copy a token into private state, then overwrite and remove the original."""
+    tok = open(path, encoding="utf-8").read().strip()
+    if not TOKEN_RE.match(tok):
+        raise SystemExit(f"enrollment token in {path} is malformed")
+    fd = os.open(saved, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(tok + "\n")
+    return lambda: _wipe(path)
+
+
+def _wipe(path):
+    with open(path, "r+b") as fh:                  # best effort overwrite, then remove
+        fh.write(b"\0" * os.path.getsize(path))
+    os.unlink(path)
+
+
 def take_token():
-    """Move the token off the world-readable boot partition into private state."""
+    """Move the token off the boot/EFI partition or USB stick into private state."""
     os.makedirs(STATE, mode=0o700, exist_ok=True)
     saved = STATE + "/token"
-    if os.path.exists(BOOT_TOKEN):
-        tok = open(BOOT_TOKEN, encoding="utf-8").read().strip()
-        if not TOKEN_RE.match(tok):
-            raise SystemExit("boot partition token is malformed")
-        fd = os.open(saved, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as fh:
-            fh.write(tok + "\n")
-        size = os.path.getsize(BOOT_TOKEN)
-        with open(BOOT_TOKEN, "r+b") as fh:          # best effort overwrite, then remove
-            fh.write(b"\0" * size)
-        os.unlink(BOOT_TOKEN)
+    for path in BOOT_TOKENS:
+        if os.path.exists(path):
+            _capture(path, saved)()
+            break
+    else:
+        if os.path.exists(STICK):
+            os.makedirs(STICK_MNT, mode=0o700, exist_ok=True)
+            _mount("-t", "vfat", "-o", "ro,nosuid,nodev,noexec,umask=077", STICK, STICK_MNT)
+            try:
+                path = f"{STICK_MNT}/{TOKEN_FILE}"
+                if os.path.exists(path):
+                    wipe = _capture(path, saved)
+                    _mount("-o", "remount,rw,nosuid,nodev,noexec", STICK_MNT)
+                    wipe()
+            finally:
+                if not R:
+                    subprocess.run(["umount", STICK_MNT], check=False)
     if not os.path.exists(saved):
-        raise FileNotFoundError("no enrollment token (expected " + BOOT_TOKEN + ")")
+        raise FileNotFoundError("no enrollment token (looked in " + ", ".join(BOOT_TOKENS) + " and a USB stick labelled IOT-TOKEN)")
     m = TOKEN_RE.match(open(saved, encoding="utf-8").read().strip())
     if not m:
         raise SystemExit("stored token is malformed")
@@ -344,10 +578,9 @@ def os_info():
         k, _, v = line.strip().partition("=")
         if k in ("ID", "VERSION_ID"):
             info[k.lower()] = v.strip('"')
-    if os.path.exists(R + "/etc/rpi-issue"):
-        info["id"] = "raspios"
-    info["arch"] = os.uname().machine
-    info["agent"] = "iot-firstboot/3"
+    info["arch"] = os.environ.get("IOT_DEVICE_ARCH") or os.uname().machine
+    info["platform"] = platform()
+    info["agent"] = "iot-firstboot/4"
     return {k: v for k, v in info.items() if SAFE.match(v)}
 
 
@@ -358,7 +591,7 @@ def build_request(thing, csr, hk):
 def gg_config(resp, c):
     for k, rx in (("aws_region", r"^[a-z]{2}(-gov)?-[a-z]+-[0-9]$"), ("iot_data_endpoint", r"^[a-z0-9.-]+\.amazonaws\.com$"),
                   ("iot_cred_endpoint", r"^[a-z0-9.-]+\.amazonaws\.com$"), ("iot_role_alias", r"^[A-Za-z0-9=,@-]+$"),
-                  ("thing", r"^edge-(rpi|nuc)-[0-9a-f]{8}$")):
+                  ("thing", THING_RE.pattern)):
         if not re.match(rx, str(resp.get(k, ""))):
             raise ValueError(f"approved response has invalid {k}")
     return f"""system:
@@ -511,8 +744,8 @@ cmd="${1:-}"; shift || true
 case "$cmd" in
   detect)
     . @ROOT@/etc/os-release
-    os="$ID"; [ -f @ROOT@/etc/rpi-issue ] && os=raspios
-    echo "os=$os"; echo "version_id=$VERSION_ID"; echo "codename=${VERSION_CODENAME:-}"
+    echo "os=$ID"; echo "version_id=$VERSION_ID"; echo "codename=${VERSION_CODENAME:-}"
+    echo "platform=$(cat @ROOT@/etc/iot-fleet/platform 2>/dev/null || echo unknown)"
     echo "arch=$(uname -m)"; echo "kernel=$(uname -r)"; echo "hostname=$(hostname)"
     echo "host_prep_sha256=$(hp_sha)" ;;
   scan)
@@ -538,7 +771,7 @@ case "$cmd" in
     done
     "$HP" check 2>/dev/null | sed 's/^/drift=/' || true
     echo done ;;
-  reboot) shutdown -r +1 "APRS patch reboot" ;;
+  reboot) shutdown -r +1 "IoT fleet patch reboot" ;;
   *) die "usage: edge-patch detect|scan|apply|verify|reboot" ;;
 esac
 EOF
@@ -617,16 +850,23 @@ content_self() { cat "$SELF"; }
 # path|mode|owner|generator
 managed_files() {
   cat <<EOF
-/etc/modprobe.d/blacklist-rtlsdr.conf|644|root:root|content_modprobe
+/etc/modprobe.d/iot-fleet.conf|644|root:root|content_modprobe
+/etc/udev/rules.d/60-iot-fleet-usb.rules|644|root:root|content_udev_usb
 /etc/sudoers.d/iot-admin|440|root:root|content_sudoers
+/etc/sudoers.d/iot-wifi|440|root:root|content_sudoers_wifi
+/etc/apt/preferences.d/iot-fleet|644|root:root|content_apt_pin
+/etc/netplan/90-iot-fleet.yaml|600|root:root|content_netplan
 /etc/ssh/sshd_config.d/10-iot-fleet.conf|644|root:root|content_sshd
-/etc/NetworkManager/conf.d/90-iot-fleet.conf|644|root:root|content_nm_dns
 $CONF_DIR/firewall.nft|644|root:root|content_firewall
 $SBIN/iot-firewall-refresh|755|root:root|content_firewall_refresh
 $UNITS/iot-firewall.service|644|root:root|content_unit_firewall
 $UNITS/iot-firewall-refresh.service|644|root:root|content_unit_refresh
 $UNITS/iot-firewall-refresh.timer|644|root:root|content_timer_refresh
 $UNITS/iot-firstboot.service|644|root:root|content_unit_firstboot
+$UNITS/iot-growfs.service|644|root:root|content_unit_growfs
+$UNITS/iot-hostkey.service|644|root:root|content_unit_hostkey
+$SBIN/iot-growfs|755|root:root|content_growfs
+$SBIN/iot-wifi|755|root:root|content_wifi
 $SBIN/iot-firstboot|755|root:root|content_firstboot
 $SBIN/edge-patch|755|root:root|content_patch
 $SBIN/iot-rotate-device|755|root:root|content_rotate
@@ -638,11 +878,19 @@ mode_of() { stat -c %a "$1" 2>/dev/null || echo none; }
 other_humans() {   # login-capable accounts other than iot-admin
   awk -F: -v m="$MGR" '$3>=1000 && $3<65534 && $1!=m && $7!~/(nologin|false)$/ {print $1}' "$(passwd_file)" 2>/dev/null
 }
+os_key() { echo "$(kv "$ROOT/etc/os-release" ID):$(kv "$ROOT/etc/os-release" VERSION_ID)"; }
+stored_platform() { cat "$ROOT$CONF_DIR/platform" 2>/dev/null || true; }
+platform_packages() { local v="PACKAGES_$1[@]"; printf '%s\n' "${!v}"; }
+pkg_installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
+other_netplan() { local f; for f in "$ROOT"/etc/netplan/*.yaml; do [ -e "$f" ] && [ "${f##*/}" != 90-iot-fleet.yaml ] && echo "${f#"$ROOT"}"; done; return 0; }
 HOSTKEY_LINE_RE='^from="127\.0\.0\.1,::1",no-agent-forwarding,no-port-forwarding,no-X11-forwarding ssh-ed25519 [A-Za-z0-9+/]{68}( [^[:space:]]+)?$'
 
 # =================================================================== check
 cmd_check() {
-  local drift=0 path mode owner gen
+  local drift=0 path mode owner gen plat
+  [ "$(os_key)" = ubuntu:24.04 ] || { echo "OS is $(os_key), not ubuntu:24.04"; drift=1; }
+  plat="$(stored_platform)"
+  [[ "$plat" =~ ^(rpi|nuc)$ ]] || { echo "platform missing or invalid in $CONF_DIR/platform"; drift=1; }
   while IFS='|' read -r path mode owner gen; do
     if ! cmp -s <("$gen") "$ROOT$path" 2>/dev/null; then echo "file $path differs or is missing"; drift=1
     elif [ "$(mode_of "$ROOT$path")" != "$mode" ]; then echo "file $path mode $(mode_of "$ROOT$path"), want $mode"; drift=1; fi
@@ -654,7 +902,9 @@ cmd_check() {
   elif [ "$(grep -c . "$ak")" != 1 ] || ! grep -qE "$HOSTKEY_LINE_RE" "$ak"; then
     echo "$MGR authorized_keys must hold exactly the station key, localhost-only"; drift=1
   fi
-  [ "$(mode_of "$ROOT/var/lib/aprs/logs")" = 750 ] || { echo "dir /var/lib/aprs/logs missing or mode not 750"; drift=1; }
+  [ "$(mode_of "$ROOT$SERVICE_DATA")" = 750 ] || { echo "dir $SERVICE_DATA missing or mode not 750"; drift=1; }
+  [ ! -L "$ROOT/etc/resolv.conf" ] || { echo "/etc/resolv.conf is a symlink (systemd-resolved): the station must be the only resolver"; drift=1; }
+  for path in $(other_netplan); do echo "netplan file $path (only 90-iot-fleet.yaml is allowed)"; drift=1; done
   local lock="$ROOT$CONF_DIR/artifacts.lock" u
   if [ ! -s "$lock" ]; then echo "artifacts.lock missing"; drift=1
   elif [ "$(sha256sum "$ROOT$GG_DIR/AmazonRootCA1.pem" 2>/dev/null | cut -c1-64)" != "$(kv "$lock" AMAZON_ROOT_CA1_SHA256)" ]; then
@@ -664,16 +914,21 @@ cmd_check() {
   user_exists "$MGR" || { echo "user $MGR missing"; drift=1; }
   if [ "$SKIP_SYSTEM" != 1 ]; then
     local p
-    for p in "${PACKAGES[@]}"; do
-      dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || { echo "package $p not installed"; drift=1; }
+    for p in "${PACKAGES[@]}" $( [ -z "$plat" ] || platform_packages "$plat"); do
+      pkg_installed "$p" || { echo "package $p not installed"; drift=1; }
     done
+    for p in "${PURGED[@]}"; do ! pkg_installed "$p" || { echo "package $p must not be installed"; drift=1; }; done
+    case "$plat:$(uname -m)" in rpi:aarch64|nuc:x86_64|:*) ;; *) echo "platform $plat does not match architecture $(uname -m)"; drift=1 ;; esac
     local pkg ver; pkg="$(kv "$lock" GREENGRASS_LITE_PACKAGE)"; ver="$(kv "$lock" GREENGRASS_LITE_VERSION)"
     [ "$(dpkg-query -W -f='${Version}' "$pkg" 2>/dev/null)" = "$ver" ] || { echo "Greengrass nucleus lite $ver not installed"; drift=1; }
     [ "$(passwd -S "$MGR" 2>/dev/null | awk '{print $2}')" = L ] || { echo "$MGR password not locked"; drift=1; }
-    id -nG ggc_user 2>/dev/null | grep -qw plugdev || { echo "ggc_user missing or not in plugdev"; drift=1; }
-    [ "$(stat -c %U:%G /var/lib/aprs/logs 2>/dev/null)" = ggc_user:ggc_group ] || { echo "/var/lib/aprs/logs not owned by ggc_user:ggc_group"; drift=1; }
-    for u in iot-firewall.service iot-firewall-refresh.timer ssh.service; do
+    for g in "${GROUPS_GGC[@]}"; do id -nG ggc_user 2>/dev/null | grep -qw "$g" || { echo "ggc_user missing or not in $g"; drift=1; }; done
+    [ "$(stat -c %U:%G "$SERVICE_DATA" 2>/dev/null)" = ggc_user:ggc_group ] || { echo "$SERVICE_DATA not owned by ggc_user:ggc_group"; drift=1; }
+    for u in iot-firewall.service iot-firewall-refresh.timer iot-hostkey.service ssh.service; do
       systemctl is-enabled --quiet "$u" 2>/dev/null || { echo "$u not enabled"; drift=1; }
+    done
+    for u in ssh.socket systemd-resolved.service; do
+      ! systemctl is-enabled --quiet "$u" 2>/dev/null || { echo "$u is enabled"; drift=1; }
     done
     [ "$IMAGE_MODE" = 1 ] || nft list table inet iotfw >/dev/null 2>&1 || { echo "firewall table inet iotfw not loaded"; drift=1; }
   fi
@@ -724,10 +979,21 @@ cmd_apply() {
     case "$1" in
       --station-conf) sconf="$2"; shift 2 ;; --station-ca) sca="$2"; shift 2 ;;
       --station-key) skey="$2"; shift 2 ;; --greengrass) ggdir="$2"; shift 2 ;;
-      --image) IMAGE_MODE=1; shift ;; *) die "unknown option $1" ;;
+      --image) IMAGE_MODE=1; shift ;; --platform) PLATFORM="${2:-}"; shift 2 ;;
+      *) die "unknown option $1" ;;
     esac
   done
   # ---- validate before changing anything
+  [ "$(os_key)" = ubuntu:24.04 ] || die "this baseline is for Ubuntu 24.04 LTS Server; this host runs $(os_key)"
+  local cur; cur="$(stored_platform)"
+  if [ -z "$PLATFORM" ]; then
+    PLATFORM="$cur"; [ -n "$PLATFORM" ] || die "first apply needs --platform rpi|nuc"
+  fi
+  [[ "$PLATFORM" =~ ^(rpi|nuc)$ ]] || die "--platform must be rpi or nuc"
+  [ -z "$cur" ] || [ "$cur" = "$PLATFORM" ] || die "this host is recorded as platform $cur, not $PLATFORM"
+  if [ "$IMAGE_MODE" != 1 ] && [ "$SKIP_SYSTEM" != 1 ]; then
+    case "$PLATFORM:$(uname -m)" in rpi:aarch64|nuc:x86_64) ;; *) die "platform $PLATFORM does not match architecture $(uname -m)" ;; esac
+  fi
   [ -z "$sconf" ] || check_station_conf "$sconf"
   [ -n "$sconf" ] || [ -s "$ROOT$CONF_DIR/station.conf" ] || die "first apply needs --station-conf"
   if [ -n "$sca" ]; then openssl x509 -in "$sca" -noout 2>/dev/null || die "--station-ca is not a PEM certificate"; fi
@@ -740,14 +1006,22 @@ cmd_apply() {
   [ -n "$ggdir" ] || [ -s "$ROOT$CONF_DIR/artifacts.lock" ] || die "first apply needs --greengrass <dir>"
 
   # ---- packages, Greengrass nucleus lite, accounts
+  install -d -m 0755 "$ROOT$CONF_DIR"
+  echo "$PLATFORM" > "$ROOT$CONF_DIR/platform"
+  install_content /etc/apt/preferences.d/iot-fleet 644 root:root content_apt_pin
   if [ "$SKIP_SYSTEM" != 1 ]; then
     export DEBIAN_FRONTEND=noninteractive
-    local missing=() p
-    for p in "${PACKAGES[@]}"; do dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || missing+=("$p"); done
+    local missing=() purge=() p
+    for p in "${PURGED[@]}"; do ! pkg_installed "$p" || purge+=("$p"); done
+    if [ "${#purge[@]}" -gt 0 ]; then apt-get purge -y -q "${purge[@]}" && apt-get autoremove -y -q --purge; fi
+    for p in "${PACKAGES[@]}" $(platform_packages "$PLATFORM"); do pkg_installed "$p" || missing+=("$p"); done
     if [ "${#missing[@]}" -gt 0 ]; then apt-get update -q && apt-get install -y -q "${missing[@]}"; fi
     getent group ggc_group >/dev/null || groupadd --system ggc_group
     id ggc_user >/dev/null 2>&1 || useradd --system --gid ggc_group --no-create-home --shell /usr/sbin/nologin ggc_user
-    usermod -aG plugdev ggc_user
+    usermod -aG "$(IFS=,; echo "${GROUPS_GGC[*]}")" ggc_user
+    rm -rf /etc/cloud /var/lib/cloud
+  else
+    echo "purge ${PURGED[*]}" >> "${FLEET_SYSRUN_LOG:-/dev/null}"
   fi
   [ -z "$ggdir" ] || install_greengrass "$ggdir"
   if ! user_exists "$MGR"; then
@@ -768,8 +1042,13 @@ cmd_apply() {
   # ---- files
   local path mode owner gen
   while IFS='|' read -r path mode owner gen; do install_content "$path" "$mode" "$owner" "$gen"; done < <(managed_files)
-  install -d -m 0755 "$ROOT$CONF_DIR" "$ROOT/var/lib/aprs"
-  install -d -m 0750 "$ROOT/var/lib/aprs/logs"
+  install -d -m 0750 "$ROOT$SERVICE_DATA"
+  local f; for f in $(other_netplan); do rm -f "$ROOT$f"; done       # e.g. cloud-init's 50-cloud-init.yaml
+  # the station is the only resolver: a plain resolv.conf (filled by iot-firewall-refresh), no resolved stub
+  if [ -L "$ROOT/etc/resolv.conf" ] || [ ! -e "$ROOT/etc/resolv.conf" ]; then
+    rm -f "$ROOT/etc/resolv.conf"
+    printf '# Managed by iot-firewall-refresh: the station is the only resolver\n' > "$ROOT/etc/resolv.conf"
+  fi
   install -d -m 0700 "$ROOT/var/lib/iot-fleet-device" "$ROOT$MGR_HOME/.ssh"
   [ -z "$sconf" ] || install -m 0644 "$sconf" "$ROOT$CONF_DIR/station.conf"
   [ -z "$sca" ] || install -m 0644 "$sca" "$ROOT$CONF_DIR/station-ca.pem"
@@ -780,13 +1059,15 @@ cmd_apply() {
     mv -f "$ROOT$MGR_HOME/.ssh/authorized_keys.new" "$ROOT$MGR_HOME/.ssh/authorized_keys"
   fi
   if [ "$SKIP_SYSTEM" != 1 ]; then
-    chown ggc_user:ggc_group /var/lib/aprs/logs
+    chown ggc_user:ggc_group "$SERVICE_DATA"
     chown -R "$MGR:$MGR" "$MGR_HOME/.ssh"
   fi
 
   # ---- services
   local gg_svc; gg_svc="$(kv "$ROOT$CONF_DIR/station.conf" GG_SERVICE)"; gg_svc="${gg_svc:-greengrass-lite.target}"
-  sysrun systemctl enable iot-firewall.service iot-firewall-refresh.timer ssh.service
+  sysrun systemctl enable iot-firewall.service iot-firewall-refresh.timer iot-hostkey.service iot-growfs.service ssh.service
+  sysrun systemctl disable ssh.socket systemd-resolved.service
+  sysrun systemctl mask systemd-resolved.service
   if [ -e "$ROOT/var/lib/iot-fleet-device/enrolled" ]; then
     sysrun systemctl disable iot-firstboot.service
   else
@@ -796,6 +1077,7 @@ cmd_apply() {
   runtime modprobe -r dvb_usb_rtl28xxu || true
   runtime udevadm control --reload-rules
   runtime udevadm trigger
+  runtime netplan generate                 # takes effect at the next boot
   runtime /usr/local/sbin/iot-firewall-refresh
   if [ "$IMAGE_MODE" != 1 ]; then
     sysrun sshd -t || die "sshd configuration invalid"
@@ -812,7 +1094,8 @@ case "${1:-}" in
     case "${2:-}" in
       iot-firstboot) content_firstboot ;; iot-rotate-device) content_rotate ;; edge-patch) content_patch ;;
       firewall.nft) content_firewall ;; iot-firewall-refresh) content_firewall_refresh ;; sshd) content_sshd ;;
-      *) die "show-file: iot-firstboot|iot-rotate-device|edge-patch|firewall.nft|iot-firewall-refresh|sshd" ;;
+      iot-wifi) content_wifi ;; iot-growfs) content_growfs ;; netplan) content_netplan ;;
+      *) die "show-file: iot-firstboot|iot-rotate-device|edge-patch|firewall.nft|iot-firewall-refresh|sshd|iot-wifi|iot-growfs|netplan" ;;
     esac ;;
   *) n=$(grep -n '^# Installed copy' "$0" | cut -d: -f1); sed -n "2,${n}s/^# \{0,1\}//p" "$0"; exit 2 ;;
 esac

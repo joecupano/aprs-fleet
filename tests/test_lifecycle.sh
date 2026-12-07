@@ -171,7 +171,7 @@ patch_env() {  # patch_env <detect-output> [rings, tab separated] [arch attribut
   echo "$THING $(cut -d' ' -f1,2 "$T/hostkey.pub")" > "$FLEET_STATE_DIR/ssh/known_hosts"
   echo "dummy" > "$FLEET_STATE_DIR/ssh/id_ed25519"
   printf '%s' "$1" > "$FAKE_SSH_DIR/detect.out"
-  printf 'drift=host baseline v1: no drift\npkg=libssl3=3.0.15-1~deb12u1\npkg=rtl-sdr=2.0.1-1' > "$FAKE_SSH_DIR/scan.out"
+  printf 'drift=host baseline v1: no drift\npkg=libssl3t64=3.0.13-0ubuntu3.4\npkg=bluez=5.72-0ubuntu5.1' > "$FAKE_SSH_DIR/scan.out"
   printf 'reboot_required=no' > "$FAKE_SSH_DIR/apply.out"
   printf 'host_prep=ok\ndrift=host baseline v1: no drift\ndone' > "$FAKE_SSH_DIR/verify.out"
   rules <<RULES
@@ -186,7 +186,7 @@ patch_env() {  # patch_env <detect-output> [rings, tab separated] [arch attribut
 ]
 RULES
 }
-RPI_OK="os=raspios\nversion_id=12\ncodename=bookworm\narch=aarch64\nkernel=6.6.51\nhostname=$THING\nhost_prep_sha256=0000"
+RPI_OK="os=ubuntu\nversion_id=24.04\ncodename=noble\narch=aarch64\nkernel=6.8.0-1012-raspi\nhostname=$THING\nhost_prep_sha256=0000"
 ssh_verbs() { sed -E 's/.*iot-admin@127\.0\.0\.1 sudo -n \/usr\/local\/sbin\/edge-patch ?//' "$FAKE_SSH_LOG" | awk '{print $1}' | tr '\n' ' '; }
 
 test_patch_scan_is_non_mutating_over_verified_tunnel() {
@@ -195,7 +195,7 @@ test_patch_scan_is_non_mutating_over_verified_tunnel() {
   local plan; plan="$(grep -xE "[0-9a-f]{12}" <<<"$OUT" | tail -1)"
   [[ "$plan" =~ ^[0-9a-f]{12}$ ]] || fail "no plan id in output: $OUT"
   assert_eq "$(ssh_verbs)" "detect scan "                 # nothing that changes the device
-  grep -qx 'rtl-sdr=2.0.1-1' "$FLEET_STATE_DIR/patches/$plan/packages.txt"
+  grep -qx 'bluez=5.72-0ubuntu5.1' "$FLEET_STATE_DIR/patches/$plan/packages.txt"
   cmp -s "$FLEET_STATE_DIR/patches/$plan/host-prep.sh" "$REPO/edge/host-prep.sh" || fail "plan lacks host-prep copy"
   # transport: one tunnel bound to this thing, closed afterwards; host key pinned strictly
   assert_aws_count "open-tunnel" 1; assert_aws_count "close-tunnel" 1
@@ -264,7 +264,7 @@ test_patch_production_requires_verified_canary() {
   patch_env "$RPI_OK" "$CANARY"
   run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
   local sha; sha="$(sha256sum "$REPO/edge/host-prep.sh" | cut -c1-64)"
-  grep -q "iot-admin@127.0.0.1 sudo -n /usr/local/sbin/edge-patch apply $sha libssl3=3.0.15-1~deb12u1 rtl-sdr=2.0.1-1$" "$FAKE_SSH_LOG" || fail "apply args: $(cat "$FAKE_SSH_LOG")"
+  grep -q "iot-admin@127.0.0.1 sudo -n /usr/local/sbin/edge-patch apply $sha bluez=5.72-0ubuntu5.1 libssl3t64=3.0.13-0ubuntu3.4$" "$FAKE_SSH_LOG" || fail "apply args: $(cat "$FAKE_SSH_LOG")"
   cmp -s "$FAKE_SSH_DIR/stdin-apply" "$REPO/edge/host-prep.sh" || fail "host-prep not sent on stdin"
   # verify, then production is allowed for the same plan
   run_ok "$REPO/mgt-station/ops/patch.sh" verify "$THING" "$plan"
@@ -277,9 +277,9 @@ test_patch_verify_fails_on_missing_versions_or_drift() {
   patch_env "$RPI_OK"
   run_ok "$REPO/mgt-station/ops/patch.sh" scan "$THING"; local plan; plan="$(grep -xE "[0-9a-f]{12}" <<<"$OUT" | tail -1)"
   run_ok "$REPO/mgt-station/ops/patch.sh" apply "$THING" "$plan" --confirm "$THING:$plan"
-  printf 'host_prep=ok\nmissing=rtl-sdr\ndrift=package direwolf not installed\ndone' > "$FAKE_SSH_DIR/verify.out"
+  printf 'host_prep=ok\nmissing=bluez\ndrift=package iw not installed\ndone' > "$FAKE_SSH_DIR/verify.out"
   run_fail "$REPO/mgt-station/ops/patch.sh" verify "$THING" "$plan"
-  assert_contains "$OUT" "planned versions not installed: rtl-sdr"
+  assert_contains "$OUT" "planned versions not installed: bluez"
   assert_contains "$OUT" "baseline drift"
   ! grep -q verified "$FLEET_STATE_DIR/patches/$plan/log.tsv" || fail "recorded as verified"
 }

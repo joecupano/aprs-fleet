@@ -136,7 +136,7 @@ cmd_scan() {
     printf '%s\n' "$pkgs" | sed '/^$/d' > "$dir/packages.txt"
     { echo "PLAN_ID=$plan"; echo "TARGET=$key"; echo "HOST_PREP_SHA256=$hp_ws"
       echo "CREATED_AT=$(now_iso)"; echo "SCANNED_ON=$thing"
-      grep -qE '^(linux-image|raspberrypi-kernel|raspberrypi-bootloader|rpi-eeprom)' "$dir/packages.txt" \
+      grep -qE '^(linux-(image|modules|firmware|raspi|generic)|intel-microcode|flash-kernel|systemd=|libc6=)' "$dir/packages.txt" \
         && echo "REBOOT_EXPECTED=yes" || echo "REBOOT_EXPECTED=unknown"
     } > "$dir/plan.env"
   fi

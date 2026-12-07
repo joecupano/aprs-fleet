@@ -175,9 +175,11 @@ class FirstBootEndToEnd(Base):
             os.makedirs(f"{d}/{p}")
         open(f"{d}/etc/iot-fleet/station.conf", "w").write("STATION_HOST=192.0.2.10\nSTATION_ENROLL_PORT=8884\n")
         open(f"{d}/sys/firmware/devicetree/base/serial-number", "wb").write(b"100000000000abcd\0")
-        open(f"{d}/etc/os-release", "w").write('ID=debian\nVERSION_ID="12"\n')
-        open(f"{d}/etc/rpi-issue", "w").write("Raspberry Pi reference\n")
+        open(f"{d}/sys/firmware/devicetree/base/model", "wb").write(b"Raspberry Pi 5 Model B Rev 1.0\0")
+        open(f"{d}/etc/os-release", "w").write('ID=ubuntu\nVERSION_ID="24.04"\n')
+        open(f"{d}/etc/iot-fleet/platform", "w").write("rpi\n")
         os.environ["IOT_DEVICE_ROOT"] = d
+        os.environ["IOT_DEVICE_ARCH"] = "aarch64"
         src = sh("bash", f"{REPO}/edge/host-prep.sh", "show-file", "iot-firstboot")
         open(f"{self.t}/iot_firstboot.py", "wb").write(src)
         spec = importlib.util.spec_from_file_location("iot_firstboot", f"{self.t}/iot_firstboot.py")
@@ -212,7 +214,7 @@ class FirstBootEndToEnd(Base):
         self.assertEqual(oct(os.stat(key).st_mode & 0o777), "0o600")
         e = self.s.find_entry("edge-rpi-0000abcd")
         self.assertEqual(e["status"], "pending")
-        self.assertEqual(e["os"]["id"], "raspios")
+        self.assertEqual(e["os"], {"id": "ubuntu", "version_id": "24.04", "arch": "aarch64", "platform": "rpi5"})
         # the private key never left the device: the queue holds only the CSR
         self.assertNotIn("PRIVATE KEY", json.dumps(e))
         # an iot-management member approves (AWS half faked by signing the CSR)
@@ -254,6 +256,90 @@ class FirstBootEndToEnd(Base):
             self.a.enroll(self.T, sleep=lambda _s: None, max_rounds=1)
         self.assertFalse(os.path.exists(f"{self.dev}/etc/greengrass/device.pem.crt"))
         self.assertFalse(os.path.exists(f"{self.dev}/var/lib/iot-fleet-device/enrolled"))
+
+    def nuc(self, uuid="03000200-0400-0500-0006-000700080009", board="Default string",
+            nics=(("enp1s0", "a8:b8:e0:01:02:03", False),)):
+        d = self.dev
+        open(f"{d}/etc/iot-fleet/platform", "w").write("nuc\n")
+        os.environ["IOT_DEVICE_ARCH"] = "x86_64"
+        os.makedirs(f"{d}/sys/class/dmi/id", exist_ok=True)
+        open(f"{d}/sys/class/dmi/id/product_uuid", "w").write(uuid.upper() + "\n")
+        open(f"{d}/sys/class/dmi/id/board_serial", "w").write(board + "\n")
+        for name, mac, usb in nics:
+            dev = f"{d}/sys/devices/pci0000:00/{'usb1/1-1' if usb else '0000:01:00.0'}/{name}"
+            os.makedirs(dev)
+            n = f"{d}/sys/class/net/{name}"
+            os.makedirs(n)
+            os.symlink(dev, n + "/device")
+            open(n + "/address", "w").write(mac + "\n")
+            open(n + "/type", "w").write("1\n")
+        return self.a.thing_name()
+
+    def test_nuc_thing_name_uses_smbios_and_wired_mac(self):
+        import hashlib
+        t = self.nuc()
+        want = hashlib.sha256(b"03000200-0400-0500-0006-000700080009|Default string|a8:b8:e0:01:02:03").hexdigest()[:8]
+        self.assertEqual(t, "edge-nuc-" + want)
+        self.assertEqual(self.a.platform(), "nuc")
+        # kept once derived: a NIC change cannot rename a device waiting for approval
+        self.assertEqual(open(f"{self.dev}/var/lib/iot-fleet-device/thing").read().strip(), t)
+        open(f"{self.dev}/sys/class/net/enp1s0/address", "w").write("a8:b8:e0:ff:ff:ff\n")
+        self.assertEqual(self.a.thing_name(), t)
+
+    def test_nuc_boards_with_duplicate_smbios_uuid_differ(self):
+        names = set()
+        for mac in ("a8:b8:e0:01:02:03", "a8:b8:e0:01:02:04"):
+            self.tearDown(); self.setUp()
+            names.add(self.nuc(nics=(("enp1s0", mac, False),)))
+        self.assertEqual(len(names), 2)
+
+    def test_nuc_ignores_usb_and_wireless_nics(self):
+        import hashlib
+        os.makedirs(f"{self.dev}/sys/class/net/wlp2s0/wireless")
+        t = self.nuc(nics=(("enp1s0", "a8:b8:e0:01:02:03", False), ("enx001122334455", "00:11:22:33:44:55", True)))
+        want = hashlib.sha256(b"03000200-0400-0500-0006-000700080009|Default string|a8:b8:e0:01:02:03").hexdigest()[:8]
+        self.assertEqual(t, "edge-nuc-" + want)
+        self.tearDown(); self.setUp()
+        with self.assertRaises(SystemExit):             # only a USB adapter: refuse rather than guess
+            self.nuc(nics=(("enx001122334455", "00:11:22:33:44:55", True),))
+
+    def test_unknown_platform_or_pi_model_is_refused(self):
+        open(f"{self.dev}/sys/firmware/devicetree/base/model", "w").write("Raspberry Pi 3 Model B\0")
+        with self.assertRaises(SystemExit):
+            self.a.platform()
+        open(f"{self.dev}/sys/firmware/devicetree/base/model", "w").write("Raspberry Pi Compute Module 4 Rev 1.1\0")
+        self.assertEqual(self.a.platform(), "rpi4")
+        open(f"{self.dev}/etc/iot-fleet/platform", "w").write("jetson\n")
+        with self.assertRaises(SystemExit):
+            self.a.thing_name()
+
+    def test_token_search_order_boot_then_efi_then_stick(self):
+        d = self.dev
+        os.makedirs(f"{d}/boot/efi"); os.makedirs(f"{d}/dev/disk/by-label"); os.makedirs(f"{d}/run/iot-token")
+        open(f"{d}/dev/disk/by-label/IOT-TOKEN", "w").close()
+        toks = [self.s.token_create(14, n) for n in ("boot", "efi", "stick")]
+        paths = [f"{d}/boot/firmware/iot-enroll.token", f"{d}/boot/efi/iot-enroll.token", f"{d}/run/iot-token/iot-enroll.token"]
+        saved = f"{d}/var/lib/iot-fleet-device/token"
+        for i in range(3):
+            for t, p in zip(toks[i:], paths[i:]):
+                open(p, "w").write(t + "\n")
+            self.assertEqual(self.a.take_token()[0], toks[i].split(".")[0])
+            self.assertFalse(os.path.exists(paths[i]))            # consumed and removed
+            for p in paths[i + 1:]:
+                self.assertTrue(os.path.exists(p))                # lower-priority places untouched
+                os.unlink(p)
+            os.unlink(saved)
+
+    def test_nuc_enrolls_end_to_end_from_usb_stick(self):
+        t = self.nuc()
+        d = self.dev
+        os.makedirs(f"{d}/dev/disk/by-label"); os.makedirs(f"{d}/run/iot-token")
+        open(f"{d}/dev/disk/by-label/IOT-TOKEN", "w").close()
+        open(f"{d}/run/iot-token/iot-enroll.token", "w").write(self.s.token_create(14, "nuc") + "\n")
+        self.assertEqual(self.a.enroll(self.T, sleep=lambda _s: None, max_rounds=1), 1)
+        e = self.s.find_entry(t)
+        self.assertEqual((e["os"]["arch"], e["os"]["platform"]), ("x86_64", "nuc"))
+        self.assertFalse(os.path.exists(f"{d}/run/iot-token/iot-enroll.token"))
 
     def test_missing_or_malformed_token(self):
         with self.assertRaises(FileNotFoundError):

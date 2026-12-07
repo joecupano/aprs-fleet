@@ -8,7 +8,7 @@ You build the image once per management station, and again when the Pi baseline 
 
 ## What you need
 
-- **For each receiver:** a Raspberry Pi that runs 64-bit Raspberry Pi OS (Bookworm), an SD card, an RTL-SDR dongle and a 2 m antenna. No keyboard, screen or SSH access is needed.
+- **For each receiver:** a Raspberry Pi 4 or 5 (devices run Ubuntu 24.04 LTS Server, 64-bit), an SD card of at least 32 GB, an RTL-SDR dongle and a 2 m antenna. No keyboard, screen or SSH access is needed.
 - **For the default image build:** one extra Pi and SD card to use as the *build Pi*.
 - **On the workstation:** a checkout of this repository at the **same commit the management station runs**, SSH access to the management station, Raspberry Pi Imager and an SD-card reader. For the optional pi-gen build, Docker. See [Install the software](FIRST-TIME-SETUP.md#install-the-software).
 - **On the management station:** an account in the `iot-management` group, for tokens and approval (steps 4, 6 and 7).
@@ -63,15 +63,15 @@ Build the image from the bundle one of two ways. Both apply the same bundle, so 
 
 #### Default: apply the bundle on a build Pi
 
-1. **Workstation:** flash Raspberry Pi OS Lite 64-bit (Bookworm) onto the build Pi's card with Raspberry Pi Imager. In Imager's settings, create a user and turn on SSH so you can reach the build Pi; `host-prep.sh` locks that user later. Boot the build Pi with internet access and copy the bundle to it: `scp edge-image-bundle.tar <user>@<build-pi>:`.
+1. **Workstation:** flash **Ubuntu Server 24.04 LTS (64-bit)** onto the build Pi's card with Raspberry Pi Imager (*Other general-purpose OS → Ubuntu*). In Imager's settings, create a user and turn on SSH so you can reach the build Pi; `host-prep.sh` locks that user later and removes cloud-init, which Imager used to create it. Boot the build Pi with internet access and copy the bundle to it: `scp edge-image-bundle.tar <user>@<build-pi>:`.
 2. **Build Pi:** apply the baseline, remove per-device identity and shut down, all in **one** `sudo` command:
    ```bash
    tar -xf edge-image-bundle.tar && cd bundle && sha256sum -c SHA256SUMS
-   sudo sh -c 'bash host-prep.sh apply --station-conf station.conf --station-ca station-ca.pem \
+   sudo sh -c 'bash host-prep.sh apply --platform rpi --station-conf station.conf --station-ca station-ca.pem \
        --station-key station-key.pub --greengrass greengrass \
      && rm -f /etc/ssh/ssh_host_* && truncate -s0 /etc/machine-id && poweroff'
    ```
-   - `host-prep.sh apply` creates `iot-admin`, installs the firewall and Greengrass nucleus lite, and enables first-boot enrollment. It also **locks and expires every other login account, including the one Raspberry Pi Imager created, and removes it from `sudo`**. From then on your account can't use `sudo` or log in again, which is why the cleanup has to run in the same command.
+   - `host-prep.sh apply` refuses anything but Ubuntu 24.04. It creates `iot-admin`, installs the firewall and Greengrass nucleus lite, purges cloud-init, snapd, unattended-upgrades and the WiFi supplicant, limits networking to wired Ethernet, and enables first-boot enrollment. On first boot each device grows its root filesystem to the whole card (`iot-growfs`). It also **locks and expires every other login account, including the one Raspberry Pi Imager created, and removes it from `sudo`**. From then on your account can't use `sudo` or log in again, which is why the cleanup has to run in the same command.
    - Your SSH session drops when the Pi powers off. Don't boot the card again, or it gets a new identity and you have to rebuild it.
    - If `apply` fails partway, your account may already be locked. Reflash the build card and start again.
 3. **Workstation:** put the build Pi's card in the reader and copy it to an image file. Raspberry Pi Imager can write cards but can't read them, so use `dd`:
@@ -86,6 +86,8 @@ Build the image from the bundle one of two ways. Both apply the same bundle, so 
 4. Record the bundle's SHA-256 (`sha256sum edge-image-bundle.tar`) with the image. `iotctl patch detect <thing>` later reports which baseline each device runs.
 
 #### Optional: reproducible build with pi-gen
+
+> **Not usable with host baseline v4.** pi-gen builds Raspberry Pi OS, and the baseline now requires Ubuntu 24.04, so `host-prep.sh apply` stops with an error inside the pi-gen chroot. A workstation image builder for Ubuntu (Pi and NUC) replaces it; until then use the build Pi.
 
 ```bash
 PIGEN_REF=<pi-gen tag or commit> workstation/image/build-pi-gen.sh --bundle edge-image-bundle.tar   # needs git + Docker

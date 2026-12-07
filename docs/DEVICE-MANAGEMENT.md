@@ -74,7 +74,7 @@ Greengrass deployments don't touch the operating system. OS packages and the hos
 
 | Change | Path |
 |---|---|
-| OS packages, rtl-sdr/direwolf/boto3, udev/modprobe, firewall, sshd, first-boot agent, rotation helper | edit `edge/host-prep.sh` (bump `HOST_PREP_VERSION`) → `iotctl patch scan` on a canary → `apply` → `verify` → production |
+| OS packages, the libraries components rely on, purged packages, netplan, udev/modprobe, firewall, sshd, first-boot agent, rotation and WiFi-scan helpers | edit `edge/host-prep.sh` (bump `HOST_PREP_VERSION`) → `iotctl patch scan` on a canary → `apply` → `verify` → production |
 | Greengrass nucleus lite | not patched: it comes from the `.deb` pinned in the image by `workstation/image.sh pin-greengrass` on the workstation (`workstation/image/greengrass/artifacts.lock`). **Upgrading nucleus lite on enrolled devices is not automated yet**: the patch workflow carries `host-prep.sh` and exact apt versions, not the `.deb`. Until it does, reflash with a new image and re-enroll |
 
 The patch workflow, one Pi at a time:
@@ -93,7 +93,7 @@ Patch a canary device first. A device in any production ring is refused until th
 
 One canary device in `Base-Canary` and `APRS-Canary` covers both. `verify` also requires a fresh upload for each of the device's services that stores data (APRS: `aprs/`).
 
-Plans are per OS target, so patch a canary of each architecture you run. The supported targets are `FLEET_OS_TARGETS` (`PATCH_TARGETS` overrides them for patching): `ubuntu:24.04:aarch64`, `ubuntu:24.04:x86_64`, and `raspios:12:aarch64` until the Ubuntu baseline replaces it. `detect` refuses a device whose reported architecture differs from the `arch` it was enrolled with.
+Plans are per OS target, so patch a canary of each architecture you run. The supported targets are `FLEET_OS_TARGETS` (`PATCH_TARGETS` overrides them for patching): `ubuntu:24.04:aarch64` (Pi) and `ubuntu:24.04:x86_64` (NUC). `detect` refuses a device whose reported architecture differs from the `arch` it was enrolled with.
 
 #### Patch recovery
 

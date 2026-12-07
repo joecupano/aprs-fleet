@@ -144,7 +144,7 @@ APRS (`mgt-station/services/aprs/`):
 | Receiver | `Gain` / `PPM` | `42` / `0` | Tune for your dongle |
 | Receiver | `DeviceIndex` | `0` | RTL-SDR index |
 | Receiver | `MyCall` | `N0CALL` | From the release's `CONFIG_MYCALL` (validated callsign-SSID) |
-| Receiver | `LogDir` | `/var/lib/aprs/logs` | Created by the host baseline |
+| Receiver | `LogDir` | `/var/lib/aprs/logs` | Moves under `/var/lib/iot-services/` (the baseline's service data directory) with Receiver/Uploader 2.0.0 |
 | Uploader | `Bucket` | — | Set to `DATA_BUCKET` |
 | Uploader | `Prefix` | `aprs` | Must stay the service's `DATA_PREFIX` (`aprs`): devices may write only `aprs/thing=<own thing>/` |
 | Uploader | `IntervalSec` | `300` | Upload check interval |
