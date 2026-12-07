@@ -55,7 +55,7 @@ days_left() { local e; e="$(enddate "$1")"; [ -n "$e" ] || return 1; echo $(( ( 
 no_link() { local p; for p in "$@"; do [ ! -L "$p" ] || die "$p is a symbolic link; refusing to continue"; done; }
 
 broker_san() {
-  local host pi san; host="$(envval STATION_HOST)"; pi="$(envval STATION_PI_IP)"
+  local host pi san; host="$(envval STATION_HOST)"; pi="$(envval STATION_EDGE_IP)"
   [ -n "$host" ] || die "STATION_HOST missing from $ETC/station.env"
   san="DNS:$host"; [[ "$host" =~ ^[0-9.]+$|: ]] && san="IP:$host"
   [[ -n "$pi" && "$pi" != "$host" ]] && san="$san,IP:$pi"

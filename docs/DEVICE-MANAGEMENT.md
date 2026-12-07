@@ -93,6 +93,8 @@ Patch a canary device first. A device in any production ring is refused until th
 
 One canary device in `Base-Canary` and `APRS-Canary` covers both. `verify` also requires a fresh upload for each of the device's services that stores data (APRS: `aprs/`).
 
+Devices download packages only through the management station's apt cache (`apt-cacher-ng`, port 3142, Ubuntu archives only); `scan --refresh` and `apply` refresh the package lists through it.
+
 Plans are per OS target, so patch a canary of each architecture you run. The supported targets are `FLEET_OS_TARGETS` (`PATCH_TARGETS` overrides them for patching): `ubuntu:24.04:aarch64` (Pi) and `ubuntu:24.04:x86_64` (NUC). `detect` refuses a device whose reported architecture differs from the `arch` it was enrolled with.
 
 #### Patch recovery
@@ -221,7 +223,7 @@ The management station has two CAs of its own and two certificates they sign. Th
 **How automatic renewal works.** A systemd timer, `iot-fleet-renew-certs.timer`, runs `mgt-station/renew-certs.sh renew` as root once a day. It renews a certificate when fewer than 30 days remain, and does nothing otherwise. Renewal happens entirely on the management station: AWS and the Pis trust the CAs, not the individual certificates, so nothing changes in AWS and no administrator credentials are needed.
 
 - **Roles Anywhere client certificate:** a new private key and certificate are made, then tried against AWS first (`aws sts get-caller-identity` as `iot-fleet`). Only if AWS accepts them does the management station switch to them, in one step. The previous pair is kept. If AWS refuses the new pair or can't be reached, the current pair stays in use and the timer tries again the next day.
-- **Enrollment broker certificate:** reissued, then mosquitto is restarted. It is also reissued straight away when the management station's address (`STATION_HOST`, `STATION_PI_IP`) changes.
+- **Enrollment broker certificate:** reissued, then mosquitto is restarted. It is also reissued straight away when the management station's address (`STATION_HOST`, `STATION_EDGE_IP`) changes.
 - **Every renewal and failure** is written to the audit log (`/var/log/iot-fleet/audit.log`) and to syslog (tag `iot-fleet-renew-certs`).
 
 **Commands:**

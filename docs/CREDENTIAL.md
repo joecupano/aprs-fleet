@@ -54,7 +54,7 @@ flowchart LR
 | Credential | Key | Issuer | Validity | Extensions | Private key location |
 |---|---|---|---|---|---|
 | Station CA | EC P-256 | self | 10 years | `basicConstraints=critical,CA:TRUE`, SKI/AKI (OpenSSL `v3_ca` defaults; no `keyUsage`, no `pathlen`) | `/etc/iot-fleet/private/station-ca.key`, root, 0600 |
-| Enrollment broker | EC P-256, new key each renewal | Station CA | 825 days | SAN = `STATION_HOST` (DNS or IP) + `STATION_PI_IP`; `extendedKeyUsage=serverAuth`; `basicConstraints=CA:FALSE`; random 128-bit serial | `/etc/iot-fleet/mqtt/server.key`, `root:mosquitto` 0640 |
+| Enrollment broker | EC P-256, new key each renewal | Station CA | 825 days | SAN = `STATION_HOST` (DNS or IP) + `STATION_EDGE_IP`; `extendedKeyUsage=serverAuth`; `basicConstraints=CA:FALSE`; random 128-bit serial | `/etc/iot-fleet/mqtt/server.key`, `root:mosquitto` 0640 |
 | Roles Anywhere CA | EC P-256 | self | 10 years | `basicConstraints=critical,CA:TRUE`; `keyUsage=critical,keyCertSign,cRLSign` | `/etc/iot-fleet/private/rolesanywhere-ca.key`, root, 0600 |
 | Roles Anywhere client | EC P-256, new key each renewal | Roles Anywhere CA | 365 days | `basicConstraints=critical,CA:FALSE`; `keyUsage=critical,digitalSignature`; `extendedKeyUsage=clientAuth`; random 128-bit serial | `/var/lib/iot-fleet/rolesanywhere/current/key.pem`, `iot-fleet` 0600 |
 | Device certificate | EC P-256, generated on the Pi | AWS IoT (`CreateCertificateFromCsr`) | set by AWS IoT; `iotctl rotate inventory` reports `notAfter` | as issued by AWS IoT; CSR subject `CN=<thing>` | Pi, `/etc/greengrass/device.key`, 0600 |

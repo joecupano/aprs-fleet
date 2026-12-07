@@ -10,7 +10,7 @@ The steps alone, for readers who already know AWS Organizations, IAM Identity Ce
 ## Before you start
 
 - **Workstation:** Ubuntu 24.04 (WSL2 works), a browser, and SSH access to the management station.
-- **Management station:** a fresh, dedicated Ubuntu Server 24.04 host with outbound HTTPS to AWS. The Pis must reach it on TCP 443, 8443, 8883 and 8884 and UDP 53 and 123. Allow these only from the Pi networks.
+- **Management station:** a fresh, dedicated Ubuntu Server 24.04 host with outbound HTTPS to AWS. Edge devices must reach it on TCP 443, 3142, 8443, 8883 and 8884 and UDP 53 and 123. Allow these only from the device networks. It also needs outbound HTTP to the Ubuntu archives (the devices' apt cache).
 - **AWS console, before anything else**, in the account that becomes the Organization's management account ([Step 2 prerequisites](FIRST-TIME-SETUP.md#step-2-workstation2_configure_credentialssh-then-workstation2_configure_credentialssh---org)):
   1. Root user: MFA on, no access keys.
   2. An AWS Organization (all features) with two new member accounts: the **fleet account** (for example `aprs-fleet`) and the **TEAM account** (for example `aprs-team`). Root MFA on each.
@@ -103,8 +103,8 @@ Edit it and replace every placeholder:
 |---|---|
 | `AWS_REGION`, `ACCOUNT_ID`, `DATA_BUCKET`, `ART_BUCKET`, `TES_ROLE`, `TES_ALIAS`, `DEVICE_POLICY` | copy these values from `workstation/env.sh` on the workstation (not the whole file) |
 | `STATION_HOST` | the address the Pis use to reach the management station; an IP address is best |
-| `STATION_PI_IP` | the management station's own IP address on the Pi network |
-| `PI_NETWORKS` | the Pi networks as comma-separated CIDRs; never `0.0.0.0/0` |
+| `STATION_EDGE_IP` | the management station's own IP address on the edge device network |
+| `EDGE_NETWORKS` | the edge device networks as comma-separated CIDRs; never `0.0.0.0/0` |
 | `STATION_ENROLL_PORT` | `8884` |
 | `CRED_MODE` | `ec2` or `rolesanywhere` |
 | `RA_*` | leave these out for now |

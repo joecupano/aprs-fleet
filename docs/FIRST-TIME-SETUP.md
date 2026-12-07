@@ -209,7 +209,7 @@ The station CA and the Roles Anywhere CA are two separate CAs, both on the manag
 
 **Network**
 
-- **The management station is each Pi's only peer.** The Pi drops all inbound traffic and sends traffic only to the management station, on TCP 443/8443/8883/8884 and UDP 53/123. The one exception is described in [DEVICE-SETUP.md](DEVICE-SETUP.md#network-at-first-boot).
+- **The management station is each Pi's only peer.** The Pi drops all inbound traffic and sends traffic only to the management station, on TCP 443/3142/8443/8883/8884 and UDP 53/123 (3142 is the apt cache, used only for patching). The one exception is described in [DEVICE-SETUP.md](DEVICE-SETUP.md#network-at-first-boot).
 - **The management station's DNS answers only AWS names and its own.** Its TLS pass-through accepts only the Pi networks and the allow-listed AWS hostnames.
 - **The pass-through never decrypts.** It forwards the encrypted connection unchanged, so the management station can route AWS traffic and log the hostnames, but cannot read or forge it.
 
@@ -430,13 +430,14 @@ Do these steps in order. Each one says which machine it runs on: the **workstati
 
 - **Host:** a dedicated Ubuntu 24.04 (or Debian 13) server or VM, either an EC2 instance or an on-premises VM. A fresh install is best: `install.sh` sets it up from scratch.
 - **Network:**
-  - outbound HTTPS to AWS
-  - reachable by the Pis, at first boot and afterwards, on TCP 443, 8443, 8883 and 8884 and UDP 53 and 123. Restrict these to the Pi networks (`PI_NETWORKS`) in your firewall or security group
+  - outbound HTTPS to AWS, and outbound HTTP to `archive.ubuntu.com`, `security.ubuntu.com` and `ports.ubuntu.com` (the devices' apt cache)
+  - reachable by the edge devices, at first boot and afterwards, on TCP 443, 3142, 8443, 8883 and 8884 and UDP 53 and 123. Restrict these to the device networks (`EDGE_NETWORKS`) in your firewall or security group
   - reachable from the workstation by SSH
 - **Software `install.sh` installs from the repository** (all prebuilt, nothing compiled here):
   - AWS IoT [`localproxy`](https://github.com/aws-samples/aws-iot-securetunneling-localproxy) in `/usr/local/bin`, installed automatically by `install.sh` from `mgt-station/bin/localproxy` in the repository (prebuilt for Ubuntu 24.04 x86-64)
   - for an on-premises VM only: [`aws_signing_helper`](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html) in `/usr/local/bin`, installed automatically by `install.sh` from `mgt-station/bin/aws_signing_helper` in the repository (prebuilt for Ubuntu 24.04 x86-64)
-- **Software `install.sh` installs for you:** AWS CLI v2 (the official installer, if `aws` is missing), mosquitto, nginx (stream module), dnsmasq, chrony and python3-paho-mqtt.
+- **Software `install.sh` installs for you:** AWS CLI v2 (the official installer, if `aws` is missing), mosquitto, nginx (stream module), dnsmasq, chrony, apt-cacher-ng and python3-paho-mqtt.
+- **Package updates for the devices:** devices reach no archive directly. `apt-cacher-ng` on the management station listens on localhost and fetches only from the three Ubuntu archives above; nginx publishes it on `STATION_EDGE_IP:3142` to the device networks only. apt on each device still verifies Ubuntu's signatures, so the cache can serve packages but not alter them.
 
 ### S1. Prepare the host and SSH access (management station host, then workstation)
 
@@ -457,7 +458,7 @@ You set up the management station from the workstation over SSH.
 
 ### S4. Create `station.env` (management station)
 
-In the checkout: `cp mgt-station/station.env.example station.env`, then edit it. The example's values (account `111122223333`, `iot-mgmt.example.net`, `192.0.2.x`) are placeholders and must all be replaced. The file holds no secrets. `install.sh` refuses it if it contains AWS access keys or a `PI_NETWORKS` of `0.0.0.0/0`.
+In the checkout: `cp mgt-station/station.env.example station.env`, then edit it. The example's values (account `111122223333`, `iot-mgmt.example.net`, `192.0.2.x`) are placeholders and must all be replaced. The file holds no secrets. `install.sh` refuses it if it contains AWS access keys or a `EDGE_NETWORKS` of `0.0.0.0/0`.
 
 Keep this file in the checkout: it is the master copy. `install.sh` copies it to `/etc/iot-fleet/station.env` on every run, so make later changes here and re-run `install.sh`.
 
@@ -465,8 +466,8 @@ Keep this file in the checkout: it is the master copy. `install.sh` copies it to
 |---|---|---|
 | `AWS_REGION`, `ACCOUNT_ID`, `DATA_BUCKET`, `ART_BUCKET`, `TES_ROLE`, `TES_ALIAS`, `DEVICE_POLICY` | the same values as in `workstation/env.sh` | `workstation/env.sh` on the administrator's workstation (written by step 3). Copy those lines; do not copy `workstation/env.sh` itself, which also holds your SSO profile |
 | `STATION_HOST` | how the Pis will reach the management station: its IP address (preferred) or DNS name | your network. An IP avoids a brief DNS lookup on a Pi's first boot (see [Network at first boot](DEVICE-SETUP.md#network-at-first-boot)) |
-| `STATION_PI_IP` | the management station's own address on the Pi network. DNS, NTP and the TLS pass-through listen here | your network (`ip addr` on the management station) |
-| `PI_NETWORKS` | the networks the Pis connect from, as comma-separated CIDRs, never `0.0.0.0/0` | your network |
+| `STATION_EDGE_IP` | the management station's own address on the edge device network. DNS, NTP, the TLS pass-through and the apt cache listen here | your network (`ip addr` on the management station) |
+| `EDGE_NETWORKS` | the networks the edge devices connect from, as comma-separated CIDRs, never `0.0.0.0/0` | your network |
 | `STATION_ENROLL_PORT` | `8884`, unless you have a reason to change it | leave as is |
 | `CRED_MODE` | `ec2` if the management station is an EC2 instance, `rolesanywhere` if it is an on-premises VM | where it runs; it must match the step 8 form you use |
 | `RA_TRUST_ANCHOR_ARN`, `RA_PROFILE_ARN`, `RA_ROLE_ARN` | Roles Anywhere only. **Leave them out of the first run** | printed by step 8 in S6 |
