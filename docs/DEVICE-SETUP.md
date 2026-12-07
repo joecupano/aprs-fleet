@@ -101,15 +101,32 @@ Each device needs a **one-time enrollment token**. The token is a password for a
 ### 3. Write the image (workstation, or the NUC)
 
 - **Pi:** write `edge-rpi-….img.xz` onto each card with Raspberry Pi Imager: **Choose OS → Use custom**. Don't apply Imager's OS customisation settings; the image already has its only account, and cloud-init (which would read them) is removed. Leave the card in the reader: Ubuntu mounts its boot partition at `/media/$USER/system-boot`.
-- **NUC:** write `edge-nuc-….img.xz` onto the NUC's internal disk. Either take the SSD out and write it in a USB enclosure (`xz -dc edge-nuc-….img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress`), or boot the NUC once from an Ubuntu live USB and write it from there the same way. Check the device name with `lsblk` first. In the NUC's firmware: UEFI boot from the internal disk, Secure Boot may stay on (Ubuntu's shim is signed), and power-on after AC loss if it lives somewhere unattended.
+- **NUC:** write `edge-nuc-….img.xz` onto the NUC's internal disk. Either take the SSD out and write it in a USB enclosure (`xz -dc edge-nuc-….img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress`), or boot the NUC once from an Ubuntu live USB and write it from there the same way. Check the device name with `lsblk` first.
+
+#### NUC firmware checklist
+
+Set these once per NUC in its firmware setup (usually F2 or Del at power-on), before its first boot from the internal disk:
+
+| Setting | Value | Why |
+|---|---|---|
+| Boot mode | UEFI only (CSM / legacy boot off) | the image boots through EFI; `/boot/efi` is also a token location |
+| Boot order | internal disk first; USB boot off once the image is written | nobody can boot the NUC from a stick left in it |
+| Secure Boot | may stay on | Ubuntu's shim, GRUB and kernel are signed |
+| Firmware password | set, recorded with the device's records | keeps the boot settings as you left them |
+| Power on after AC loss | on (often "AC Recovery" or "Restore on AC Power Loss") | an unattended NUC comes back after a power cut |
+| Wake-on-LAN, PXE / network boot | off | nothing on the network can start or boot it |
+| Onboard WiFi and Bluetooth | on | services may scan; the baseline never connects WiFi |
+| Clock | correct to the minute (UTC is fine) | TLS checks fail on a far-off clock before NTP from the station takes over |
+
+Also check that the wired Ethernet port is the one built into the board: the thing name is derived from the first built-in wired NIC (USB adapters are skipped), so it stays the same if you add a USB adapter later.
 
 ### 4. Create tokens (management station)
 
-Each token is printed once and never again. The note is how you will recognise the Pi when it asks to enroll, so say where the card goes (letters, digits, spaces and `._:/-` only).
+Each token is printed once and never again. The note is how you will recognise the device when it asks to enroll, so say where it goes (letters, digits, spaces and `._:/-` only).
 
 ```bash
-iotctl token create --note "rack 2 card 7"                                     # one card
-for n in 1 2 3; do iotctl token create --note "batch 2026-12-04 card $n"; done  # several cards: label the cards 1, 2, 3
+iotctl token create --note "rack 2 card 7"                                     # one device
+for n in 1 2 3; do iotctl token create --note "batch 2026-12-04 card $n"; done  # several: label the cards or sticks 1, 2, 3
 ```
 
 - Tokens are single-use and expire after 14 days by default (`--expires-days N`, 1–90).
@@ -117,29 +134,37 @@ for n in 1 2 3; do iotctl token create --note "batch 2026-12-04 card $n"; done  
 
 ### 5. Write the tokens (workstation)
 
-Where the token goes:
-- **Pi:** onto the card's boot partition (`/media/$USER/system-boot`, the default).
-- **NUC:** onto a USB stick with one vfat partition labelled `IOT-TOKEN` (`sudo mkfs.vfat -n IOT-TOKEN /dev/sdX1` once; Ubuntu then mounts it at `/media/$USER/IOT-TOKEN`). Plug it into the NUC for its first boot; the NUC mounts it read-only, copies the token, wipes it from the stick, and the stick can be reused. If you can mount the NUC disk's EFI partition before installing it, writing the token there also works.
+There are three places a token can go. The device looks in this order, and the scripts recognise each one from its contents:
+
+| Target | Use for | How it's recognised | Notes |
+|---|---|---|---|
+| Pi boot partition (`system-boot`) | Pi | `config.txt` and `cmdline.txt` | the default: `/media/$USER/system-boot` |
+| EFI partition of the NUC's disk | NUC, when you write the disk on the workstation | an `EFI/` folder | mount the disk's first partition after writing the image |
+| USB stick labelled `IOT-TOKEN` | NUC (or a Pi) | a vfat filesystem with that label | prepare once with `sudo mkfs.vfat -n IOT-TOKEN /dev/sdX1`; Ubuntu mounts it at `/media/$USER/IOT-TOKEN` |
+
+- **The stick** is plugged into the device for its first boot. The device mounts it read-only, copies the token, then remounts it writable only to wipe the token, so the stick can be reused for the next device.
+- A path that matches none of the three is refused, so a token never lands on the wrong disk.
 
 Copy the printed line or lines, then:
 
 ```bash
 workstation/write-token.sh                          # one Pi card: paste the token when asked
-workstation/write-token.sh /media/$USER/IOT-TOKEN   # one token stick (NUC)
+workstation/write-token.sh /media/$USER/IOT-TOKEN   # one token stick
+workstation/write-token.sh /mnt/nuc-efi             # the EFI partition of a NUC disk
 workstation/write-tokens.sh                         # several cards or sticks: paste all the lines, press Enter
                                                     # on an empty line, then insert each numbered one in turn
 ```
 
-- **What the scripts check:** the target is a Pi boot partition, a NUC EFI partition or a vfat stick labelled `IOT-TOKEN`; the token is complete (the same format check the Pi makes); the card doesn't already hold a token, which catches a card you forgot to swap. They read the file back after writing it.
+- **What the scripts check:** the target is a Pi boot partition, a NUC EFI partition or a vfat stick labelled `IOT-TOKEN`; the token is complete (the same format check the device makes); the target doesn't already hold a token, which catches a card or stick you forgot to swap. They read the file back after writing it.
 - **What they print:** only the token id (the part before the `.`), never the secret. Match the ids against `iotctl token list` on the management station. The pasted token isn't shown on screen.
 - **Another mount point:** pass it as an argument, for example `workstation/write-token.sh /mnt/e`. On WSL2, mount the card's Windows drive letter first: `sudo mount -t drvfs E: /mnt/e`.
-- **Replacing a token on a card:** `workstation/write-token.sh --force`, then revoke the old token on the management station with `iotctl token revoke <id>` (the script prints the id).
+- **Replacing a token on a card or stick:** `workstation/write-token.sh --force`, then revoke the old token on the management station with `iotctl token revoke <id>` (the script prints the id).
 - **Tokens not written** (skipped, or the batch ended early) stay valid until they expire. The batch script lists them; revoke any you won't use.
 - **Eject each card or stick** before you remove it (eject icon in the Files app). The scripts flush the file to the card, but ejecting is still the safe way to remove it.
 
 ### 6. Boot and approve (device, then management station)
 
-Put each card in its Pi (or plug the token stick into the NUC), connect the wired network and whatever the device's services need (for APRS, the RTL-SDR dongle and antenna), and power it on. The device moves the token off the card or stick, generates its keys and asks to be enrolled. Then, on the management station:
+Put each card in its Pi (or plug the token stick into the NUC), connect the wired network and whatever the device's services need (for APRS, the RTL-SDR dongle and antenna), and power it on. The device moves the token off the card, EFI partition or stick, generates its keys and asks to be enrolled. Then, on the management station:
 
 ```bash
 iotctl enroll queue                            # thing, token, SSH host key fingerprint, OS, last seen
@@ -149,7 +174,7 @@ iotctl enroll approve edge-rpi-1a2b3c4d --base Base-Canary --service APRS-Canary
 ```
 
 - **The thing name** comes from the hardware: `edge-rpi-…` from the Pi's serial number, `edge-nuc-…` from the NUC's SMBIOS identity and built-in Ethernet MAC. `enroll show` also shows the reported platform (`rpi4`, `rpi5` or `nuc`).
-- **Before approving,** check that the token id and note match the card you prepared. `enroll show` displays who created the token and its note.
+- **Before approving,** check that the token id and note match the device you prepared. `enroll show` displays who created the token and its note.
 - **Approving:**
   - checks the OS, architecture and platform the device reported (`enroll show`) against the supported targets: an `edge-rpi-…` must report `aarch64`, an `edge-nuc-…` `x86_64`
   - issues the certificate from the device's CSR, binds it exclusively to the thing, records its `platform` and `arch` as thing attributes, adds the thing to its rings, and pins the device's SSH host key
@@ -168,7 +193,7 @@ iotctl enroll verify edge-rpi-1a2b3c4d          # after the device picked up its
 iotctl status edge-rpi-1a2b3c4d                 # deployments and installed components
 ```
 
-The device destroys its token once enrolled. It then runs whatever releases are deployed to its rings. If a ring has no deployment yet, the device waits; publish and deploy one with [APP-MANAGEMENT.md](APP-MANAGEMENT.md#your-first-release).
+The device destroys its token once enrolled. It then runs whatever releases are deployed to its rings. If a ring has no deployment yet, the device waits; publish and deploy one with [APP-MANAGEMENT.md](APP-MANAGEMENT.md#your-first-releases).
 
 ## Network at first boot
 
@@ -183,6 +208,8 @@ After enrollment, a device talks only to the management station, and only over w
 | `workstation/image/build-image.sh` says arm64 binfmt is not registered | `sudo apt install qemu-user-static binfmt-support`, then check `ls /proc/sys/fs/binfmt_misc/qemu-aarch64` |
 | `bundle` says a station file is missing | The station was installed before it published `/etc/iot-fleet/public/`. Re-run `sudo mgt-station/install.sh --env station.env` on it |
 | A token script says the path is not a token target | The card or stick isn't mounted, or you passed the wrong path. Ubuntu mounts a Pi card at `/media/$USER/system-boot` and a token stick at `/media/$USER/IOT-TOKEN`; the stick must be vfat with exactly that label. On WSL2, mount the drive letter first |
-| Device never appears in `iotctl enroll queue` | Is the token on the card's boot partition or the `IOT-TOKEN` stick (`iot-enroll.token`) and not expired (`iotctl token list`)? Is the wired network connected (WiFi is never used)? Can the device reach the management station on 8884? Check `journalctl -u iot-enrolld` and the mosquitto log on the management station |
+| Device never appears in `iotctl enroll queue` | Is the token on the card's boot partition, the NUC's EFI partition or the `IOT-TOKEN` stick (`iot-enroll.token`) and not expired (`iotctl token list`)? Is the wired network connected (WiFi is never used)? Can the device reach the management station on 8884? Check `journalctl -u iot-enrolld` and the mosquitto log on the management station |
 | Request shows `conflict` | Two tokens claimed one thing, or a device changed its CSR. Reject the wrong one with `iotctl enroll reject <token> --reason …` |
+| NUC doesn't boot the image | Firmware still in legacy/CSM mode, or the internal disk isn't first in the boot order ([NUC firmware checklist](#nuc-firmware-checklist)) |
+| NUC enrolled under a new thing name after a hardware change | The name comes from the SMBIOS UUID, board serial and built-in NIC MAC. A replaced board is a new device: retire the old thing ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#retire-a-device)) and enroll it again |
 | Approved, but `verify` says `NOT_REGISTERED` | The device checks back every 30 s, backing off to 10 min. Then check that Greengrass can reach AWS through the management station (nginx stream log `/var/log/nginx/iot-fleet-stream.log`) |

@@ -1,6 +1,6 @@
 # Testing
 
-This document is for people who change the code in this repository. It covers the local checks, which need no AWS account, network or Pi, and the live acceptance sequence for an AWS sandbox with two Raspberry Pis.
+This document is for people who change the code in this repository. It covers the local checks, which need no AWS account, network or device, and the live acceptance sequence for an AWS sandbox with two Raspberry devices.
 
 Every script the documentation invokes is committed executable (Git mode `100755`). Maintainers change modes with `git update-index --chmod=+x <file>`; `tests/test_release.sh` checks every script the documents mention.
 
@@ -12,7 +12,7 @@ Run these on the workstation before changing anything on the management station:
 tests/run.sh
 ```
 
-This runs, without AWS, network or Pi:
+This runs, without AWS, network or device:
 - `bash -n` on every script, including the files embedded in `host-prep.sh`
 - Python compile checks
 - rendering of every deployment, policy and management station configuration
@@ -38,41 +38,41 @@ This runs, without AWS, network or Pi:
 | `tests/test_tokencard.sh` | workstation token writers: format and target checks (Pi boot partition, NUC EFI partition, `IOT-TOKEN` stick), batch order, unswapped cards; the same locations as the first-boot agent |
 | `tests/test_enrollsvc.py` | the full first-boot protocol between the real agent and the real management station service, in-process; NUC thing names (SMBIOS plus the built-in wired NIC, duplicate UUIDs, USB adapters ignored); Pi model detection; token search order (boot partition, EFI partition, USB stick) |
 
-## Sandbox acceptance sequence (two Pis)
+## Sandbox acceptance sequence (one Pi and one NUC)
 
-Run this only when an AWS sandbox account, a sandbox management station and two test Pis are explicitly available for changes. To reset the sandbox afterwards, see [LAB-SETUP.md](LAB-SETUP.md).
+Run this only when an AWS sandbox account, a sandbox management station and two test devices (a Pi and a NUC) are explicitly available for changes. To reset the sandbox afterwards, see [LAB-SETUP.md](LAB-SETUP.md).
 - Use synthetic callsigns.
 - Record results without secrets: no tokens, keys or account IDs. Certificate IDs may be truncated.
 
 **Setup:**
 1. [First-time setup](FIRST-TIME-SETUP.md) Part 2 (console prerequisites, AWS steps 1–3, `workstation/setup-org.sh`, steps 4–9) in a sandbox Organization: its management account, a fleet member account and a TEAM member account.
 2. First-time setup Part 3: install the management station and run `iotctl endpoints`. Add one administrator, `alice`. Create a second account, `bob`, but do not add it to `iot-management`.
-3. Build both images ([DEVICE-SETUP.md](DEVICE-SETUP.md)): device A is a Pi (rpi image), device B a NUC (nuc image, token on an `IOT-TOKEN` stick).
+3. Build both images ([DEVICE-SETUP.md](DEVICE-SETUP.md)): device A is a Raspberry Pi (rpi image), device B a NUC (nuc image, token on an `IOT-TOKEN` stick).
 4. `iotctl release prepare base p1`; `iotctl release prepare aprs r1 --config MYCALL=N0CALL-10` (a synthetic callsign), then `iotctl release publish-release aprs r1`.
 
 | # | Action | Expected |
 |---|---|---|
 | 1 | `bob` (not in `iot-management`) runs `iotctl token list` | Refused by sudo or by the membership check. No audit start entry |
-| 2 | Flash both cards and write tokens (`alice`). Boot both Pis | Both appear in `iotctl enroll queue` with distinct host-key fingerprints. Nothing created in AWS (`aws iot list-things` unchanged) |
-| 3 | Copy Pi A's token to a third card and boot it in another Pi | Its request is refused (token bound to A) or held as a conflict. It never gets a certificate |
+| 2 | Write both images and tokens (`alice`). Boot both devices | Both appear in `iotctl enroll queue` with distinct host-key fingerprints. Nothing created in AWS (`aws iot list-things` unchanged) |
+| 3 | Copy device A's token to a second Pi card and boot it in another Pi | Its request is refused (token bound to A) or held as a conflict. It never gets a certificate |
 | 4 | `alice` approves A and B with `--base Base-Canary --service APRS-Canary`; `iotctl enroll verify` both | Two things with distinct, exclusively attached certificates. Tokens consumed, and their broker logins gone (`mosquitto_sub` with the old token fails) |
-| 5 | **Pi isolation:** from a laptop on the Pi network, `nmap` Pi A | All ports filtered. On Pi A (via tunnel), `curl https://example.com` fails and `curl https://<s3 bucket>.s3.<region>.amazonaws.com` reaches AWS |
+| 5 | **Device isolation:** from a laptop on the device network, `nmap` device A | All ports filtered. On device A (via tunnel), `curl https://example.com` fails and `curl https://<s3 bucket>.s3.<region>.amazonaws.com` reaches AWS |
 | 6 | **Management station gateway:** from outside `EDGE_NETWORKS`, connect to management station 443/3142/8883/53 | Refused. From a device network, a non-allow-listed SNI is closed, and the apt cache refuses any URL outside the Ubuntu archives (`curl -x http://<station>:3142 http://example.com/` fails) |
-| 7 | Deploy `base p1` to `Base-Canary` and `aprs r1` to `APRS-Canary`; run `verify-canary base p1 <A>` and `verify-canary aprs r1 <A>` | Both pass, with SecureTunneling, SystemLogForwarder, Receiver and Uploader running. CloudWatch logs and an S3 object for A exist |
+| 7 | Deploy `base p1` to `Base-Canary` and `aprs r1` to `APRS-Canary`; run `verify-canary base p1` and `verify-canary aprs r1` on A (`aarch64`) and on B (`x86_64`) | All pass, with SecureTunneling, SystemLogForwarder, Receiver and Uploader running on both architectures, and CloudWatch logs and an S3 object for each |
 | 8 | **Cross-device:** with A's certificate, subscribe to `$aws/things/<B>/tunnels/notify` and publish `$aws/things/<B>/jobs/x`. With A's TES credentials, write `aprs/thing=<B>/x` and the artifact bucket | All denied |
 | 9 | `iotctl tunnel ssh <A>`: `id`, `sudo -n true`, try `ssh-add -l`, try `~C` | Session as `iot-admin` with working sudo. No agent, no escape. Audit shows `actor=alice` and the tunnel is tagged `actor=alice` |
 | 10 | On A, `getent passwd` shells; try password SSH to A from the LAN | Only `iot-admin` is login-capable. LAN SSH is refused (firewall and localhost-only sshd) |
 | 11 | **Failed rollout:** APRS release r2 with a Receiver whose `Run` exits 1, deploy to `APRS-Canary` | Rolls back; SecureTunneling (from Base) keeps running. `verify-canary aprs r2` fails, so `APRS-Prod` promotion is refused |
 | 12 | Redeploy `aprs r1` to `APRS-Canary` | Both back on r1 |
 | 13 | **Patch A:** `detect`, `scan`, `apply`, `reboot`, `verify` | `scan` changes nothing. After reboot the firewall is reloaded, the tunnel works, Greengrass is HEALTHY and uploads resume |
-| 14 | **Rotate A:** `rotate start`, `verify`, `rollback`; again `start`, `verify`, `finalize`, `verify` | Pi reconnects after rollback on the previous certificate. After finalize the old certificate is refused |
+| 14 | **Rotate A:** `rotate start`, `verify`, `rollback`; again `start`, `verify`, `finalize`, `verify` | Device reconnects after rollback on the previous certificate. After finalize the old certificate is refused |
 | 15 | **Retire B:** preview, then `--apply` | B's certificate is REVOKED, B is gone from the core devices, its host key is unpinned, and its S3 data is still readable |
 | 16 | `gpasswd -d alice iot-management`; `alice` runs `iotctl token list` | Refused immediately. No device change needed |
 | 17 | **SCP:** with the standing `AdministratorAccess` (before Part 4), try `aws greengrassv2 create-deployment` and `aws iot create-certificate-from-csr` on the workstation; try `aws cloudtrail stop-logging --name iot-fleet-account-trail` (if it exists) with `IoTFleetBreakGlass` | Both fleet calls are denied by a service control policy. The trail call is denied. `iotctl` deployments still work |
 | 18 | **Part 4:** deploy TEAM; request `AdministratorAccess` on the fleet account as an `IoTFleetAdmins` member, approve it as an `IoTFleetApprovers` member, sign in, then end the request | The session works while the request is active, and an `iot-fleet-access-elevated-session` alert arrives from the fleet account. After the request ends, the assignment is gone |
 | 19 | **Part 4:** remove the standing `AdministratorAccess` assignment from `IoTFleetAdmins` | A `DeleteAccountAssignment` alert arrives. `iotctl endpoints` still works. A bootstrap script now fails with access denied |
 | 20 | Sign in with `IoTFleetReadOnly`; try to cancel a deployment and revoke a certificate | Views work; both changes are denied |
-| 21 | Sign in with `IoTFleetBreakGlass`; deactivate Pi A's certificate, then try to create a deployment | Session alert arrives. Deactivation works, and the deployment is denied. Reactivate it through a TEAM request afterwards |
+| 21 | Sign in with `IoTFleetBreakGlass`; deactivate device A's certificate, then try to create a deployment | Session alert arrives. Deactivation works, and the deployment is denied. Reactivate it through a TEAM request afterwards |
 
 Capture per step:
 
@@ -93,6 +93,8 @@ These are implemented to the documentation available, but only a sandbox can pro
    - `aws.greengrass.SecureTunneling` and `aws.greengrass.SystemLogForwarder` deploy and run
    - the Uploader's dependency on `aws.greengrass.TokenExchangeService` resolves to nucleus lite's built-in token service
    - the CloudWatch log group naming used by SystemLogForwarder, against the device role's log scopes
+   - the platform architecture nucleus lite reports on a NUC: the Receiver's manifests and `check-recipe` assume `amd64` (Pi: `aarch64`). If it reports `x86_64`, change `RECIPE_ARCHES` in `fleetlib.py` and the recipe
+   - the Receiver's Install step unpacks its zip into `{work:path}/runtime` (`unpack-runtime.py`), and on both a Pi and a NUC the bundled `rtl_fm` and `direwolf` run with only the baseline's libraries; `edge/aprs_check.sh` finds the runtime under `/var/lib/greengrass`
 3. **Management station gateway:**
    - Greengrass, the credentials provider, S3 (including AWS-owned artifact buckets) and secure tunneling all work through the nginx SNI pass-through with dnsmasq answering `*.amazonaws.com`
    - the allow-list covers every hostname actually used

@@ -1,13 +1,13 @@
 # First-time setup
 
-This document takes you from nothing to a working management station, connected to AWS and ready to enroll Raspberry Pis. Do it once. Work through the three parts in order; each step says which machine it runs on.
+This document takes you from nothing to a working management station, connected to AWS and ready to enroll Raspberry devices. Do it once. Work through the three parts in order; each step says which machine it runs on.
 
 1. [Administrator Workstation Setup](#part-1-administrator-workstation-setup): prepare your own machine.
 2. [AWS Services Setup](#part-2-aws-services-setup): set up the AWS accounts and create the fleet's resources.
 3. [Management Station Setup](#part-3-management-station-setup): build the server that runs the fleet.
 4. [Lock Down Administrator Access](#part-4-lock-down-administrator-access): replace standing administrator access with approved, time-limited access (TEAM) once everything works.
 
-When you finish, continue with [What next](#what-next): [DEVICE-SETUP.md](DEVICE-SETUP.md) to build an image and enroll your first Pi, then [APP-MANAGEMENT.md](APP-MANAGEMENT.md) for your first software release.
+When you finish, continue with [What next](#what-next): [DEVICE-SETUP.md](DEVICE-SETUP.md) to build an image and enroll your first device, then [APP-MANAGEMENT.md](APP-MANAGEMENT.md) for your first software release.
 
 ## The three machines
 
@@ -15,7 +15,7 @@ When you finish, continue with [What next](#what-next): [DEVICE-SETUP.md](DEVICE
 |---|---|---|---|
 | **Administrator workstation** | your own Ubuntu laptop, desktop or VM | the person setting up AWS and the management station | your personal AWS sign-in (short-lived), build tools, a checkout of this repository |
 | **Management station** | a dedicated Ubuntu 24.04 server or VM (EC2 or on-premises) | administrators, through `iotctl` only | the fleet's secrets and its AWS role. No build tools, no personal AWS credentials |
-| **Raspberry Pi receivers** | the APRS receivers in the field | nobody logs in directly | each Pi's own private key, created on the Pi |
+| **Raspberry Pi receivers** | the APRS receivers in the field | nobody logs in directly | each device's own private key, created on the device |
 
 ## Order at a glance
 
@@ -44,7 +44,7 @@ Each row finishes before the next starts.
 
 ### What the workstation is for
 
-The workstation is where you **prepare** things: you set up AWS, build SD-card images and set up the management station over SSH. It is the only machine that ever holds administrator-level AWS credentials, and only for the one-time AWS setup. Once the management station is running, day-to-day fleet work happens on the management station, not here.
+The workstation is where you **prepare** things: you set up AWS, build device images and component artifacts, and set up the management station over SSH. It is the only machine that ever holds administrator-level AWS credentials, and only for the one-time AWS setup. Once the management station is running, day-to-day fleet work happens on the management station, not here.
 
 | Function | When | Where documented |
 |---|---|---|
@@ -52,21 +52,22 @@ The workstation is where you **prepare** things: you set up AWS, build SD-card i
 | Connect over SSH to a fresh Ubuntu 24.04 server or VM and turn it into the management station: copy files to it and run the installer there | once per management station | [Part 3](#part-3-management-station-setup) |
 | Roles Anywhere only: fetch the management station's public CA certificate and register it in AWS | once per management station | [S6](#s6-roles-anywhere-handoff-workstation-then-management-station-rolesanywhere-only) |
 | Build edge images (Pi and NUC), start to finish: pin the Ubuntu base images and Greengrass, create a bundle per platform from the management station's public identity (`workstation/image.sh`), then build each image with `workstation/image/build-image.sh`. The management station takes no part | when the device baseline, a base image, Greengrass or the management station's key, CA or address changes | [DEVICE-SETUP.md](DEVICE-SETUP.md) |
-| Flash each receiver's SD card and write its one-time enrollment token onto it (`workstation/write-token.sh`, `workstation/write-tokens.sh`) | for each new Pi | [DEVICE-SETUP.md](DEVICE-SETUP.md) |
+| Write each device's image (Pi card or NUC disk) and its one-time enrollment token (`workstation/write-token.sh`, `workstation/write-tokens.sh`) | for each new device | [DEVICE-SETUP.md](DEVICE-SETUP.md) |
+| Build a service's self-contained component artifacts (`workstation/components/build-artifact.sh`) | when a component's bundled programs change | [APP-MANAGEMENT.md](APP-MANAGEMENT.md#self-contained-artifacts) |
 | Edit and test this repository's code (`tests/run.sh`) before the management station picks it up | whenever you change code | [TESTING.md](TESTING.md) |
 
 **What the workstation never does:**
 
-- It never connects to a Pi. Pis accept connections only from the management station.
+- It never connects to a device. Devices accept connections only from the management station.
 - It never runs `iotctl` or holds fleet secrets (the management station's keys, enrollment tokens or device certificates).
 - It is never the management station itself. Keep the two machines separate so your personal administrator credentials and the build tools never sit next to the fleet's secrets.
 
-**What the management station never does:** build Pi images or hold image-build tools. It only publishes the public files the image needs (`/etc/iot-fleet/public/`).
+**What the management station never does:** build device images or component artifacts, or hold their build tools. It only publishes the public files the image needs (`/etc/iot-fleet/public/`).
 
 ### Workstation requirements
 
 - **Operating system:** Ubuntu 24.04 (desktop, server, a VM, or WSL2 on Windows). Other recent Debian-based systems usually work, but the commands here are tested on Ubuntu 24.04.
-- **Network:** internet access (AWS, GitHub, Ubuntu package mirrors) and SSH access to the management station. The workstation does not need to be on the Pi network.
+- **Network:** internet access (AWS, GitHub, Ubuntu package mirrors) and SSH access to the management station. The workstation does not need to be on the device network.
 - **A web browser** for the AWS sign-in (IAM Identity Center opens a browser page to approve the login).
 
 ### Install the software
@@ -78,7 +79,8 @@ Grouped by what it is for. Install only the groups you need.
 | Everything (base tools) | `sudo apt install -y git curl unzip openssl python3 openssh-client` | Most are already on Ubuntu. Used by the AWS setup scripts and `tests/run.sh` |
 | AWS setup | AWS CLI v2: `workstation/1_install_aws-cli.sh`, run from the checkout in [Part 2, step 1](#step-1-workstation1_install_aws-clish) | The script downloads the official installer from AWS. Do not use the Ubuntu `awscli` package, which is version 1 |
 | Edge image build | `sudo apt install -y xz-utils qemu-utils qemu-user-static binfmt-support cloud-guest-utils e2fsprogs gpg ubuntu-keyring ubuntu-cloudimage-keyring` | `workstation/image/build-image.sh` loop-mounts images and chroots into them (needs `sudo`). `qemu-user-static` lets an `x86_64` workstation run the arm64 Pi image's chroot; `qemu-utils` converts the NUC cloud image; the keyrings verify Ubuntu's signed checksums |
-| Writing SD cards | [Raspberry Pi Imager](https://www.raspberrypi.com/software/) (`sudo snap install rpi-imager`) and an SD-card reader | For the build Pi and for each receiver's card |
+| Component artifacts | `sudo apt install -y binutils ubuntu-keyring` (apt, `dpkg-deb` and python3 are already there) | `workstation/components/build-artifact.sh` builds a service's self-contained per-architecture zips ([APP-MANAGEMENT.md](APP-MANAGEMENT.md#self-contained-artifacts)) |
+| Writing devices | Pi: [Raspberry Pi Imager](https://www.raspberrypi.com/software/) (`sudo snap install rpi-imager`) and an SD-card reader. NUC: a USB SSD enclosure or an Ubuntu live USB, and a USB stick for tokens | See [DEVICE-SETUP.md](DEVICE-SETUP.md#3-write-the-image-workstation-or-the-nuc) |
 
 **WSL2 note:** WSL2 works for the AWS setup. Image builds need loop devices and binfmt, which a default WSL2 kernel may not offer; a native Ubuntu workstation or VM is the safer choice. WSL2 cannot see SD-card readers by default, so run Raspberry Pi Imager on Windows instead.
 
@@ -88,7 +90,7 @@ Clone the repository on the workstation. The management station gets its own che
 
 ```bash
 git clone <repo-url> aprs-fleet && cd aprs-fleet
-tests/run.sh                     # all local checks; no AWS, network or Pi needed
+tests/run.sh                     # all local checks; no AWS, network or device needed
 ```
 
 Every script the documentation invokes is committed executable (Git mode `100755`). On a filesystem that drops executable bits, run scripts with `bash <script>`.
@@ -103,13 +105,13 @@ Only these items. The enrollment tokens are the only secrets, and they travel on
 | `rolesanywhere-ca.pem` | management station → workstation | Roles Anywhere only. This is a CA *certificate*: a public file that lets AWS check the management station's identity. Its private key never leaves the management station (S6) |
 | `RA_TRUST_ANCHOR_ARN`, `RA_PROFILE_ARN`, `RA_ROLE_ARN` | workstation → management station | Roles Anywhere only. These are AWS resource names, not passwords (S6) |
 | the management station's public identity: `/etc/iot-fleet/public/` (`station-ca.pem`, `station-key.pub`, `station.conf`, `host-prep.sha256`) | management station → workstation | copied by `workstation/image.sh bundle` as input to the image build, which happens entirely on the workstation ([DEVICE-SETUP.md](DEVICE-SETUP.md)). All public: no private keys |
-| enrollment tokens | management station → workstation | **secret**, one per SD card. Copied from the `iotctl token create` output and pasted into `workstation/write-token.sh` or `workstation/write-tokens.sh` ([DEVICE-SETUP.md](DEVICE-SETUP.md)) |
+| enrollment tokens | management station → workstation | **secret**, one per device. Copied from the `iotctl token create` output and pasted into `workstation/write-token.sh` or `workstation/write-tokens.sh` ([DEVICE-SETUP.md](DEVICE-SETUP.md)) |
 
 ---
 
 ## Part 2: AWS Services Setup
 
-The AWS setup, also called the bootstrap, is nine scripts, `1_…sh` to `9_…sh`, plus one organization-level script, `workstation/setup-org.sh`. Together they create everything the fleet needs: storage buckets, permissions, the device policy, the deployment groups, access for people, a guardrail policy and alerts. You run them **once**, from the administrator workstation, signed in as an AWS administrator. Afterwards nobody keeps administrator access to the fleet ([Part 4](#part-4-lock-down-administrator-access)). The management station and the Pis get their own short-lived credentials. People get read-only or emergency-stop access, and request administrator access through TEAM when a change is planned.
+The AWS setup, also called the bootstrap, is nine scripts, `1_…sh` to `9_…sh`, plus one organization-level script, `workstation/setup-org.sh`. Together they create everything the fleet needs: storage buckets, permissions, the device policy, the deployment groups, access for people, a guardrail policy and alerts. You run them **once**, from the administrator workstation, signed in as an AWS administrator. Afterwards nobody keeps administrator access to the fleet ([Part 4](#part-4-lock-down-administrator-access)). The management station and the devices get their own short-lived credentials. People get read-only or emergency-stop access, and request administrator access through TEAM when a change is planned.
 
 **The fleet lives in its own AWS account.** You use an AWS Organization with three accounts:
 
@@ -135,7 +137,7 @@ You don't need to know PKI (public-key infrastructure) or AWS well to run this p
 - **Certificate:** a public file that says "this public key belongs to this name", signed by a certificate authority. Certificates are not secret; the private key that goes with one is.
 - **Certificate authority (CA):** a key pair whose only job is signing certificates. Trusting a CA means accepting every certificate it has signed. The CA's own certificate is public; its private key must be guarded, because whoever holds it can issue certificates.
 - **Certificate signing request (CSR):** a request that carries a new public key to a CA, asking for a certificate. The private key is never part of it, so a machine can get a certificate without its private key ever leaving.
-- **Trust anchor:** the CA certificate a party is configured to trust. A Pi, for example, ships with two built into its image.
+- **Trust anchor:** the CA certificate a party is configured to trust. A device, for example, ships with two built into its image.
 
 **AWS:**
 
@@ -159,13 +161,13 @@ Every connection in the fleet starts with one side proving its identity to the o
 | Operators and break-glass users | AWS console (fleet account) | Identity Center sign-in with MFA | `IoTFleetReadOnly` (8-hour sessions) or `IoTFleetBreakGlass` (1-hour sessions), through their groups | `workstation/setup-org.sh` |
 | Management station (EC2) | AWS | the EC2 instance profile: AWS hands the instance temporary credentials through its metadata service (IMDSv2) | `IoTFleetStationRole` | step 8 (`ec2`) |
 | Management station (on-premises VM) | AWS | its own certificate, signed by its own Roles Anywhere CA; AWS trusts that CA as a trust anchor | `IoTFleetStationRole` | the CA in S5; the trust anchor in step 8 (`rolesanywhere`), run in S6 |
-| Management station | Pis, during enrollment | its MQTT server certificate, signed by the *station CA*. Pis trust that CA because it is built into the image | — | S5; the image in [DEVICE-SETUP.md](DEVICE-SETUP.md) |
-| Management station | Pis, for SSH | the `iot-fleet` SSH key, whose public half is built into the image | — | S5; the image in [DEVICE-SETUP.md](DEVICE-SETUP.md) |
-| Pi | management station, during enrollment | its one-time enrollment token | — | [DEVICE-SETUP.md](DEVICE-SETUP.md) |
-| Pi | AWS | its device certificate, issued by AWS IoT from the Pi's CSR when an administrator approves it | the IoT policy `IoTFleetCoreDevicePolicy`, and `GreengrassV2TokenExchangeRole` through the role alias (1-hour credentials) | steps 5 and 6; the certificate in [DEVICE-SETUP.md](DEVICE-SETUP.md) |
-| AWS | Pi | AWS's own server certificates. The Pi trusts Amazon Root CA 1, built into the image | — | the image |
+| Management station | Devices, during enrollment | its MQTT server certificate, signed by the *station CA*. Devices trust that CA because it is built into the image | — | S5; the image in [DEVICE-SETUP.md](DEVICE-SETUP.md) |
+| Management station | Devices, for SSH | the `iot-fleet` SSH key, whose public half is built into the image | — | S5; the image in [DEVICE-SETUP.md](DEVICE-SETUP.md) |
+| Device | management station, during enrollment | its one-time enrollment token | — | [DEVICE-SETUP.md](DEVICE-SETUP.md) |
+| Device | AWS | its device certificate, issued by AWS IoT from the device's CSR when an administrator approves it | the IoT policy `IoTFleetCoreDevicePolicy`, and `GreengrassV2TokenExchangeRole` through the role alias (1-hour credentials) | steps 5 and 6; the certificate in [DEVICE-SETUP.md](DEVICE-SETUP.md) |
+| AWS | Device | AWS's own server certificates. The device trusts Amazon Root CA 1, built into the image | — | the image |
 
-The station CA and the Roles Anywhere CA are two separate CAs, both on the management station. The station CA only vouches for the management station to the Pis. The Roles Anywhere CA only vouches for the management station to AWS. Neither CA signs device certificates; AWS IoT does that.
+The station CA and the Roles Anywhere CA are two separate CAs, both on the management station. The station CA only vouches for the management station to the devices. The Roles Anywhere CA only vouches for the management station to AWS. Neither CA signs device certificates; AWS IoT does that.
 
 #### What each identity holds
 
@@ -175,18 +177,18 @@ The station CA and the Roles Anywhere CA are two separate CAs, both on the manag
 | `iot-fleet` (management station service account) | `/var/lib/iot-fleet` (0700) | device SSH key, broker login, Roles Anywhere client key (if used), enrollment state | all AWS calls (short-lived role credentials) and all device sessions |
 | root (management station) | `/etc/iot-fleet/private` (0700) | the station CA key and the Roles Anywhere CA key | signing the management station's own certificates, daily if due ([certificate renewal](DEVICE-MANAGEMENT.md#certificates-on-the-management-station)) |
 | `IoTFleetStationRole` | AWS IAM | — | least-privilege fleet operations (`workstation/build/policies/station.json`) |
-| Device certificate | Pi `/etc/greengrass/device.key` | private key generated on the Pi | AWS IoT Core, Greengrass, the device role (own S3 prefix) |
-| `iot-admin` (Pi) | Pi | the management station's public key only | SSH from localhost (secure tunnel), `sudo` |
-| Enrollment token | SD card boot partition, then Pi private state | one-time secret; the management station keeps only hashes | the first MQTT/TLS login to the management station |
+| Device certificate | device `/etc/greengrass/device.key` | private key generated on the device | AWS IoT Core, Greengrass, the device role (own S3 prefix) |
+| `iot-admin` (Pi) | Device | the management station's public key only | SSH from localhost (secure tunnel), `sudo` |
+| Enrollment token | Pi boot partition, NUC EFI partition or `IOT-TOKEN` stick, then the device's private state | one-time secret; the management station keeps only hashes | the first MQTT/TLS login to the management station |
 
 #### Security notes
 
 **Credentials**
 
-- **No long-lived AWS keys anywhere.** People sign in through Identity Center, with MFA, and receive short-lived credentials. The management station uses an EC2 instance profile or IAM Roles Anywhere, and Pis use 1-hour credentials from their certificates. `iotctl` refuses to run if any static key is configured.
+- **No long-lived AWS keys anywhere.** People sign in through Identity Center, with MFA, and receive short-lived credentials. The management station uses an EC2 instance profile or IAM Roles Anywhere, and devices use 1-hour credentials from their certificates. `iotctl` refuses to run if any static key is configured.
 - **Administrator credentials stay on the workstation.** The AWS setup scripts refuse to run on the management station, which only ever holds the least-privilege `IoTFleetStationRole`.
 - **No standing administrator access to the fleet.** After the setup, `AdministratorAccess` on the fleet account is granted only through TEAM: requested for a stated time, approved by someone in `IoTFleetApprovers`, and removed automatically ([Part 4](#part-4-lock-down-administrator-access)). Operators get `IoTFleetReadOnly`; a small group gets `IoTFleetBreakGlass`, which can only stop things. Neither can deploy, issue certificates, open tunnels or change IAM. Every administrator or break-glass session, every Identity Center or Organization policy change, and any root user activity sends an alert email.
-- **Only the management station starts things on the Pis.** The service control policy `IoTFleetGuardrails` on the fleet account denies deploying, publishing components, issuing device certificates, attaching IoT policies, changing rings, creating jobs and opening tunnels to everyone except `IoTFleetStationRole`, **including administrators**. A stolen administrator session can't push software to the fleet. It also keeps the fleet account's alerts and trail out of reach of anything but an administrator session, and the account can't leave the Organization.
+- **Only the management station starts things on the devices.** The service control policy `IoTFleetGuardrails` on the fleet account denies deploying, publishing components, issuing device certificates, attaching IoT policies, changing rings, creating jobs and opening tunnels to everyone except `IoTFleetStationRole`, **including administrators**. A stolen administrator session can't push software to the fleet. It also keeps the fleet account's alerts and trail out of reach of anything but an administrator session, and the account can't leave the Organization.
 
 **Least privilege: what each step allows.** Each permission is as narrow as the job needs. You can read every policy offline with `workstation/lib/policy.sh render`.
 
@@ -202,30 +204,32 @@ The station CA and the Roles Anywhere CA are two separate CAs, both on the manag
 
 **Device identity and enrollment**
 
-- **Each Pi's private key is made on the Pi and never leaves it.** It is an EC P-256 key, generated on first boot. The management station sees only the Pi's CSR and the finished, public certificate.
-- **Enrollment needs two things:** a one-time, expiring token per SD card (the management station keeps only hashes), and a person approving the request in the management station's queue. A serial number or claimed ring alone authorizes nothing.
+- **Each device's private key is made on the device and never leaves it.** It is an EC P-256 key, generated on first boot. The management station sees only the device's CSR and the finished, public certificate.
+- **Enrollment needs two things:** a one-time, expiring token per device (the management station keeps only hashes), and a person approving the request in the management station's queue. A serial number or claimed ring alone authorizes nothing.
 - **The image holds no per-device identity.** It contains no device keys, no certificates and no tokens, only public trust anchors and the management station's public SSH key, so a copied image is not a copied device.
-- **Trust anchors on the Pi:** the station CA, for enrollment, and Amazon Root CA 1, for AWS, end to end. Both come from the image.
+- **Trust anchors on the device:** the station CA, for enrollment, and Amazon Root CA 1, for AWS, end to end. Both come from the image.
 
 **Network**
 
-- **The management station is each Pi's only peer.** The Pi drops all inbound traffic and sends traffic only to the management station, on TCP 443/3142/8443/8883/8884 and UDP 53/123 (3142 is the apt cache, used only for patching). The one exception is described in [DEVICE-SETUP.md](DEVICE-SETUP.md#network-at-first-boot).
-- **The management station's DNS answers only AWS names and its own.** Its TLS pass-through accepts only the Pi networks and the allow-listed AWS hostnames.
+- **The management station is each device's only peer.** The device drops all inbound traffic and sends traffic only to the management station, on TCP 443/3142/8443/8883/8884 and UDP 53/123 (3142 is the apt cache, used only for patching). The one exception is described in [DEVICE-SETUP.md](DEVICE-SETUP.md#network-at-first-boot).
+- **The management station's DNS answers only AWS names and its own.** Its TLS pass-through accepts only the device networks and the allow-listed AWS hostnames.
 - **The pass-through never decrypts.** It forwards the encrypted connection unchanged, so the management station can route AWS traffic and log the hostnames, but cannot read or forge it.
 
 **Accounts**
 
-- **On the Pi,** `iot-admin` is the only login account: key-only, the management station's key only, and from localhost only, which means only through a secure tunnel. The baseline locks every other login-capable account and reports a new one as drift.
+- **On the device,** `iot-admin` is the only login account: key-only, the management station's key only, and from localhost only, which means only through a secure tunnel. The baseline locks every other login-capable account and reports a new one as drift.
 - **On the management station,** people log in with their own accounts, and membership of the `iot-management` group lets them run `iotctl`. Every operational secret belongs to the `iot-fleet` service account (`/var/lib/iot-fleet`, mode 0700). The two CA keys, which can create new identities, are root-only (`/etc/iot-fleet/private`).
 
-**Software on the Pi**
+**Software on the device**
 
-- **Components never run as root.** Packages, udev rules and the log directory come from the host baseline, not from deployments.
+- **Components never run as root.** They run as `ggc_user` and change nothing on the host. The host baseline (`edge/host-prep.sh`, applied by the image and `iotctl patch`) owns every package, udev rule and permission.
+- **Components bring their own programs.** A service's binaries and libraries ship inside its component, built from pinned, signature-checked Ubuntu packages and checked file by file on the device before use. The baseline installs no service software, so adding a service never changes the host.
+- **Hardware access is by group, not root:** `plugdev` (USB), `dialout` (USB serial), `bluetooth` (BlueZ over D-Bus), and one sudo rule for a read-only WiFi scan. WiFi is never associated and Bluetooth networking (`bnep`) is blocked, so neither radio can become a network path.
 
 ### Before you start
 
 - **Where:** on the administrator workstation, from its checkout of this repository. Not AWS CloudShell: the scripts expect the `fleet` and `fleet-org` profiles from step 2. Do **not** run the steps on the management station: it never holds administrator credentials, only the least-privilege `IoTFleetStationRole` that step 8 creates. The scripts refuse to run there.
-- **What you need:** the workstation's base tools, the checkout, and a browser for the AWS sign-in in step 2. Nothing here touches a Pi.
+- **What you need:** the workstation's base tools, the checkout, and a browser for the AWS sign-in in step 2. Nothing here touches a device.
 - **Who:** someone who can sign in to the Organization's management account as an administrator, or who can set that up (step 2 explains how). After [Part 4](#part-4-lock-down-administrator-access), nobody keeps administrator access to the fleet account.
 
 **Run `workstation/setup-org.sh` between step 3 and step 4.** It needs `workstation/env.sh` (step 3) to know the fleet account, and step 4 onwards then run under its guardrails.
@@ -341,8 +345,8 @@ Run it now, after step 3 and before step 4. It needs both profiles signed in: `f
 
   Neither can deploy, publish components, issue certificates, open tunnels, or change IAM or policies. One limit: IAM can't restrict `iot:UpdateCertificate` to INACTIVE or REVOKED, so break-glass could also reactivate an INACTIVE certificate. Every break-glass session sends an alert. The policies are generated from `workstation/env.sh` into `workstation/build/policies/access-readonly.json` and `access-breakglass.json`. You can read them offline with `mgt-station/ops/policy.sh render`.
 - **Service control policy `IoTFleetGuardrails`**, attached to the fleet account only (it turns on SCPs in the Organization first if they're off). Generated into `workstation/build/policies/fleet-scp.json`:
-  - **only `IoTFleetStationRole`** may create deployments or component versions, issue certificates from a CSR, attach IoT policies or thing principals, add things to rings, create jobs, or open tunnels. Administrators can't either, which is the point: the only way to deploy to, enroll or tunnel into the Pis is through `iotctl` on the management station. The other ways to get a working device certificate (creating or registering certificates, the older policy-attach call, bulk and fleet provisioning) and taking over an open tunnel are denied to everyone; the station doesn't use them.
-  - It doesn't cover what an administrator legitimately changes in steps 5 and 6: the device role, its role alias and the device IoT policy. An administrator session can still widen what Pis may do in AWS, but not run code on them.
+  - **only `IoTFleetStationRole`** may create deployments or component versions, issue certificates from a CSR, attach IoT policies or thing principals, add things to rings, create jobs, or open tunnels. Administrators can't either, which is the point: the only way to deploy to, enroll or tunnel into the devices is through `iotctl` on the management station. The other ways to get a working device certificate (creating or registering certificates, the older policy-attach call, bulk and fleet provisioning) and taking over an open tunnel are denied to everyone; the station doesn't use them.
+  - It doesn't cover what an administrator legitimately changes in steps 5 and 6: the device role, its role alias and the device IoT policy. An administrator session can still widen what devices may do in AWS, but not run code on them.
   - **only an `AdministratorAccess` session** may stop or change `iot-fleet-account-trail`, the `iot-fleet-access-*` rules or the `iot-fleet-access-alerts` topic in the fleet account.
   - the fleet account **can't leave the Organization** (which would shed the policy).
 
@@ -371,13 +375,13 @@ Run it now, after step 3 and before step 4. It needs both profiles signed in: `f
 
 ### Step 5: `workstation/5_create-token-exchange-role-n-alias.sh`
 
-- **Does:** creates the IAM role `GreengrassV2TokenExchangeRole`, which the Pis use to obtain short-lived AWS credentials from their certificates. Its inline policy `IoTFleetTESScoped` is the complete list of what device software can do in AWS: read fleet component artifacts only, upload only under its own `<prefix>/thing=<thing>/` for each service `DATA_PREFIX` in `mgt-station/services/`, and write only its own Greengrass log streams. Re-run it after adding a service that uploads data. It then creates the IoT role alias `GreengrassV2TokenExchangeRoleAlias` (credentials last 1 hour), which is the name devices use to ask for that role.
+- **Does:** creates the IAM role `GreengrassV2TokenExchangeRole`, which the devices use to obtain short-lived AWS credentials from their certificates. Its inline policy `IoTFleetTESScoped` is the complete list of what device software can do in AWS: read fleet component artifacts only, upload only under its own `<prefix>/thing=<thing>/` for each service `DATA_PREFIX` in `mgt-station/services/`, and write only its own Greengrass log streams. Re-run it after adding a service that uploads data. It then creates the IoT role alias `GreengrassV2TokenExchangeRoleAlias` (credentials last 1 hour), which is the name devices use to ask for that role.
 - **Asks:** nothing.
 - **Creates in AWS:** one IAM role with one inline policy, and one IoT role alias.
 
 ### Step 6: `workstation/6_create_iot-core-device-policy.sh`
 
-- **Does:** creates the IoT policy `IoTFleetCoreDevicePolicy`, which is attached to each Pi's own certificate when it enrolls. Every permission is bound to the thing that certificate is attached to, so a Pi can connect, publish and subscribe only as itself, receive only its own secure-tunnel notifications, and use only the fleet role alias. If the policy exists and differs, it adds a new default version and prunes the oldest non-default version when the limit of 5 is reached.
+- **Does:** creates the IoT policy `IoTFleetCoreDevicePolicy`, which is attached to each device's own certificate when it enrolls. Every permission is bound to the thing that certificate is attached to, so a device can connect, publish and subscribe only as itself, receive only its own secure-tunnel notifications, and use only the fleet role alias. If the policy exists and differs, it adds a new default version and prunes the oldest non-default version when the limit of 5 is reached.
 - **Asks:** nothing.
 - **Creates in AWS:** one IoT policy. It is attached to nothing yet.
 
@@ -465,7 +469,7 @@ Keep this file in the checkout: it is the master copy. `install.sh` copies it to
 | Setting | Value | Where to get it |
 |---|---|---|
 | `AWS_REGION`, `ACCOUNT_ID`, `DATA_BUCKET`, `ART_BUCKET`, `TES_ROLE`, `TES_ALIAS`, `DEVICE_POLICY` | the same values as in `workstation/env.sh` | `workstation/env.sh` on the administrator's workstation (written by step 3). Copy those lines; do not copy `workstation/env.sh` itself, which also holds your SSO profile |
-| `STATION_HOST` | how the Pis will reach the management station: its IP address (preferred) or DNS name | your network. An IP avoids a brief DNS lookup on a Pi's first boot (see [Network at first boot](DEVICE-SETUP.md#network-at-first-boot)) |
+| `STATION_HOST` | how the devices will reach the management station: its IP address (preferred) or DNS name | your network. An IP avoids a brief DNS lookup on a device's first boot (see [Network at first boot](DEVICE-SETUP.md#network-at-first-boot)) |
 | `STATION_EDGE_IP` | the management station's own address on the edge device network. DNS, NTP, the TLS pass-through and the apt cache listen here | your network (`ip addr` on the management station) |
 | `EDGE_NETWORKS` | the networks the edge devices connect from, as comma-separated CIDRs, never `0.0.0.0/0` | your network |
 | `STATION_ENROLL_PORT` | `8884`, unless you have a reason to change it | leave as is |
@@ -591,7 +595,7 @@ Nothing in break-glass can deploy, issue or grant anything, and the service cont
 The management station is ready. In this order:
 
 1. **Build an image and enroll your first Pi** into `Base-Canary`: [DEVICE-SETUP.md](DEVICE-SETUP.md).
-2. **Publish and deploy your first releases** to the canary rings, Base first: [APP-MANAGEMENT.md](APP-MANAGEMENT.md#your-first-releases). A Pi enrolled before any deployment exists simply waits, and picks up its rings' deployments as soon as there are some, so either order works.
+2. **Publish and deploy your first releases** to the canary rings, Base first: [APP-MANAGEMENT.md](APP-MANAGEMENT.md#your-first-releases). A device enrolled before any deployment exists simply waits, and picks up its rings' deployments as soon as there are some, so either order works.
 
 ## Troubleshooting
 

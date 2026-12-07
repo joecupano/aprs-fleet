@@ -28,15 +28,16 @@ git clone <repo-url> aprs-fleet && cd aprs-fleet
 tests/run.sh                                   # offline checks; must pass
 ```
 
-For building edge images and writing SD cards and token sticks (Part 4). All image work happens on the workstation; the management station takes no part:
+For building edge images and writing Pi cards, NUC disks and token sticks (Part 4). All image work happens on the workstation; the management station takes no part:
 
 ```bash
 sudo apt install -y xz-utils qemu-utils qemu-user-static binfmt-support cloud-guest-utils e2fsprogs \
   gpg ubuntu-keyring ubuntu-cloudimage-keyring  # workstation/image/build-image.sh (qemu-user-static: arm64 images on x86_64)
 sudo snap install rpi-imager                   # writes each Pi's card; on WSL2, use Raspberry Pi Imager on Windows
+sudo apt install -y binutils                   # workstation/components/build-artifact.sh (component artifacts)
 ```
 
-You also need an SD-card reader.
+You also need an SD-card reader for Pis, and for NUCs a USB SSD enclosure or an Ubuntu live USB, plus a USB stick for tokens.
 
 ## Part 2: AWS resources (workstation)
 
@@ -100,7 +101,7 @@ Edit it and replace every placeholder:
 | Setting | Value |
 |---|---|
 | `AWS_REGION`, `ACCOUNT_ID`, `DATA_BUCKET`, `ART_BUCKET`, `TES_ROLE`, `TES_ALIAS`, `DEVICE_POLICY` | copy these values from `workstation/env.sh` on the workstation (not the whole file) |
-| `STATION_HOST` | the address the Pis use to reach the management station; an IP address is best |
+| `STATION_HOST` | the address the devices use to reach the management station; an IP address is best |
 | `STATION_EDGE_IP` | the management station's own IP address on the edge device network |
 | `EDGE_NETWORKS` | the edge device networks as comma-separated CIDRs; never `0.0.0.0/0` |
 | `STATION_ENROLL_PORT` | `8884` |
@@ -152,7 +153,7 @@ Once `iotctl endpoints` works ([FIRST-TIME-SETUP.md, Part 4](FIRST-TIME-SETUP.md
 
 From then on, administrator access to the fleet account comes only through an approved TEAM request. Organization-level changes (`workstation/setup-org.sh`, the SCP, TEAM itself) use `IoTFleetOrgAdministrator`, which TEAM can't grant. Every session alerts.
 
-## Part 4: Build the Pi image (workstation)
+## Part 4: Build the device images (workstation)
 
 Everything here runs on the workstation. The management station builds nothing: `install.sh` already published its public identity (CA certificate, SSH public key, `station.conf`) in `/etc/iot-fleet/public/`, and the bundle step copies it with `scp`. Use a checkout at the same commit the station runs. Full details: [DEVICE-SETUP.md, Build the image](DEVICE-SETUP.md#build-the-image).
 
@@ -188,9 +189,9 @@ The images are written to `build/image/edge-<platform>-<date>-<baseline>.img.xz`
 
 ## Done
 
-The management station is ready and you have an image. Next:
+The management station is ready and you have a Pi and a NUC image. Next:
 
 1. Write the image to each device, then create and write its enrollment token, boot it and approve it: [DEVICE-SETUP.md, Prepare and enroll each device](DEVICE-SETUP.md#prepare-and-enroll-each-device).
-2. Publish and deploy your first release: [APP-MANAGEMENT.md](APP-MANAGEMENT.md#your-first-release).
+2. Publish and deploy your first release: [APP-MANAGEMENT.md](APP-MANAGEMENT.md#your-first-releases).
 
 If a step fails, see [Troubleshooting](FIRST-TIME-SETUP.md#troubleshooting).
