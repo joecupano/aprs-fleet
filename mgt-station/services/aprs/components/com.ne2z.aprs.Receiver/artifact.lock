@@ -1,0 +1,8 @@
+# Ubuntu 24.04 packages bundled into the Receiver's per-architecture artifacts.
+# TOP, BIN and ZIP are written by hand; ARM64 and AMD64 by:
+#   workstation/components/build-artifact.sh lock aprs com.ne2z.aprs.Receiver
+TOP=rtl-sdr direwolf
+BIN=rtl_fm rtl_test direwolf
+ZIP=receiver
+ARM64=direwolf=1.7+dfsg-2build2 libasound2-data=1.2.11-1ubuntu0.6 libasound2t64=1.2.11-1ubuntu0.6 libgps30t64=3.25-3ubuntu3.2 libhamlib4t64=4.5.5-3.2build2 libindi-data=1.9.9+dfsg-3build3 libindiclient1=1.9.9+dfsg-3build3 libnova-0.16-0t64=0.16-5.1build1 librtlsdr2=2.0.1-2build1 rtl-sdr=2.0.1-2build1
+AMD64=direwolf=1.7+dfsg-2build2 libasound2-data=1.2.11-1ubuntu0.6 libasound2t64=1.2.11-1ubuntu0.6 libgps30t64=3.25-3ubuntu3.2 libhamlib4t64=4.5.5-3.2build2 libindi-data=1.9.9+dfsg-3build3 libindiclient1=1.9.9+dfsg-3build3 libnova-0.16-0t64=0.16-5.1build1 librtlsdr2=2.0.1-2build1 rtl-sdr=2.0.1-2build1

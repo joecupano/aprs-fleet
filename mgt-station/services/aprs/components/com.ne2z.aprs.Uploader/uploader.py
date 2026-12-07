@@ -7,7 +7,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 ap = argparse.ArgumentParser()
 ap.add_argument("--bucket", required=True)
 ap.add_argument("--prefix", default="aprs")
-ap.add_argument("--logdir", default="/var/lib/aprs/logs")
+ap.add_argument("--logdir", default="/var/lib/iot-services/aprs/logs")
 ap.add_argument("--interval", type=int, default=300)
 ap.add_argument("--retention-days", type=float, default=7)
 ap.add_argument("--state", required=True)
