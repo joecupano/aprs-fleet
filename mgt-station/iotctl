@@ -6,10 +6,11 @@
 #
 #   iotctl token create [--expires-days N] [--note TEXT]   (copy into workstation/write-token.sh)
 #   iotctl token list | revoke <id> | purge
-#   iotctl enroll queue | show <thing|token> | approve <thing|token> <ring> [--approve-production]
+#   iotctl enroll queue | show <thing|token> | approve <thing|token> --base <ring> --service <ring>
 #                 reject <thing|token> --reason TEXT | verify <thing> | status <thing>
-#   iotctl release prepare|publish-release|render|deploy|verify-canary|status|history|cancel ...
-#   iotctl patch detect|scan|apply|reboot|verify ...
+#   iotctl rings show <thing> | add <thing> <ring> [--approve-production] [--switch-service]
+#   iotctl release services|prepare|publish-release|render|deploy|verify-canary|status|history|cancel ...
+#   iotctl device check|reboot|restart-greengrass|jobs|job|cancel ...   one-off actions (AWS IoT Jobs)
 #   iotctl rotate inventory|start|verify|finalize|rollback|revoke ...
 #   iotctl retire <thing> [--apply --confirm <thing>]
 #   iotctl tunnel ssh <thing> | list [<thing>] | close <tunnel-id>
@@ -29,7 +30,7 @@ SVC_USER="${IOTCTL_SERVICE_USER:-iot-fleet}"
 GROUP=iot-management
 
 die() { echo "iotctl: $*" >&2; exit 1; }
-usage() { sed -n '2,23s/^# \{0,1\}//p' "$0"; exit 2; }
+usage() { sed -n '2,24s/^# \{0,1\}//p' "$0"; exit 2; }
 
 # ---- who is acting
 [ "$(id -un)" = "$SVC_USER" ] || die "run 'iotctl' (it switches to $SVC_USER through sudo); do not call this file directly"
@@ -47,7 +48,7 @@ audit() {
 quote() { local a out=""; for a in "$@"; do out+=" $(printf '%q' "$a")"; done; printf '%s' "${out# }"; }
 
 # ---- clean, fixed environment for everything below
-export APRS_ACTOR="$ACTOR" APRS_STATE_DIR="$STATE" APRS_ENV_FILE="$ENVF"
+export FLEET_ACTOR="$ACTOR" FLEET_STATE_DIR="$STATE" FLEET_ENV_FILE="$ENVF"
 export HOME="$STATE" AWS_CONFIG_FILE="$STATE/.aws/config" AWS_SHARED_CREDENTIALS_FILE=/dev/null
 export AWS_PROFILE=iot-fleet AWS_SDK_LOAD_CONFIG=1
 export PATH="/usr/local/bin:/usr/bin:/bin"
@@ -84,8 +85,9 @@ case "$cmd" in
       *) usage ;;
     esac ;;
   enroll)   run ops enroll "$@" ;;
+  rings)    run ops rings "$@" ;;
   release)  run ops release "$@" ;;
-  patch)    run ops patch "$@" ;;
+  device)   run ops device "$@" ;;
   rotate)   run ops rotate "$@" ;;
   retire)   run ops retire "$@" ;;
   tunnel)   run ops tunnel "$@" ;;

@@ -23,9 +23,9 @@ CLI
   token-create [--expires-days N] [--note TEXT]   prints the token (only time the secret exists)
   token-list | token-revoke ID | token-purge
   queue-list [--all] | queue-show KEY | queue-export KEY --dir D
-  queue-approve KEY --cert FILE --ring RING | queue-reject KEY --reason TEXT | queue-forget KEY
+  queue-approve KEY --cert FILE --rings BASE[,SERVICE-RING...] | queue-reject KEY --reason TEXT | queue-forget KEY
   daemon                                          MQTT listener (systemd: iot-enrolld)
-KEY is a thing name or token id. State lives in $APRS_STATE_DIR/enroll/.
+KEY is a thing name or token id. State lives in $FLEET_STATE_DIR/enroll/.
 """
 import argparse
 import base64
@@ -42,8 +42,8 @@ import time
 
 TOKEN_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 TOKEN_RE = re.compile(r"^([0-9a-f]{16})\.([A-Za-z0-9_-]{43})$")
-THING_RE = re.compile(r"^aprs-pi-[0-9a-f]{8}$")
-RING_RE = re.compile(r"^APRS-Ring[01]$")
+THING_RE = re.compile(r"^edge-(rpi|nuc)-[0-9a-f]{8}$")
+RING_RE = re.compile(r"^[A-Z][A-Za-z0-9]{1,15}-(Canary|Prod)$")
 HOSTKEY_RE = re.compile(r"^ssh-ed25519 [A-Za-z0-9+/]{68}$")
 OSFIELD_RE = re.compile(r"^[A-Za-z0-9._ -]{0,64}$")
 ACTOR_RE = re.compile(r"^[a-z_][a-z0-9_.-]{0,31}$")
@@ -61,7 +61,7 @@ class Rejected(Exception):
 
 # --------------------------------------------------------------------------- paths / io
 def state_dir():
-    return os.environ.get("APRS_STATE_DIR", "/var/lib/iot-fleet")
+    return os.environ.get("FLEET_STATE_DIR", "/var/lib/iot-fleet")
 
 
 def path(*parts):
@@ -105,9 +105,9 @@ def read_json(p):
 
 
 def actor():
-    a = os.environ.get("APRS_ACTOR", "")
+    a = os.environ.get("FLEET_ACTOR", "")
     if not ACTOR_RE.match(a):
-        raise SystemExit("ERROR: APRS_ACTOR (the person running iotctl) is missing or invalid")
+        raise SystemExit("ERROR: FLEET_ACTOR (the person running iotctl) is missing or invalid")
     return a
 
 
@@ -275,7 +275,7 @@ def validate_request(msg):
         raise Rejected("invalid CSR")
     if not HOSTKEY_RE.match(hk):
         raise Rejected("invalid SSH host key")
-    if not isinstance(osinfo, dict) or set(osinfo) - {"id", "version_id", "arch", "kernel", "agent"}:
+    if not isinstance(osinfo, dict) or set(osinfo) - {"id", "version_id", "arch", "kernel", "agent", "platform"}:
         raise Rejected("invalid os info")
     for v in osinfo.values():
         if not (isinstance(v, str) and OSFIELD_RE.match(v)):
@@ -354,12 +354,23 @@ def handle_message(tid, payload):
     return response_for(entry) if entry["status"] != "conflict" else {"status": "pending"}
 
 
-def queue_approve(key, cert_file, ring):
+def check_rings(rings):
+    """'Base-Canary,APRS-Canary': exactly one base ring, then exactly one service
+    ring: a device runs one service. (ops/enroll.sh checks them against the registry.)"""
+    names = rings.split(",") if rings else []
+    if not names or not all(RING_RE.match(r) for r in names) or len(set(names)) != len(names):
+        raise SystemExit("ERROR: invalid rings")
+    services = [r.rsplit("-", 1)[0] for r in names]
+    if len(services) != 2 or services[0] != "Base" or services[1] == "Base":
+        raise SystemExit("ERROR: rings must be one base ring followed by exactly one service ring")
+    return names
+
+
+def queue_approve(key, cert_file, rings):
     e = find_entry(key)
     if e["status"] not in ("pending",):
         raise SystemExit(f"ERROR: request for {e['thing']} is {e['status']}, not pending")
-    if not RING_RE.match(ring):
-        raise SystemExit("ERROR: invalid ring")
+    ring_list = check_rings(rings)
     cert = open(cert_file, encoding="utf-8").read()
     pub = subprocess.run(["openssl", "x509", "-noout", "-pubkey"], input=cert.encode(), capture_output=True, check=True).stdout
     der = subprocess.run(["openssl", "pkey", "-pubin", "-outform", "DER"], input=pub, capture_output=True, check=True).stdout
@@ -369,12 +380,12 @@ def queue_approve(key, cert_file, ring):
     if not (REGION_RE.match(env["AWS_REGION"]) and ENDPOINT_RE.match(env["IOT_DATA_EP"])
             and ENDPOINT_RE.match(env["IOT_CRED_EP"]) and ALIAS_RE.match(env["TES_ALIAS"])):
         raise SystemExit("ERROR: AWS_REGION/IOT_DATA_EP/IOT_CRED_EP/TES_ALIAS missing in station.env (run: iotctl endpoints)")
-    e.update({"status": "approved", "ring": ring, "approved_by": actor(), "approved_at": iso(now()),
+    e.update({"status": "approved", "rings": ring_list, "approved_by": actor(), "approved_at": iso(now()),
               "certificate_pem": cert, "cert_sha256": hashlib.sha256(cert.encode()).hexdigest(),
               "aws_region": env["AWS_REGION"], "iot_data_endpoint": env["IOT_DATA_EP"],
               "iot_cred_endpoint": env["IOT_CRED_EP"], "iot_role_alias": env["TES_ALIAS"]})
     write_json(queue_path(e["token_id"]), e)
-    audit("enroll-approved", token=e["token_id"], thing=e["thing"], ring=ring, actor=e["approved_by"])
+    audit("enroll-approved", token=e["token_id"], thing=e["thing"], rings=",".join(ring_list), actor=e["approved_by"])
 
 
 def queue_reject(key, reason):
@@ -441,7 +452,7 @@ def main():
     s = sub.add_parser("queue-list"); s.add_argument("--all", action="store_true")
     s = sub.add_parser("queue-show"); s.add_argument("key")
     s = sub.add_parser("queue-export"); s.add_argument("key"); s.add_argument("--dir", required=True)
-    s = sub.add_parser("queue-approve"); s.add_argument("key"); s.add_argument("--cert", required=True); s.add_argument("--ring", required=True)
+    s = sub.add_parser("queue-approve"); s.add_argument("key"); s.add_argument("--cert", required=True); s.add_argument("--rings", required=True)
     s = sub.add_parser("queue-reject"); s.add_argument("key"); s.add_argument("--reason", required=True)
     s = sub.add_parser("queue-forget"); s.add_argument("key")
     sub.add_parser("daemon")
@@ -480,9 +491,12 @@ def main():
             fh.write(e["csr"])
         with open(os.path.join(a.dir, "ssh_host_ed25519_key.pub"), "w") as fh:
             fh.write(e["ssh_host_key"] + "\n")
+        osd = e.get("os") or {}
         print(f"THING={e['thing']}\nTOKEN={e['token_id']}\nSTATUS={e['status']}")
+        for k in ("id", "version_id", "arch", "platform"):
+            print(f"OS_{k.upper()}={osd.get(k, '')}")
     elif a.cmd == "queue-approve":
-        queue_approve(a.key, a.cert, a.ring)
+        queue_approve(a.key, a.cert, a.rings)
     elif a.cmd == "queue-reject":
         queue_reject(a.key, a.reason)
     elif a.cmd == "queue-forget":

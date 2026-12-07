@@ -4,14 +4,18 @@
   check-env FILE [--allow-missing-ra]  validate station.env
   render KIND --env FILE         print one config (no system changes):
      mosquitto | mosquitto-acl | nginx | dnsmasq | chrony | sudoers |
-     aws-config | enrolld-unit | renew-unit | renew-timer | pi-station-conf
+     aws-config | enrolld-unit | renew-unit | renew-timer | edge-station-conf
   check-creds DIR                fail if any AWS config/credentials file under DIR
                                  holds static access keys (short-lived only)
 
-The station is the Pis' only network peer: their DNS server (answers
+The station is the edge devices' only network peer: their DNS server (answers
 *.amazonaws.com with the station address, nothing else), NTP server,
-enrollment MQTT/TLS broker, and a TLS pass-through (SNI allow-list) to the AWS
-endpoints Greengrass needs. TLS to AWS stays end to end between Pi and AWS.
+enrollment MQTT/TLS broker, and a TLS pass-through (SNI allow-list) to the
+AWS endpoints Greengrass needs, with S3 limited to the fleet's buckets (and the
+AWS-owned Greengrass artifact buckets in DEVICE_EXTRA_BUCKETS). Devices
+reach nothing else: no Ubuntu archives, no package cache; packages arrive only
+in HostUpdate change sets through Greengrass. TLS to AWS stays end to end
+between device and AWS, so the station cannot read or forge it.
 """
 import argparse
 import ipaddress
@@ -28,8 +32,8 @@ KEYS = {
     "TES_ALIAS": r"^[A-Za-z0-9=,@-]{1,128}$",
     "DEVICE_POLICY": r"^[A-Za-z0-9+=,.@_-]{1,128}$",
     "STATION_HOST": r"^[A-Za-z0-9.:-]{1,253}$",
-    "STATION_PI_IP": None,           # validated as an IP address
-    "PI_NETWORKS": None,             # comma-separated CIDRs
+    "STATION_EDGE_IP": None,           # validated as an IP address
+    "EDGE_NETWORKS": None,             # comma-separated CIDRs
     "STATION_ENROLL_PORT": r"^[0-9]{2,5}$",
     "CRED_MODE": r"^(ec2|rolesanywhere)$",
 }
@@ -39,6 +43,9 @@ OPTIONAL = {
     "RA_ROLE_ARN": r"^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,64}$",
     "GG_SERVICE": r"^[A-Za-z0-9@._-]{1,64}$",
     "SUDO_NOPASSWD": r"^[01]$",
+    # AWS-owned buckets Greengrass downloads AWS-provided component artifacts
+    # from (found in the lab from refused names in the SNI log), comma-separated
+    "DEVICE_EXTRA_BUCKETS": r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](,[a-z0-9][a-z0-9.-]{1,61}[a-z0-9])*$",
 }
 STATE = "/var/lib/iot-fleet"
 FLEET = "/opt/iot-fleet"
@@ -74,15 +81,15 @@ def check_env(env, allow_missing_ra=False):
         if rx and not re.match(rx, v):
             problems.append(f"{k} missing or malformed")
     try:
-        ipaddress.ip_address(env.get("STATION_PI_IP", ""))
+        ipaddress.ip_address(env.get("STATION_EDGE_IP", ""))
     except ValueError:
-        problems.append("STATION_PI_IP must be an IP address the Pis can reach")
+        problems.append("STATION_EDGE_IP must be an IP address the edge devices can reach")
     try:
-        nets = [ipaddress.ip_network(c.strip(), strict=False) for c in env.get("PI_NETWORKS", "").split(",") if c.strip()]
+        nets = [ipaddress.ip_network(c.strip(), strict=False) for c in env.get("EDGE_NETWORKS", "").split(",") if c.strip()]
         if not nets or any(n.prefixlen == 0 for n in nets):
             raise ValueError
     except ValueError:
-        problems.append("PI_NETWORKS must list the Pi networks as CIDRs (not 0.0.0.0/0)")
+        problems.append("EDGE_NETWORKS must list the edge device networks as CIDRs (not 0.0.0.0/0)")
     for k, rx in OPTIONAL.items():
         if env.get(k) and not re.match(rx, env[k]):
             problems.append(f"{k} malformed")
@@ -96,20 +103,29 @@ def check_env(env, allow_missing_ra=False):
 
 
 def networks(env):
-    return [str(ipaddress.ip_network(c.strip(), strict=False)) for c in env["PI_NETWORKS"].split(",") if c.strip()]
+    return [str(ipaddress.ip_network(c.strip(), strict=False)) for c in env["EDGE_NETWORKS"].split(",") if c.strip()]
 
 
-def sni_allowlist(region):
-    r = re.escape(region)
+def device_buckets(env):
+    extra = [b for b in env.get("DEVICE_EXTRA_BUCKETS", "").split(",") if b]
+    return [env["DATA_BUCKET"], env["ART_BUCKET"]] + extra
+
+
+def sni_allowlist(env):
+    r = re.escape(env["AWS_REGION"])
+    s3 = []
+    for b in device_buckets(env):
+        # virtual-hosted names only: a path-style host (s3.<region>.amazonaws.com)
+        # hides the bucket from SNI, so it is refused
+        s3.append(rf"^{re.escape(b)}\.s3[.-]{r}\.amazonaws\.com$")
+        s3.append(rf"^{re.escape(b)}\.s3\.amazonaws\.com$")
     return [
         rf"^[a-z0-9]+-ats\.iot\.{r}\.amazonaws\.com$",           # IoT Core MQTT (data endpoint)
         rf"^[a-z0-9]+\.credentials\.iot\.{r}\.amazonaws\.com$",  # credentials provider (TES)
         rf"^greengrass-ats\.iot\.{r}\.amazonaws\.com$",          # Greengrass data plane
         rf"^data\.tunneling\.iot\.{r}\.amazonaws\.com$",         # secure tunneling (device side)
         rf"^logs\.{r}\.amazonaws\.com$",                         # CloudWatch Logs
-        rf"^([a-z0-9.-]+\.)?s3[.-]{r}\.amazonaws\.com$",         # S3 (uploads, artifacts)
-        r"^[a-z0-9.-]+\.s3\.amazonaws\.com$",                    # S3 global virtual-host names
-    ]
+    ] + s3                                                       # S3: the fleet's buckets only
 
 
 def render(kind, env):
@@ -118,7 +134,7 @@ def render(kind, env):
         return f"""# Managed by iot-fleet station install. Enrollment broker only.
 per_listener_settings true
 
-# Pis: MQTT over TLS, one-time token login (username = token id)
+# Edge devices: MQTT over TLS, one-time token login (username = token id)
 listener {port}
 certfile /etc/iot-fleet/mqtt/server.crt
 keyfile /etc/iot-fleet/mqtt/server.key
@@ -147,12 +163,12 @@ topic write iotfleet/enroll/+/response
 """
     if kind == "nginx":
         allow = "\n".join(f"    allow {n};" for n in networks(env))
-        pats = "\n".join(f"    ~{p} $ssl_preread_server_name;" for p in sni_allowlist(env["AWS_REGION"]))
+        pats = "\n".join(f"    ~{p} $ssl_preread_server_name;" for p in sni_allowlist(env))
         servers = ""
         for p in ("443", "8443", "8883"):
             servers += f"""
   server {{
-    listen {env['STATION_PI_IP']}:{p};
+    listen {env['STATION_EDGE_IP']}:{p};
 {allow}
     deny all;
     ssl_preread on;
@@ -161,10 +177,12 @@ topic write iotfleet/enroll/+/response
   }}
 """
         return f"""# Managed by iot-fleet station install. TLS pass-through (no decryption) from
-# the Pis to the allow-listed AWS endpoints; everything else is refused.
+# the edge devices to the allow-listed AWS endpoints; everything else is
+# refused. The log shows every name a device asked for; refused ones have the
+# upstream invalid.invalid.
 stream {{
   resolver 127.0.0.53 valid=60s ipv6=off;
-  log_format iotfleet '$remote_addr $ssl_preread_server_name $server_port $status $bytes_sent $bytes_received $session_time';
+  log_format iotfleet '$remote_addr $ssl_preread_server_name $iot_fleet_upstream $server_port $status $bytes_sent $bytes_received $session_time';
   access_log /var/log/nginx/iot-fleet-stream.log iotfleet;
   map $ssl_preread_server_name $iot_fleet_upstream {{
 {pats}
@@ -173,17 +191,17 @@ stream {{
 {servers}}}
 """
     if kind == "dnsmasq":
-        return f"""# Managed by iot-fleet station install. DNS for the Pis only.
-listen-address={env['STATION_PI_IP']}
+        return f"""# Managed by iot-fleet station install. DNS for the edge devices only.
+listen-address={env['STATION_EDGE_IP']}
 bind-interfaces
 no-resolv
 no-hosts
-# AWS names resolve to the station's TLS pass-through; nothing else resolves.
-address=/amazonaws.com/{env['STATION_PI_IP']}
-address=/{env['STATION_HOST']}/{env['STATION_PI_IP']}
+# AWS names resolve to the station's TLS pass-through (which allows only
+# listed names); nothing else resolves.
+address=/amazonaws.com/{env['STATION_EDGE_IP']}
 """
     if kind == "chrony":
-        return "# Managed by iot-fleet station install: NTP for the Pis\n" + "".join(f"allow {n}\n" for n in networks(env))
+        return "# Managed by iot-fleet station install: NTP for the edge devices\n" + "".join(f"allow {n}\n" for n in networks(env))
     if kind == "sudoers":
         nopw = "NOPASSWD: " if env.get("SUDO_NOPASSWD") == "1" else ""
         return f"""# Managed by iot-fleet station install.
@@ -218,7 +236,7 @@ Requires=mosquitto.service
 [Service]
 User=iot-fleet
 Group=iot-fleet
-Environment=APRS_STATE_DIR={STATE} IOT_MQTT_PASSWD=/etc/iot-fleet/mqtt/passwd
+Environment=FLEET_STATE_DIR={STATE} IOT_MQTT_PASSWD=/etc/iot-fleet/mqtt/passwd
 EnvironmentFile=/etc/iot-fleet/station.env
 EnvironmentFile=-{STATE}/endpoints.env
 ExecStart=/usr/bin/python3 -I {FLEET}/lib/enrollsvc.py daemon
@@ -255,9 +273,10 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 """
-    if kind == "pi-station-conf":
-        lines = ["# Baked into the Pi image: how to reach the management station",
-                 f"STATION_HOST={env['STATION_HOST']}", f"STATION_ENROLL_PORT={port}"]
+    if kind == "edge-station-conf":
+        # by IP: devices never ask any DNS server but the station's
+        lines = ["# Baked into the edge image: how to reach the management station (by IP)",
+                 f"STATION_HOST={env['STATION_EDGE_IP']}", f"STATION_ENROLL_PORT={port}"]
         if env.get("GG_SERVICE"):
             lines.append(f"GG_SERVICE={env['GG_SERVICE']}")
         return "\n".join(lines) + "\n"

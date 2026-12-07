@@ -1,0 +1,31 @@
+{
+  "targetArn": "arn:aws:iot:{{AWS_REGION}}:{{ACCOUNT_ID}}:thinggroup/{{RING}}",
+  "deploymentName": "{{RING}}-{{RELEASE}}",
+  "components": {
+    "com.ne2z.aprs.Receiver": {
+      "componentVersion": "{{VERSION:com.ne2z.aprs.Receiver}}",
+      "configurationUpdate": {"merge": {"MyCall": "{{CONFIG:MYCALL}}", "Gain": "42", "PPM": "0"}}
+    },
+    "com.ne2z.aprs.Uploader": {
+      "componentVersion": "{{VERSION:com.ne2z.aprs.Uploader}}",
+      "configurationUpdate": {"merge": {"Bucket": "{{DATA_BUCKET}}", "Prefix": "aprs", "IntervalSec": "300"}}
+    }
+  },
+  "deploymentPolicies": {
+    "failureHandlingPolicy": "ROLLBACK",
+    "componentUpdatePolicy": {"timeoutInSeconds": 60, "action": "NOTIFY_COMPONENTS"},
+    "configurationValidationPolicy": {"timeoutInSeconds": 60}
+  },
+  "iotJobConfiguration": {
+    "jobExecutionsRolloutConfig": {
+      "exponentialRate": {"baseRatePerMinute": 2, "incrementFactor": 2.0,
+                          "rateIncreaseCriteria": {"numberOfSucceededThings": 2}},
+      "maximumPerMinute": 20
+    },
+    "abortConfig": {"criteriaList": [
+      {"failureType": "FAILED", "action": "CANCEL", "thresholdPercentage": 20, "minNumberOfExecutedThings": 2}
+    ]},
+    "timeoutConfig": {"inProgressTimeoutInMinutes": 30}
+  },
+  "tags": {"fleet": "iot-fleet", "service": "{{SERVICE}}", "release": "{{RELEASE}}", "ring": "{{RING}}", "actor": "{{FLEET_ACTOR}}"}
+}

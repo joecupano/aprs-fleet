@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Write enrollment tokens onto several flashed Pi SD cards, one card at a time,
+# Write enrollment tokens onto several flashed Pi SD cards or token sticks, one at a time,
 # using a single card reader on the administrator workstation.
 #
 #   1. Management station: create one token per card, numbered to match labels
@@ -10,8 +10,9 @@
 #      Paste the lines (not shown), then press Enter on an empty line. For each
 #      token in order, insert the card with that number and press Enter.
 #
-#   BOOT_DIR   the card's boot partition (default /media/$USER/bootfs; WSL2: mount
-#              each card's drive letter, e.g. sudo mount -t drvfs E: /mnt/e)
+#   BOOT_DIR   where each card or stick is mounted (default /media/$USER/system-boot,
+#              or /media/$USER/IOT-TOKEN for sticks; WSL2: mount each card's
+#              drive letter, e.g. sudo mount -t drvfs E: /mnt/e)
 #
 # At each card prompt: Enter = write this card, s = skip this token, q = quit.
 # A card that already holds a token is refused (that catches a card that was

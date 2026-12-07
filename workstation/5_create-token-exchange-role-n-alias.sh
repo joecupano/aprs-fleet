@@ -3,14 +3,15 @@
 # 4.2 Token Exchange role and role alias
 # Pis never hold AWS keys: each presents its certificate to the IoT credentials
 # provider and receives temporary credentials for this role. The scoped inline
-# policy APRSFleetTESScoped (build/policies/tes.json) is the complete list of
+# policy IoTFleetTESScoped (build/policies/tes.json) is the complete list of
 # what device software can do in AWS:
 #   - read only fleet component artifacts; artifact writes explicitly denied
-#   - upload only under aprs/thing=${credentials-iot:ThingName}/ (the thing
-#     attached to the calling certificate, supplied by the credentials provider)
+#   - upload only under <data prefix>/thing=${credentials-iot:ThingName}/ for each
+#     service DATA_PREFIX in mgt-station/services/ (the thing attached to the
+#     calling certificate, supplied by the credentials provider)
 #   - write only its own Greengrass log streams
 #
-# Safe to re-run.
+# Safe to re-run. Re-run after adding a service with a DATA_PREFIX.
 #
 # WORKSTATION
 set -euo pipefail
@@ -25,7 +26,7 @@ if aws iam get-role --role-name "$TES_ROLE" >/dev/null 2>&1; then
 else
   aws iam create-role --role-name "$TES_ROLE" --assume-role-policy-document file://build/policies/tes-trust.json
 fi
-aws iam put-role-policy --role-name "$TES_ROLE" --policy-name APRSFleetTESScoped \
+aws iam put-role-policy --role-name "$TES_ROLE" --policy-name IoTFleetTESScoped \
   --policy-document file://build/policies/tes.json
 
 # The role alias is the name devices use to ask for this role

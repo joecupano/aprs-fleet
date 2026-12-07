@@ -10,20 +10,20 @@
 #      for a dead or unreachable device)
 #   2. REVOKE every certificate attached to the thing (immediate loss of access)
 #   3. detach policies and the thing association from those certificates
-#   4. remove the thing from its ring groups
+#   4. remove the thing from all its rings
 #   5. delete the Greengrass core device record
 #   6. close any open secure tunnels and unpin the SSH host key
 #   7. delete the thing
 # Refuses if any certificate is shared with another thing. Certificates stay
-# REVOKED (not deleted) for audit. S3 data under aprs/thing=<thing>/ is kept
-# and follows the bucket lifecycle/retention policy.
+# REVOKED (not deleted) for audit. S3 data under <prefix>/thing=<thing>/ (every
+# service's data prefix) is kept and follows the bucket lifecycle/retention policy.
 set -euo pipefail
 # shellcheck source=../lib/common.sh
 source "$(cd "$(dirname "$0")/.." && pwd)/lib/common.sh"
 # shellcheck source=../lib/iot.sh
-source "$APRS_ROOT/lib/iot.sh"
+source "$FLEET_ROOT/lib/iot.sh"
 # shellcheck source=../lib/tunnel.sh
-source "$APRS_ROOT/lib/tunnel.sh"
+source "$FLEET_ROOT/lib/tunnel.sh"
 usage() { sed -n '2,20s/^# \{0,1\}//p' "$0"; exit 2; }
 
 thing="${1:-}"; shift || usage
@@ -45,9 +45,13 @@ core="$(core_device_status "$thing")"
 tunnels="$(none_to_empty "$(aws iotsecuretunneling list-tunnels --thing-name "$thing" \
            --query "tunnelSummaries[?status=='OPEN'].tunnelId" --output text)")"
 hostkey="$(pinned_host_key "$thing")"
-last="$(aws s3api list-objects-v2 --bucket "$DATA_BUCKET" --prefix "aprs/thing=$thing/" \
-        --query 'max_by(Contents, &LastModified).LastModified' --output text 2>/dev/null || true)"
-last="$(none_to_empty "$last")"
+# Newest upload under any service's data prefix (the drain check), and where data is kept.
+last="" prefixes=""
+for p in $(registry_data_prefixes); do
+  prefixes+=" s3://$DATA_BUCKET/$p/thing=$thing/"
+  l="$(latest_upload "$thing" "$p")"
+  if [ -n "$l" ] && { [ -z "$last" ] || [ "$(iso_to_epoch "$l")" -gt "$(iso_to_epoch "$last")" ]; }; then last="$l"; fi
+done
 
 echo "Retirement preview for $thing"
 echo "  thing:        $( [ "$exists" = 1 ] && echo present || echo absent)"
@@ -63,7 +67,7 @@ done
 echo "  core device:  $core"
 echo "  tunnels:      ${tunnels:-none open}"
 echo "  SSH host key: $( [ -n "$hostkey" ] && echo pinned || echo "not pinned")"
-echo "  S3 data:      s3://$DATA_BUCKET/aprs/thing=$thing/ (latest ${last:-none}) - retained"
+echo "  S3 data:     ${prefixes:- none (no service uploads data)} (latest ${last:-none}) - retained"
 
 if [ "$exists" = 0 ] && [ "$core" = NOT_REGISTERED ] && [ -z "$tunnels" ] && [ -z "$hostkey" ]; then
   if [ -f "$record" ]; then log "$thing is already retired ($record)"; exit 0; fi
@@ -76,7 +80,7 @@ if [ "$apply" = 0 ]; then
 fi
 
 # 1. drain
-if [ "$skip_drain" = 0 ] && [ "$exists" = 1 ]; then
+if [ "$skip_drain" = 0 ] && [ "$exists" = 1 ] && [ -n "$prefixes" ]; then
   if [ -z "$last" ] || [ $(( $(date -u +%s) - $(iso_to_epoch "$last") )) -gt 1800 ]; then
     die "no upload from $thing in the last 30 minutes; data may still be on the device. Check, or pass --skip-drain."
   fi
@@ -106,12 +110,12 @@ if [ "$exists" = 1 ]; then
   for i in 1 2 3 4 5 6; do
     aws iot delete-thing --thing-name "$thing" 2>/dev/null && break
     [ "$i" = 6 ] && die "delete-thing failed; re-run this command to finish"
-    sleep "$APRS_POLL_SLEEP"
+    sleep "$FLEET_POLL_SLEEP"
   done
   log "deleted thing"
 fi
 prev=""; [ -f "$record" ] && prev="$(cat "$record")"
 cat > "$record" <<EOF
-{"thing":"$thing","retiredAt":"$(now_iso)","retiredBy":"$APRS_ACTOR","revokedCertificates":[$(printf '"%s",' "${revoked[@]:-}" | sed 's/,$//; s/^""$//')],"s3Prefix":"s3://$DATA_BUCKET/aprs/thing=$thing/","previous":${prev:-null}}
+{"thing":"$thing","retiredAt":"$(now_iso)","retiredBy":"$FLEET_ACTOR","revokedCertificates":[$(printf '"%s",' "${revoked[@]:-}" | sed 's/,$//; s/^""$//')],"s3Prefixes":"${prefixes# }","previous":${prev:-null}}
 EOF
 log "Retired $thing. Sanitize the hardware before reuse (docs/DEVICE-MANAGEMENT.md 'Retire a device')."

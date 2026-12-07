@@ -19,8 +19,9 @@
 #   /etc/iot-fleet/private   the two CA keys (root only, 0700)
 #   /usr/local/bin/iotctl    what people run: sudo -u iot-fleet .../iotctl
 # Installs AWS CLI v2 if missing. Configures mosquitto (enrollment, MQTT/TLS),
-# nginx stream (TLS pass-through to AWS for the Pis), dnsmasq (DNS for the Pis),
-# chrony (NTP for the Pis), iot-enrolld, and AWS credentials for iot-fleet: EC2 instance profile or
+# nginx stream (TLS pass-through to the allow-listed AWS endpoints), dnsmasq
+# (DNS) and chrony (NTP) for the edge devices; no package cache: devices get
+# packages only in HostUpdate change sets through Greengrass; iot-enrolld, and AWS credentials for iot-fleet: EC2 instance profile or
 # IAM Roles Anywhere. No AWS access keys are stored, ever.
 #
 # Certificates are issued and renewed by renew-certs.sh, here and daily by
@@ -32,13 +33,13 @@ set -euo pipefail
 umask 022
 SRC="$(cd "$(dirname "$0")" && pwd)"        # mgt-station/ in the checkout
 ROOT="${STATION_ROOT:-}"              # tests: fake filesystem root
-SKIP_SYSTEM="${APRS_SKIP_SYSTEM:-0}"  # tests: log system commands instead of running them
+SKIP_SYSTEM="${FLEET_SKIP_SYSTEM:-0}"  # tests: log system commands instead of running them
 FLEET=/opt/iot-fleet STATE=/var/lib/iot-fleet ETC=/etc/iot-fleet LOGDIR=/var/log/iot-fleet
 SVC=iot-fleet GROUP=iot-management
 die() { echo "ERROR: $*" >&2; exit 1; }
 log() { echo "==> $*" >&2; }
 warn() { echo "WARNING: $*" >&2; }
-sysrun() { if [ "$SKIP_SYSTEM" = 1 ]; then echo "$*" >> "${APRS_SYSRUN_LOG:-/dev/null}"; else "$@"; fi; }
+sysrun() { if [ "$SKIP_SYSTEM" = 1 ]; then echo "$*" >> "${FLEET_SYSRUN_LOG:-/dev/null}"; else "$@"; fi; }
 own() { [ "$SKIP_SYSTEM" = 1 ] || chown "$@"; }
 slib() { python3 -I "$SRC/lib/stationlib.py" "$@"; }
 
@@ -51,7 +52,7 @@ done
 [ -f "$envfile" ] || die "$envfile not found. Create it first: cp mgt-station/station.env.example station.env, then edit it (docs/FIRST-TIME-SETUP.md, step S4)"
 slib check-env "$envfile" --allow-missing-ra >/dev/null
 kv() { sed -n "s/^\(export \)\{0,1\}$1=\(.*\)$/\2/p" "$envfile" | tail -1 | tr -d '"'"'"; }
-MODE="$(kv CRED_MODE)"; HOST="$(kv STATION_HOST)"; PI_IP="$(kv STATION_PI_IP)"
+MODE="$(kv CRED_MODE)"; HOST="$(kv STATION_HOST)"; EDGE_IP="$(kv STATION_EDGE_IP)"
 # Roles Anywhere: the RA_* ARNs come from bootstrap step 8, which needs the CA this script
 # creates. So the first run may lack them: install everything else, and finish on re-run.
 RA_PENDING=0
@@ -183,7 +184,7 @@ if [ "$nopw" = 1 ] && ! grep -q '^SUDO_NOPASSWD=' "$ROOT$ETC/station.env"; then 
 install -d -m 0755 "$ROOT/etc/mosquitto/conf.d" "$ROOT/etc/nginx/streams-enabled" "$ROOT/etc/dnsmasq.d" \
   "$ROOT/etc/chrony/conf.d" "$ROOT/etc/sudoers.d" "$ROOT/etc/systemd/system" "$ROOT/usr/local/bin"
 
-# ---- public identity for Pi images. The station builds no images: the
+# ---- public identity for device images. The station builds no images: the
 # administrator's workstation fetches these (public, read-only) files with
 # workstation/image.sh bundle. Re-published on every run, so a changed key,
 # CA or address shows up here after install.sh.
@@ -191,8 +192,8 @@ PUB="$ROOT$ETC/public"
 no_link "$PUB"; install -d -m 0755 "$PUB"
 install -m 0644 "$ROOT$ETC/station-ca.pem" "$PUB/station-ca.pem"
 install -m 0644 "$ROOT$STATE/ssh/id_ed25519.pub" "$PUB/station-key.pub"
-render pi-station-conf "$PUB/station.conf" 0644
-(cd "$SRC/pi" && sha256sum host-prep.sh) > "$PUB/host-prep.sha256.tmp" && chmod 0644 "$PUB/host-prep.sha256.tmp" \
+render edge-station-conf "$PUB/station.conf" 0644
+(cd "$SRC/services/base/components/com.ne2z.platform.HostUpdate" && sha256sum host-prep.sh) > "$PUB/host-prep.sha256.tmp" && chmod 0644 "$PUB/host-prep.sha256.tmp" \
   && mv -f "$PUB/host-prep.sha256.tmp" "$PUB/host-prep.sha256"
 own -R root:root "$PUB"
 
@@ -225,7 +226,7 @@ slib check-creds "$ROOT$STATE" >/dev/null
 own -R "$SVC:$SVC" "$ROOT$STATE"
 nginx_conf="$ROOT/etc/nginx/nginx.conf"
 if [ -f "$nginx_conf" ] && ! grep -q 'streams-enabled' "$nginx_conf"; then
-  printf '\n# iot-fleet: TLS pass-through for the Pis\ninclude /etc/nginx/streams-enabled/*.conf;\n' >> "$nginx_conf"
+  printf '\n# iot-fleet: TLS pass-through for the edge devices\ninclude /etc/nginx/streams-enabled/*.conf;\n' >> "$nginx_conf"
 fi
 cat > "$ROOT/usr/local/bin/iotctl" <<EOF
 #!/bin/sh

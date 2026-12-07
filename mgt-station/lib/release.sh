@@ -1,63 +1,38 @@
 # shellcheck shell=bash
-# Release manifest loading and deployment rendering. Source, don't execute.
-# Requires lib/common.sh and a loaded environment (load_env).
+# Release manifests and deployment rendering, per service. Source, don't execute.
+# Requires lib/common.sh.
 #
-# Every render runs in a subshell that first unsets all release variables, so a
-# value from one release can never leak into the next one rendered in the same
-# shell.
+# A release belongs to one service: releases/<svc>/<rel>.env pins every
+# component of that service (COMPONENT=<name>=<version>) and its config values
+# (CONFIG_<VAR>=). lib/fleetlib.py reads it directly, never the shell, so no
+# value of one release can leak into another rendered in the same shell.
 
-RELEASE_VARS=(RELEASE RX_VERSION UP_VERSION SECTUNNEL_VERSION LOGFWD_VERSION MYCALL)
-# Release variable -> Greengrass component name
-component_for_var() {
-  case "$1" in
-    RX_VERSION) echo com.ne2z.aprs.Receiver ;;
-    UP_VERSION) echo com.ne2z.aprs.Uploader ;;
-    SECTUNNEL_VERSION) echo aws.greengrass.SecureTunneling ;;
-    LOGFWD_VERSION) echo aws.greengrass.SystemLogForwarder ;;
-    *) return 1 ;;
-  esac
-}
-VERSION_VARS=(RX_VERSION UP_VERSION SECTUNNEL_VERSION LOGFWD_VERSION)
+releases_dir() { local d="$FLEET_STATE_DIR/releases"; mkdir -p "$d"; printf '%s' "$d"; }
+build_dir()    { local d="$FLEET_STATE_DIR/build"; mkdir -p "$d"; printf '%s' "$d"; }
 
-releases_dir() { local d="$APRS_STATE_DIR/releases"; mkdir -p "$d"; printf '%s' "$d"; }
-build_dir()    { local d="$APRS_STATE_DIR/build"; mkdir -p "$d"; printf '%s' "$d"; }
-
+# manifest_path <svc> <rel>
 manifest_path() {
-  valid_release "${1:-}" || die "invalid release name '${1:-}'"
-  printf '%s/%s.env' "$(releases_dir)" "$1"
+  valid_release "${2:-}" || die "invalid release name '${2:-}'"
+  local d; d="$(releases_dir)/$1"; mkdir -p "$d"
+  printf '%s/%s.env' "$d" "$2"
 }
 
-# Print "KEY=VALUE" lines for a validated manifest (no shell evaluation).
+# Print the validated KEY=VALUE lines of a manifest (no shell evaluation).
 manifest_values() {
-  local m; m="$(manifest_path "$1")"
-  [ -f "$m" ] || die "release manifest $m not found (create it with: ops/release.sh prepare $1)"
+  local m; m="$(manifest_path "$1" "$2")"
+  [ -f "$m" ] || die "release manifest $m not found (create it with: iotctl release prepare $1 $2)"
   fleetpy check-manifest "$m"
 }
 
-# Export a release's values into the CURRENT shell after clearing every release
-# variable. Call it only inside a subshell.
-release_export() {
-  local rel="$1" kv
-  unset "${RELEASE_VARS[@]}"
-  local vals; vals="$(manifest_values "$rel")" || exit 1
-  while IFS= read -r kv; do
-    [ -n "$kv" ] || continue
-    export "${kv%%=*}=${kv#*=}"
-  done <<<"$vals"
-  # Older manifests may not carry MYCALL; fall back to the caller's value.
-  if [ -z "${MYCALL:-}" ] && [ -n "${APRS_MYCALL_FALLBACK:-}" ]; then export MYCALL="$APRS_MYCALL_FALLBACK"; fi
-  export AWS_REGION ACCOUNT_ID DATA_BUCKET APRS_ACTOR
-}
+# manifest_components <svc> <rel>: "<component> <version>" per line
+manifest_components() { manifest_values "$1" "$2" | sed -n 's/^COMPONENT=\(.*\)=\(.*\)$/\1 \2/p'; }
 
 # release_render <ring> <release> <out-file>    (no AWS calls)
 release_render() {
-  local ring="$1" rel="$2" out="$3"
-  need_ring "$ring"
-  local fallback="${MYCALL:-}"
-  (
-    APRS_MYCALL_FALLBACK="$fallback"
-    release_export "$rel"
-    fleetpy render-deployment --template "$APRS_ROOT/deployments/ring.template.json" \
-      --ring "$ring" --out "$out"
-  )
+  local ring="$1" rel="$2" out="$3" svc
+  need_ring "$ring"; svc="$(ring_service "$ring")"
+  local m; m="$(manifest_path "$svc" "$rel")"
+  [ -f "$m" ] || die "release manifest $m not found (create it with: iotctl release prepare $svc $rel)"
+  AWS_REGION="${AWS_REGION:-}" ACCOUNT_ID="${ACCOUNT_ID:-}" DATA_BUCKET="${DATA_BUCKET:-}" FLEET_ACTOR="$FLEET_ACTOR" \
+    fleetpy render-deployment --manifest "$m" --ring "$ring" --out "$out"
 }

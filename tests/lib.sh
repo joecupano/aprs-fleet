@@ -8,12 +8,12 @@ PASS=0; FAIL=0; FAILED=()
 
 setup() {
   T="$(mktemp -d "${TMPDIR:-/tmp}/aprs-test.XXXXXX")"
-  export APRS_STATE_DIR="$T/state" APRS_ENV_FILE="$REPO/tests/fixtures/env.sh" APRS_POLL_SLEEP=0
+  export FLEET_STATE_DIR="$T/state" FLEET_ENV_FILE="$REPO/tests/fixtures/env.sh" FLEET_POLL_SLEEP=0
   export FAKE_AWS_RULES="$T/rules.json" FAKE_AWS_LOG="$T/aws.log" FAKE_AWS_STATE="$T/fake"
   export PATH="$REPO/tests/fakes:$ORIG_PATH"
-  unset MYCALL RX_VERSION UP_VERSION SECTUNNEL_VERSION LOGFWD_VERSION RELEASE
-  export APRS_ROTATE_DEVICE_STEPS=0 APRS_ACTOR=tester IOT_MQTT_RELOAD=true IOT_MQTT_PASSWD="$T/mqtt-passwd"
-  mkdir -p "$APRS_STATE_DIR/releases" "$FAKE_AWS_STATE"; : > "$FAKE_AWS_LOG"; echo '[]' > "$FAKE_AWS_RULES"
+  unset MYCALL RELEASE
+  export FLEET_ROTATE_DEVICE_STEPS=0 FLEET_ACTOR=tester IOT_MQTT_RELOAD=true IOT_MQTT_PASSWD="$T/mqtt-passwd"
+  mkdir -p "$FLEET_STATE_DIR/releases/aprs" "$FLEET_STATE_DIR/releases/base" "$FAKE_AWS_STATE"; : > "$FAKE_AWS_LOG"; echo '[]' > "$FAKE_AWS_RULES"
 }
 teardown() { rm -rf "$T"; }
 ORIG_PATH="$PATH"
@@ -51,14 +51,24 @@ for k in sys.argv[2].split("."):
     d = d[int(k)] if k.isdigit() else d[k]
 print(d if not isinstance(d,(dict,list)) else json.dumps(d, sort_keys=True))' "$1" "$2"; }
 
-write_manifest() {  # write_manifest <rel> <rx> <up> <nucleus> [mycall]
-  cat > "$APRS_STATE_DIR/releases/$1.env" <<EOF
+write_manifest() {  # write_manifest <rel> <receiver> <uploader> [mycall]   (an APRS release)
+  mkdir -p "$FLEET_STATE_DIR/releases/aprs"
+  cat > "$FLEET_STATE_DIR/releases/aprs/$1.env" <<EOF
+SERVICE=APRS
 RELEASE=$1
-RX_VERSION=$2
-UP_VERSION=$3
-SECTUNNEL_VERSION=$4
-LOGFWD_VERSION=1.0.3
-${5:+MYCALL=$5}
+COMPONENT=com.ne2z.aprs.Receiver=$2
+COMPONENT=com.ne2z.aprs.Uploader=$3
+${4:+CONFIG_MYCALL=$4}
+EOF
+}
+write_base_manifest() {  # write_base_manifest <rel> <securetunneling> [logforwarder] [hostupdate]
+  mkdir -p "$FLEET_STATE_DIR/releases/base"
+  cat > "$FLEET_STATE_DIR/releases/base/$1.env" <<EOF
+SERVICE=Base
+RELEASE=$1
+COMPONENT=aws.greengrass.SecureTunneling=$2
+COMPONENT=aws.greengrass.SystemLogForwarder=${3:-1.0.3}
+COMPONENT=com.ne2z.platform.HostUpdate=${4:-1.0.0}
 EOF
 }
 

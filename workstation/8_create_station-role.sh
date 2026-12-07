@@ -8,7 +8,7 @@
 # the station obtain SHORT-LIVED credentials for it:
 #
 #   workstation/8_create_station-role.sh ec2
-#       EC2 instance profile APRSFleetStationProfile; attach it to the station instance.
+#       EC2 instance profile IoTFleetStationProfile; attach it to the station instance.
 #   workstation/8_create_station-role.sh rolesanywhere <rolesanywhere-ca.pem>
 #       On-premises VM: IAM Roles Anywhere trust anchor (the CA that
 #       mgt-station/install.sh created, /etc/iot-fleet/rolesanywhere-ca.pem) and a
@@ -22,7 +22,7 @@ cd "$(dirname "$0")" || exit 1
 source lib/common.sh
 bootstrap_env
 require_vars AWS_REGION ACCOUNT_ID DATA_BUCKET ART_BUCKET DEVICE_POLICY
-ROLE=APRSFleetStationRole
+ROLE=IoTFleetStationRole
 mode="${1:-}"
 export AWS_REGION ACCOUNT_ID DATA_BUCKET ART_BUCKET DEVICE_POLICY
 mkdir -p build/policies
@@ -44,9 +44,9 @@ case "$mode" in
     [ -f "$ca" ] || die "$ca not found. Copy the management station's /etc/iot-fleet/rolesanywhere-ca.pem to this machine first (docs/FIRST-TIME-SETUP.md, step S6)"
     openssl x509 -in "$ca" -noout -ext basicConstraints 2>/dev/null | grep -q 'CA:TRUE' || die "$ca is not a CA certificate"
     cert_data="$(sed '/-----/d' "$ca" | tr -d '\n')"
-    anchor="$(aws rolesanywhere list-trust-anchors --query "trustAnchors[?name=='aprs-fleet-station'].trustAnchorArn | [0]" --output text)"
+    anchor="$(aws rolesanywhere list-trust-anchors --query "trustAnchors[?name=='iot-fleet-station'].trustAnchorArn | [0]" --output text)"
     if [ -z "$anchor" ] || [ "$anchor" = None ]; then
-      anchor="$(aws rolesanywhere create-trust-anchor --name aprs-fleet-station --enabled \
+      anchor="$(aws rolesanywhere create-trust-anchor --name iot-fleet-station --enabled \
         --source "sourceType=CERTIFICATE_BUNDLE,sourceData={x509CertificateData=$cert_data}" \
         --query trustAnchor.trustAnchorArn --output text)"
     else
@@ -81,17 +81,17 @@ else
   aws iam create-role --role-name "$ROLE" --max-session-duration 3600 \
     --assume-role-policy-document file://build/policies/station-trust.json >/dev/null
 fi
-aws iam put-role-policy --role-name "$ROLE" --policy-name APRSFleetStation --policy-document file://build/policies/station.json
+aws iam put-role-policy --role-name "$ROLE" --policy-name IoTFleetStation --policy-document file://build/policies/station.json
 
 if [ "$mode" = ec2 ]; then
-  aws iam get-instance-profile --instance-profile-name APRSFleetStationProfile >/dev/null 2>&1 \
-    || aws iam create-instance-profile --instance-profile-name APRSFleetStationProfile >/dev/null
-  aws iam add-role-to-instance-profile --instance-profile-name APRSFleetStationProfile --role-name "$ROLE" 2>/dev/null || true
-  echo "Attach instance profile APRSFleetStationProfile to the station instance (IMDSv2 required)."
+  aws iam get-instance-profile --instance-profile-name IoTFleetStationProfile >/dev/null 2>&1 \
+    || aws iam create-instance-profile --instance-profile-name IoTFleetStationProfile >/dev/null
+  aws iam add-role-to-instance-profile --instance-profile-name IoTFleetStationProfile --role-name "$ROLE" 2>/dev/null || true
+  echo "Attach instance profile IoTFleetStationProfile to the station instance (IMDSv2 required)."
 else
-  profile="$(aws rolesanywhere list-profiles --query "profiles[?name=='aprs-fleet-station'].profileArn | [0]" --output text)"
+  profile="$(aws rolesanywhere list-profiles --query "profiles[?name=='iot-fleet-station'].profileArn | [0]" --output text)"
   if [ -z "$profile" ] || [ "$profile" = None ]; then
-    profile="$(aws rolesanywhere create-profile --name aprs-fleet-station --enabled --duration-seconds 3600 \
+    profile="$(aws rolesanywhere create-profile --name iot-fleet-station --enabled --duration-seconds 3600 \
       --role-arns "arn:aws:iam::${ACCOUNT_ID}:role/${ROLE}" --query profile.profileArn --output text)"
   fi
   printf 'Add to station.env:\nRA_TRUST_ANCHOR_ARN=%s\nRA_PROFILE_ARN=%s\nRA_ROLE_ARN=arn:aws:iam::%s:role/%s\n' "$anchor" "$profile" "$ACCOUNT_ID" "$ROLE"

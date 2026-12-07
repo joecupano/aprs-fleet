@@ -57,7 +57,7 @@ Used to put the fleet in its own member account, guard it with a service control
 
 ### 1.2 Management station credentials: EC2 instance profile
 
-Used by step 8 with `ec2` and `CRED_MODE=ec2`. The management station receives `APRSFleetStationRole` through the instance profile, and no access keys are created.
+Used by step 8 with `ec2` and `CRED_MODE=ec2`. The management station receives `IoTFleetStationRole` through the instance profile, and no access keys are created.
 
 - [IAM roles for Amazon EC2](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/iam-roles-for-amazon-ec2.html)
 - [Using instance profiles](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_switch-role-ec2_instance-profiles.html)
@@ -92,7 +92,7 @@ Used by step 8 with `rolesanywhere <ca.pem>` and `CRED_MODE=rolesanywhere`. The 
 
 ### 1.4 Device identity: AWS IoT X.509 certificates
 
-Used by enrollment (`create-certificate-from-csr`), rotation and retirement. Each Pi generates its own key and sends a CSR. AWS IoT signs it, and the private key never leaves the Pi.
+Used by enrollment (`create-certificate-from-csr`), rotation and retirement. Each device generates its own key and sends a CSR. AWS IoT signs it, and the private key never leaves the device.
 
 - [X.509 client certificates in AWS IoT](https://docs.aws.amazon.com/iot/latest/developerguide/x509-client-certs.html)
 - [Device authentication and authorization](https://docs.aws.amazon.com/iot/latest/developerguide/device-authentication.html)
@@ -112,7 +112,7 @@ Used by enrollment (`create-certificate-from-csr`), rotation and retirement. Eac
 
 ### 1.5 Device authorization: IoT policies and thing policy variables
 
-Used by step 6 (`APRSCoreDevicePolicy`). The policy is bound to each device's own thing, so a device can act only as itself.
+Used by step 6 (`IoTFleetCoreDevicePolicy`). The policy is bound to each device's own thing, so a device can act only as itself.
 
 - [AWS IoT Core policies](https://docs.aws.amazon.com/iot/latest/developerguide/iot-policies.html)
 - [AWS IoT Core policy variables (`iot:Connection.Thing.ThingName` and others)](https://docs.aws.amazon.com/iot/latest/developerguide/iot-policy-variables.html)
@@ -146,7 +146,7 @@ Used by step 5. A device presents its X.509 certificate to the IoT credentials p
 
 ### 1.7 Enrollment and secure remote access
 
-Used by enrollment and `iotctl tunnel`. Tunnels replace inbound SSH on the Pis, so no Pi exposes a listening port.
+Used by enrollment and `iotctl tunnel`. Tunnels replace inbound SSH on the devices, so no device exposes a listening port.
 
 - [AWS IoT Secure Tunneling](https://docs.aws.amazon.com/iot/latest/developerguide/secure-tunneling.html)
 - [How secure tunneling works](https://docs.aws.amazon.com/iot/latest/developerguide/secure-tunneling-concepts.html)
@@ -178,8 +178,12 @@ Used by enrollment and `iotctl tunnel`. Tunnels replace inbound SSH on the Pis, 
 - [MQTT topics and the device message broker](https://docs.aws.amazon.com/iot/latest/developerguide/topics.html)
 - [MQTT over TLS on port 8883 and 443 (ALPN)](https://docs.aws.amazon.com/iot/latest/developerguide/protocols.html)
 - [AWS IoT Core endpoints and quotas](https://docs.aws.amazon.com/general/latest/gr/iot-core.html)
+- [AWS IoT Jobs](https://docs.aws.amazon.com/iot/latest/developerguide/iot-jobs.html) (`iotctl device`, `iotctl rotate`)
+- [Jobs device MQTT API](https://docs.aws.amazon.com/iot/latest/developerguide/jobs-mqtt-api.html) (the device's `iot-jobs-agent`)
+- [Job rollout, abort and timeout configuration](https://docs.aws.amazon.com/iot/latest/developerguide/jobs-configurations-details.html)
+- [`aws iot create-job`](https://docs.aws.amazon.com/cli/latest/reference/iot/create-job.html), [`describe-job-execution`](https://docs.aws.amazon.com/cli/latest/reference/iot/describe-job-execution.html), [`cancel-job-execution`](https://docs.aws.amazon.com/cli/latest/reference/iot/cancel-job-execution.html)
 
-## 3. AWS IoT Greengrass (steps 5 and 7, releases, patching)
+## 3. AWS IoT Greengrass (steps 5 and 7, releases, host updates)
 
 - [What is AWS IoT Greengrass](https://docs.aws.amazon.com/greengrass/v2/developerguide/what-is-iot-greengrass.html)
 - [Greengrass nucleus lite](https://docs.aws.amazon.com/greengrass/v2/developerguide/greengrass-nucleus-lite-component.html)
@@ -198,6 +202,8 @@ Used by enrollment and `iotctl tunnel`. Tunnels replace inbound SSH on the Pis, 
 - [`aws greengrassv2 list-installed-components`](https://docs.aws.amazon.com/cli/latest/reference/greengrassv2/list-installed-components.html)
 - [`aws greengrassv2 describe-component`](https://docs.aws.amazon.com/cli/latest/reference/greengrassv2/describe-component.html)
 - [`aws greengrassv2 create-component-version`](https://docs.aws.amazon.com/cli/latest/reference/greengrassv2/create-component-version.html)
+
+- [Ubuntu snapshot service](https://snapshot.ubuntu.com/) (not AWS, and used only by the workstation: `workstation/hostupdate.sh` builds change sets from a snapshot; devices never contact it; see [Ubuntu's announcement](https://ubuntu.com/blog/ubuntu-snapshots-on-azure-ensuring-predictability-and-consistency-in-cloud-deployments))
 
 ## 4. Amazon S3 (steps 4 and 5, release artifacts, data uploads)
 

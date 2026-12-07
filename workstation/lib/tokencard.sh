@@ -1,37 +1,57 @@
 # shellcheck shell=bash
-# Helpers for writing one-time enrollment tokens onto Pi SD cards, on the
+# Helpers for writing one-time enrollment tokens for edge devices, on the
 # administrator workstation. Sourced by workstation/write-token.sh and
 # workstation/write-tokens.sh. Standalone: needs no env.sh, AWS or iotctl.
 #
 # A token is "<16 hex id>.<43 char secret>", printed once by `iotctl token
-# create` on the management station. The Pi's first-boot agent reads it from
-# /boot/firmware/iot-enroll.token (the card's "bootfs" partition) and stops on
-# anything that does not match TOKEN_RE, so check here, before the card goes
-# into a Pi with no screen.
+# create` on the management station. The device's first-boot agent looks for
+# iot-enroll.token, in order, on:
+#   rpi    the Pi card's boot partition (system-boot: config.txt, cmdline.txt)
+#   efi    a NUC disk's EFI system partition (EFI/), mounted from the flashed disk
+#   stick  a USB stick whose vfat partition is labelled IOT-TOKEN (plug it into
+#          the NUC for its first boot; the device wipes the token from it)
+# and stops on anything that does not match TOKEN_RE, so check here, before the
+# device boots with no screen.
 
 # Must match TOKEN_RE in mgt-station/lib/enrollsvc.py and in the first-boot agent in
-# pi/host-prep.sh (tests/test_tokencard.sh checks this).
+# edge/host-prep.sh (tests/test_tokencard.sh checks this).
 TOKEN_RE='^[0-9a-f]{16}\.[A-Za-z0-9_-]{43}$'
 TOKEN_FILE=iot-enroll.token
 
 die()  { echo "ERROR: $*" >&2; exit 1; }
 say()  { echo "$*" >&2; }
 
-default_boot_dir() { echo "/media/${USER:-$(id -un)}/bootfs"; }
+STICK_LABEL=IOT-TOKEN
+
+# default_boot_dir: where Ubuntu mounts a Pi card's boot partition, or a token stick.
+default_boot_dir() {
+  local u="${USER:-$(id -un)}"
+  if [ ! -d "/media/$u/system-boot" ] && [ -d "/media/$u/$STICK_LABEL" ]; then echo "/media/$u/$STICK_LABEL"
+  else echo "/media/$u/system-boot"; fi
+}
 
 # token_clean <text>: strip CR, spaces and tabs (pasting adds them).
 token_clean() { printf '%s' "$1" | tr -d ' \t\r\n'; }
 token_valid() { [[ "$1" =~ $TOKEN_RE ]]; }
 token_id()    { printf '%s' "${1%%.*}"; }
 
-# is_boot_dir <dir>: true if dir looks like a Raspberry Pi OS boot partition.
-is_boot_dir() { [ -d "$1" ] && [ -f "$1/config.txt" ] && [ -f "$1/cmdline.txt" ]; }
+# token_target <dir>: rpi, efi or stick if dir can take a token, else nothing.
+token_target() {
+  local d="$1"
+  [ -d "$d" ] || return 0
+  if [ -f "$d/config.txt" ] && [ -f "$d/cmdline.txt" ]; then echo rpi
+  elif [ -d "$d/EFI" ] || [ -d "$d/efi" ]; then echo efi
+  elif [ "$(findmnt -no LABEL --mountpoint "$d" 2>/dev/null)" = "$STICK_LABEL" ] \
+    && [ "$(findmnt -no FSTYPE --mountpoint "$d" 2>/dev/null)" = vfat ]; then echo stick
+  fi
+}
+is_boot_dir() { [ -n "$(token_target "$1")" ]; }
 
 # card_problem <dir>: prints why the card cannot take a token, or nothing.
 card_problem() {
   local dir="$1" old
   if ! is_boot_dir "$dir"; then
-    echo "$dir is not a Raspberry Pi boot partition (no config.txt and cmdline.txt). Is the card inserted and mounted?"
+    echo "$dir is not a token target: not a Raspberry Pi boot partition (config.txt and cmdline.txt), a NUC EFI partition (EFI/) or a vfat USB stick labelled $STICK_LABEL (sudo mkfs.vfat -n $STICK_LABEL /dev/sdX1). Is it inserted and mounted?"
   elif [ ! -w "$dir" ]; then
     echo "$dir is not writable. Is the card's write-protect switch on?"
   elif [ -e "$dir/$TOKEN_FILE" ]; then
