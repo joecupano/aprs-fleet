@@ -25,7 +25,7 @@ This runs, without AWS, network or Pi:
 | `tests/test_services.sh` | the service registry: validation rules (component and data prefixes, Base limits, config regexes, templates), ring resolution, and a second service flowing into rings, releases and the device and station policies |
 | `tests/test_enroll.sh` | queue approval, collisions, retries; ring sets (exactly one Base ring, at most one ring per service, production needs `--approve-production`); OS, platform and architecture checks for Pi and NUC |
 | `tests/test_policies.sh` | device, management station and people (read-only, break-glass) policy scope; the fleet SCP (station-only actions, stop actions left alone, the 10,240-character limit); trail bucket policies; alert patterns |
-| `tests/test_host_prep.sh` | Pi baseline, image stage |
+| `tests/test_host_prep.sh` | device baseline v4 (Ubuntu 24.04, Pi and NUC): platform recorded once, OS refused unless Ubuntu 24.04, purged packages and the apt pin, wired-only netplan, plain `resolv.conf`, USB/serial/Bluetooth access for components, the `iot-wifi` scan helper and its single sudoers line, image stage |
 | `tests/test_image.sh` | image inputs on the workstation: the station's published public identity, Greengrass pin, bundle checks (baseline match, bad station files), pi-gen hand-off, refusal on the management station |
 | `tests/test_access.sh` | step 9: fleet-account trail (organization trail reused), alert topics and rules; refuses the management account or an account outside an Organization |
 | `tests/test_org.sh` | `workstation/setup-org.sh`: every call through the `fleet-org` profile (and none through `fleet` with `--fleet-account`); account checks (management account, active fleet member); permission sets assigned to groups on the fleet account (never users, never the administrator set, never the management account); the SCP created from the rendered file and attached to the fleet account only; organization trail; management-account alerts; stops before any change if a console group is missing |
@@ -35,7 +35,7 @@ This runs, without AWS, network or Pi:
 | `tests/test_lifecycle.sh` | patch, rotate, retire over a faked tunnel; the patch gate (a verified canary in `Base-Canary` and in each service canary ring the production device runs); reported architecture against the enrolled one |
 | `tests/test_rings.sh` | `iotctl rings`: show, add, move between canary and production (add before leave), remove; Base rings never removed; production approval; audit record |
 | `tests/test_tokencard.sh` | workstation token writers: format and card checks, batch order, unswapped cards |
-| `tests/test_enrollsvc.py` | the full first-boot protocol between the real agent and the real management station service, in-process |
+| `tests/test_enrollsvc.py` | the full first-boot protocol between the real agent and the real management station service, in-process; NUC thing names (SMBIOS plus the built-in wired NIC, duplicate UUIDs, USB adapters ignored); Pi model detection; token search order (boot partition, EFI partition, USB stick) |
 
 ## Sandbox acceptance sequence (two Pis)
 
@@ -113,4 +113,11 @@ These are implemented to the documentation available, but only a sandbox can pro
    - the `wildcard` role-ARN pattern matches the actual `AWSReservedSSO_…` role ARN, including its region path segment
    - the alert email template renders as intended
    - the console pages operators use work with `IoTFleetReadOnly`, and the break-glass actions work with `IoTFleetBreakGlass` (the console may call actions the policies don't list)
-9. **Firewall:** the nftables ruleset loads early (`iot-firewall.service`), the first-boot DNS exception closes, and NetworkManager leaves `resolv.conf` alone (`dns=none`).
+9. **Firewall:** the nftables ruleset loads early (`iot-firewall.service`), the first-boot DNS exception closes (it reads the DHCP-offered resolvers from the systemd-networkd lease files), and `/etc/resolv.conf` stays a plain file naming only the station (systemd-resolved is masked).
+10. **Ubuntu 24.04 baseline, on a Pi and on a NUC:**
+   - `ssh.service` (not `ssh.socket`) listens on localhost only, with the host key `iot-hostkey.service` made on first boot
+   - `iot-growfs` grows the root filesystem once; WiFi stays unassociated (`iw dev` shows no link) and `sudo -u ggc_user sudo -n /usr/local/sbin/iot-wifi scan` lists access points
+   - `ggc_user` can open an RTL-SDR (`plugdev`), a USB serial adapter (`dialout`) and BlueZ over D-Bus (`bluetooth`); check Ubuntu's BlueZ D-Bus policy grants that group what components need
+   - `apt-get update` goes through the station's apt cache on port 3142 (`/etc/apt/apt.conf.d/90iot-fleet-proxy`), and nothing else reaches the internet
+   - a NUC's thing name stays the same after a reboot and after re-imaging; two NUCs with the same SMBIOS UUID get different names
+   - first boot finds the token on the Pi boot partition, the NUC EFI partition and a USB stick labelled `IOT-TOKEN`, and the stick's copy is wiped

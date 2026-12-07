@@ -8,7 +8,7 @@ cp -r files/. "${ROOTFS_DIR}/root/aprs-build/"
 on_chroot <<'EOF'
 set -e
 cd /root/aprs-build
-bash host-prep.sh apply --image --station-conf station.conf --station-ca station-ca.pem \
+bash host-prep.sh apply --image --platform rpi --station-conf station.conf --station-ca station-ca.pem \
   --station-key station-key.pub --greengrass greengrass
 EOF
 install -d -m 0755 "${ROOTFS_DIR}/etc/iot-fleet"

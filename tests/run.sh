@@ -13,7 +13,7 @@ step "bash -n (syntax) on every shell script"
 while IFS= read -r f; do
   bash -n "$f" || { echo "syntax error: $f"; rc=1; }
 done < <(git ls-files -co --exclude-standard -- '*.sh'; printf '%s\n' tests/fakes/ssh tests/fakes/localproxy mgt-station/iotctl)
-for f in iot-rotate-device edge-patch iot-firewall-refresh; do      # files embedded in host-prep.sh
+for f in iot-rotate-device edge-patch iot-firewall-refresh iot-wifi iot-growfs; do      # files embedded in host-prep.sh
   bash edge/host-prep.sh show-file "$f" | bash -n || { echo "syntax error: embedded $f"; rc=1; }
 done
 [ "$rc" = 0 ] && echo ok

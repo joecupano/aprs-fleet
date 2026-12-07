@@ -175,11 +175,11 @@ It refuses to run if this checkout's `edge/host-prep.sh` differs from the statio
 
 ### I3. Build the image: build Pi (default)
 
-1. **Workstation:** use Raspberry Pi Imager to write Raspberry Pi OS Lite 64-bit (Bookworm) to the build Pi's card, with a user and SSH turned on. Boot the build Pi with internet access and copy the bundle to it: `scp edge-image-bundle.tar <user>@<build-pi>:`.
+1. **Workstation:** use Raspberry Pi Imager to write Ubuntu Server 24.04 LTS (64-bit) to the build Pi's card, with a user and SSH turned on. Boot the build Pi with internet access and copy the bundle to it: `scp edge-image-bundle.tar <user>@<build-pi>:`.
 2. **Build Pi:** one `sudo` command. `apply` locks your Imager account, so a second `sudo` would fail:
    ```bash
    tar -xf edge-image-bundle.tar && cd bundle && sha256sum -c SHA256SUMS
-   sudo sh -c 'bash host-prep.sh apply --station-conf station.conf --station-ca station-ca.pem \
+   sudo sh -c 'bash host-prep.sh apply --platform rpi --station-conf station.conf --station-ca station-ca.pem \
        --station-key station-key.pub --greengrass greengrass \
      && rm -f /etc/ssh/ssh_host_* && truncate -s0 /etc/machine-id && poweroff'
    ```
