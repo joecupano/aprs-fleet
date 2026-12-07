@@ -24,13 +24,19 @@
 #       scp from the station's /etc/iot-fleet/public (or read from <dir>).
 #       Nothing in it is secret. The bundle is refused if this checkout's
 #       host-prep.sh differs from the station's, because new devices would then
-#       start on a different baseline from the one `iotctl patch` maintains.
+#       start on a different baseline from the one HostUpdate maintains.
+#
+#   workstation/image.sh hostupdate-artifact
+#       Write nucleus-aarch64.zip and nucleus-x86_64.zip into the HostUpdate
+#       component (mgt-station/services/base/components/com.ne2z.platform.HostUpdate)
+#       from the same Greengrass pin the images use: running devices receive
+#       the package with the next Base release. Commit them.
 #
 # Commit both lock files: they are what every image build uses.
 set -euo pipefail
 # shellcheck source=../lib/common.sh
 source "$(cd "$(dirname "$0")" && pwd)/lib/common.sh"
-usage() { sed -n '2,28s/^# \{0,1\}//p' "$0"; exit 2; }
+usage() { sed -n '2,34s/^# \{0,1\}//p' "$0"; exit 2; }
 
 [ ! -e "${FLEET_STATION_ENV_MARKER:-/etc/iot-fleet/station.env}" ] \
   || die "this is a workstation step: edge images are built on the administrator workstation, not on the management station (docs/DEVICE-SETUP.md)"
@@ -164,6 +170,47 @@ greengrass_files() {
   fi
 }
 
+# device_lock <arch>: the device sees one architecture, so its lock carries the
+# unprefixed keys host-prep.sh (and HostUpdate) read
+device_lock() {
+  local A; A="$(ARCH_UC "$1")"
+  echo "# Greengrass nucleus lite for $1, from ${LOCK#"$FLEET_ROOT"/}"
+  for k in VERSION PACKAGE DEB SHA256 URL; do echo "GREENGRASS_LITE_$k=$(lock_val "${A}_GREENGRASS_LITE_$k")"; done
+  echo "GREENGRASS_LITE_ARCH=$1"
+  echo "AMAZON_ROOT_CA1_SHA256=$(lock_val AMAZON_ROOT_CA1_SHA256)"
+}
+
+# ---------------------------------------------------------------- HostUpdate artifacts
+HOSTUPDATE_DIR="$FLEET_SERVICES_DIR/base/components/com.ne2z.platform.HostUpdate"
+
+# Both architectures' nucleus-<arch>.zip for the HostUpdate component: the
+# pinned .deb, its lock and Amazon Root CA 1 (deterministic zip: same pin, same bytes).
+cmd_hostupdate_artifact() {
+  [ "$#" = 0 ] || usage
+  [ -d "$HOSTUPDATE_DIR" ] || die "HostUpdate component not found ($HOSTUPDATE_DIR)"
+  local arch gg deb t; t="$(mktemp -d)"; trap 'rm -rf "$t"' RETURN
+  for arch in arm64 amd64; do
+    greengrass_files "$arch"
+    gg="$(case "$arch" in arm64) echo aarch64 ;; amd64) echo x86_64 ;; esac)"
+    deb="$(lock_val "$(ARCH_UC "$arch")_GREENGRASS_LITE_DEB")"
+    rm -rf "${t:?}"/*; device_lock "$arch" > "$t/artifacts.lock"
+    cp "$CACHE/$deb" "$CACHE/AmazonRootCA1.pem" "$t/"
+    python3 -I - "$t" "$HOSTUPDATE_DIR/nucleus-$gg.zip" <<'PY'
+import os, sys, zipfile
+src, out = sys.argv[1:]
+with zipfile.ZipFile(out + ".tmp", "w", zipfile.ZIP_DEFLATED) as z:
+    for name in sorted(os.listdir(src)):
+        info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+        info.external_attr = 0o100644 << 16
+        info.compress_type = zipfile.ZIP_DEFLATED
+        z.writestr(info, open(os.path.join(src, name), "rb").read())
+os.replace(out + ".tmp", out)
+PY
+    log "wrote ${HOSTUPDATE_DIR#"$(cd "$FLEET_ROOT/.." && pwd)"/}/nucleus-$gg.zip (nucleus lite $(lock_val "$(ARCH_UC "$arch")_GREENGRASS_LITE_VERSION"), sha256 $(sha256_file "$HOSTUPDATE_DIR/nucleus-$gg.zip" | cut -c1-12))"
+  done
+  log "Commit both zips. If they changed, raise ComponentVersion in the HostUpdate recipe (published versions never change)."
+}
+
 # ---------------------------------------------------------------- bundle
 check_public() {   # check_public <dir>: the station's public files, as published by install.sh
   local d="$1" f
@@ -210,7 +257,7 @@ cmd_bundle() {
   hp_station="$(cut -c1-64 "$t/station/host-prep.sha256")"; hp_local="$(sha256_file "$HOST_PREP")"
   if [ "$hp_station" != "$hp_local" ]; then
     if [ "$allow_mismatch" = 1 ]; then
-      warn "edge/host-prep.sh differs from the management station's (${hp_local:0:12} here, ${hp_station:0:12} there): new devices will show as baseline 'outdated' until patched"
+      warn "edge/host-prep.sh differs from the management station's (${hp_local:0:12} here, ${hp_station:0:12} there): new devices start on another baseline until the next Base release (HostUpdate) reaches them"
     else
       die "edge/host-prep.sh in this checkout (${hp_local:0:12}) differs from the management station's (${hp_station:0:12}). Check out the commit the station runs, or update the station first (docs/DEVICE-MANAGEMENT.md). Override: --allow-baseline-mismatch"
     fi
@@ -220,12 +267,7 @@ cmd_bundle() {
   cp "$HOST_PREP" "$t/bundle/"
   echo "$plat" > "$t/bundle/platform"
   cp "$t/station/station.conf" "$t/station/station-ca.pem" "$t/station/station-key.pub" "$t/bundle/"
-  # the device sees one architecture: its lock carries the unprefixed keys host-prep.sh reads
-  { echo "# Greengrass nucleus lite for $plat ($arch), from ${LOCK#"$FLEET_ROOT"/}"
-    for k in VERSION PACKAGE DEB SHA256 URL; do echo "GREENGRASS_LITE_$k=$(lock_val "${A}_GREENGRASS_LITE_$k")"; done
-    echo "GREENGRASS_LITE_ARCH=$arch"
-    echo "AMAZON_ROOT_CA1_SHA256=$(lock_val AMAZON_ROOT_CA1_SHA256)"
-  } > "$t/bundle/greengrass/artifacts.lock"
+  device_lock "$arch" > "$t/bundle/greengrass/artifacts.lock"
   cp "$CACHE/AmazonRootCA1.pem" "$CACHE/$deb" "$t/bundle/greengrass/"
   (cd "$t/bundle" && sha256sum host-prep.sh platform station.conf station-ca.pem station-key.pub greengrass/* > SHA256SUMS)
   tar -C "$t" --owner=0 --group=0 --sort=name -cf "$out.tmp" bundle && mv -f "$out.tmp" "$out"
@@ -236,5 +278,6 @@ case "${1:-}" in
   pin-base) shift; cmd_pin_base "$@" ;;
   pin-greengrass) shift; cmd_pin_gg "$@" ;;
   bundle) shift; cmd_bundle "$@" ;;
+  hostupdate-artifact) shift; cmd_hostupdate_artifact "$@" ;;
   *) usage ;;
 esac

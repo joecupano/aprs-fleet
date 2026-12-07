@@ -1,6 +1,6 @@
 # Application management
 
-This document covers the software that runs on the edge devices: services and their components, how a release is built and tested, and how it reaches the fleet through AWS IoT Greengrass. Operating-system packages and the host baseline are handled separately, through `iotctl patch` ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#patch-the-os-and-baseline)).
+This document covers the software that runs on the edge devices: services and their components, how a release is built and tested, and how it reaches the fleet through AWS IoT Greengrass. Operating-system packages, the host baseline and Greengrass nucleus lite also reach devices through Greengrass, as Base releases carrying the HostUpdate component ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#host-updates)). Every device runs exactly one service, plus Base.
 
 Every command runs as `iotctl …` from your own account on the management station, and each one is audited.
 
@@ -11,7 +11,7 @@ Every command runs as `iotctl …` from your own account on the management stati
   - `service.conf`: the service's name, its components, where its devices may upload data, and its release settings;
   - `deployment.template.json`: what a deployment of the service looks like;
   - `mgt-station/services/<service>/components/`: the service's own components.
-- **Base:** the special service that every device runs. It carries the platform components, SecureTunneling and SystemLogForwarder, and only Base may deploy AWS-provided `aws.greengrass.*` components.
+- **Base:** the special service that every device runs, alongside its one service. It carries the platform components: SecureTunneling, SystemLogForwarder and HostUpdate (host baseline, Ubuntu packages, nucleus lite). Only Base may deploy AWS-provided `aws.greengrass.*` components, and only Base components (`com.ne2z.platform.*`) may run as root.
 - **Component:** one piece of software Greengrass manages, with a name and a version, for example `com.ne2z.aprs.Receiver` 2.0.0. A published component version never changes; a change means a new version.
 - **Recipe:** the component's description (`mgt-station/services/<service>/components/<name>/recipe.yaml`): its version, its settings and their defaults, the files it needs (*artifacts*), and how to install and run it.
 - **Artifact:** a file a component needs, such as a script or a self-contained runtime zip for one architecture. Artifacts are uploaded to the fleet's artifact S3 bucket and downloaded by the devices.
@@ -22,9 +22,9 @@ Every command runs as `iotctl …` from your own account on the management stati
   For example: `Base-Canary` and `Base-Prod`, `APRS-Canary` and `APRS-Prod`.
 - **Ring membership rules:**
   - Every device is in exactly one Base ring.
-  - A device is also in at most one ring per service it runs.
+  - Every device is also in exactly one service ring: a device runs one service (APRS on one device, ADSB on another).
   - A ring can mix device types (Raspberry Pi and Intel NUC).
-  - Enrollment sets a device's rings (`iotctl enroll approve <thing> --base … --service …`); `iotctl rings add|remove` changes them later, including moving a device from canary to production ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#change-a-devices-rings)).
+  - Enrollment sets a device's rings (`iotctl enroll approve <thing> --base … --service …`); `iotctl rings add` changes them later, including moving a device from canary to production or switching it to another service ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#change-a-devices-rings)).
 - **Release manifest:** this project's record of one release of one service (`releases/<service>/<name>.env`). It holds the exact version of each of the service's components, plus the service's settings (for APRS, the station callsign). The same manifest is deployed to the canary ring, checked, then deployed unchanged to production.
 
 ## Services and what they run
@@ -33,14 +33,15 @@ Every command runs as `iotctl …` from your own account on the management stati
 
 | Service | Rings | Component | Source | Does |
 |---|---|---|---|---|
-| Base | `Base-Canary`, `Base-Prod` | `aws.greengrass.SecureTunneling` | AWS | lets the management station open secure tunnels to the device. It is the only management path to the devices, so **every device must stay in a Base ring** |
+| Base | `Base-Canary`, `Base-Prod` | `aws.greengrass.SecureTunneling` | AWS | lets the management station open secure tunnels to the device. It is the path for interactive shells, so **every device must stay in a Base ring** |
 | Base | | `aws.greengrass.SystemLogForwarder` | AWS | sends Greengrass logs to CloudWatch |
+| Base | | `com.ne2z.platform.HostUpdate` | `mgt-station/services/base/components/` | runs as root: applies the host baseline (`host-prep.sh`), upgrades Ubuntu packages to the release's `SNAPSHOT`, and stages a new nucleus lite package for the next boot ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#host-updates)) |
 | APRS | `APRS-Canary`, `APRS-Prod` | `com.ne2z.aprs.Receiver` | `mgt-station/services/aprs/components/` | pipes its bundled `rtl_fm` into its bundled Direwolf (receive-only: no transmit, no network ports) and writes one log file per UTC day. Ships one runtime per architecture ([Self-contained artifacts](#self-contained-artifacts)) |
 | APRS | | `com.ne2z.aprs.Uploader` | `mgt-station/services/aprs/components/` | every 5 minutes, uploads changed logs to the data bucket |
 
-Why the platform components live in their own service: Greengrass merges the deployments of every ring a device is in. If two services each pinned their own SecureTunneling version, a device running both would get conflicting versions and its deployment would fail. Keeping AWS components in Base alone avoids this, and lets platform updates roll out on their own schedule.
+Why the platform components live in their own service: Greengrass merges the deployments of a device's Base ring and service ring. Keeping AWS and root components in Base alone means a service can never pin a conflicting platform version or change the host, and platform and host updates roll out on their own schedule.
 
-Greengrass nucleus lite itself is not a component here. It is installed from the `.deb` pinned in the image ([DEVICE-SETUP.md](DEVICE-SETUP.md#1-pin-the-inputs-and-create-the-bundles-workstation)).
+Greengrass nucleus lite itself is not a deployable component: nucleus lite cannot replace itself during a deployment. The image installs the `.deb` pinned on the workstation ([DEVICE-SETUP.md](DEVICE-SETUP.md#1-pin-the-inputs-and-create-the-bundles-workstation)); afterwards HostUpdate carries a newly pinned `.deb` and installs it at the next reboot.
 
 ## How changes reach devices
 
@@ -51,7 +52,8 @@ Greengrass nucleus lite itself is not a component here. It is installed from the
 | Component settings (frequency, gain, upload interval…) | the service's `deployment.template.json` or its release settings, then a release, this document |
 | A component's bundled programs (a newer Ubuntu package, another library) | its `artifact.lock` → `workstation/components/build-artifact.sh` → a new component version → a release ([Self-contained artifacts](#self-contained-artifacts)) |
 | A new service | [Adding a service](#adding-a-service), below; writing one: [SERVICE-AUTHORING.md](SERVICE-AUTHORING.md) |
-| OS packages, udev/modprobe, firewall, sshd, first-boot agent, rotation helper | `edge/host-prep.sh` → `iotctl patch` ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#patch-the-os-and-baseline)) |
+| OS packages, udev/modprobe, firewall, sshd, first-boot, jobs and rotation agents | `edge/host-prep.sh` → HostUpdate component → Base release ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#host-updates)) |
+| Ubuntu package updates | Base release with `--config SNAPSHOT=<YYYYMMDDTHHMMSSZ>` |
 | Greengrass nucleus lite | a new image ([DEVICE-SETUP.md](DEVICE-SETUP.md#when-to-build-a-new-image)). **Upgrading nucleus lite on enrolled devices is not automated yet**: reflash with a new image and re-enroll |
 | Management station key, CA and address | a new image; running devices: [DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#management-station-key-or-ca-change) |
 
@@ -64,7 +66,8 @@ Do this once, after [first-time setup](FIRST-TIME-SETUP.md). It can come before 
 Start with Base, because it carries the secure tunnel every device needs:
 
 ```bash
-iotctl release prepare base p1                 # pins SecureTunneling and SystemLogForwarder (latest from AWS, recorded once)
+iotctl release prepare base p1 --config SNAPSHOT=20261201T000000Z   # pins the AWS components, HostUpdate and the Ubuntu snapshot
+iotctl release publish-release base p1         # publishes HostUpdate
 iotctl release render Base-Canary p1           # prints the deployment JSON (no AWS)
 iotctl release deploy Base-Canary p1           # ◀ APPROVAL POINT
 ```
@@ -82,8 +85,8 @@ iotctl release deploy APRS-Canary r1           # ◀ APPROVAL POINT
   - Your own components default to their recipe's version.
   - AWS components default to the latest version in your region, looked up once.
   - Use `--component NAME=VERSION` to pin a different version.
-  - Every setting the service declares must be given with `--config VAR=VALUE`. For APRS, `MYCALL` is your station callsign and SSID; replace `N0CALL-10` with yours.
-- **`publish-release`** checks the recipes, uploads the artifacts, registers the component versions with Greengrass and waits until AWS reports them `DEPLOYABLE`. Base has nothing to publish: its components come from AWS.
+  - Every setting the service declares must be given with `--config VAR=VALUE`. For APRS, `MYCALL` is your station callsign and SSID; replace `N0CALL-10` with yours. For Base, `SNAPSHOT` is the Ubuntu snapshot (`YYYYMMDDTHHMMSSZ`, UTC) every device upgrades its packages to; pick a recent time from [snapshot.ubuntu.com](https://snapshot.ubuntu.com/).
+- **`publish-release`** checks the recipes, uploads the artifacts, registers the component versions with Greengrass and waits until AWS reports them `DEPLOYABLE`. For Base it publishes HostUpdate. Its nucleus lite zips are built on the workstation by `workstation/image.sh hostupdate-artifact` after `pin-greengrass`, and committed; `publish-release base` refuses to run until they exist.
 - **`render`** prints exactly what will be deployed, without calling AWS. A copy is kept in the station's private state (`/var/lib/iot-fleet/build/`), which only `iot-fleet` can read.
 - **`deploy`** sends the release to every device in the ring.
 
@@ -103,7 +106,7 @@ When you have production devices, promote with `iotctl release deploy Base-Prod 
 
 ## Releasing a new version
 
-1. **Change the component.** Bump `ComponentVersion` and the artifact `URI` together. Published versions are immutable; `publish` never overwrites a registered version's artifacts. If the change needs another program or library, add its Ubuntu package to the component's `artifact.lock` and rebuild ([Self-contained artifacts](#self-contained-artifacts)); devices install nothing for a component. Only a change to the device baseline itself (a new device permission, say) goes through `edge/host-prep.sh` and `iotctl patch`, rolled out first.
+1. **Change the component.** Bump `ComponentVersion` and the artifact `URI` together. Published versions are immutable; `publish` never overwrites a registered version's artifacts. If the change needs another program or library, add its Ubuntu package to the component's `artifact.lock` and rebuild ([Self-contained artifacts](#self-contained-artifacts)); devices install nothing for a component. Only a change to the device baseline itself (a new device permission, say) goes through `edge/host-prep.sh` and a Base release, rolled out first.
 2. **Prepare and publish:** run `iotctl release prepare aprs r2 --config MYCALL=N0CALL-10`, then `iotctl release publish-release aprs r2`.
 3. **Canary:** `iotctl release deploy APRS-Canary r2` ◀ APPROVAL POINT.
 4. **Promotion checks:** run `iotctl release verify-canary aprs r2 <canary-thing>` on one canary device **of each architecture** you run (Raspberry Pi `aarch64`, Intel NUC `x86_64`). All of these must hold:
@@ -115,6 +118,10 @@ When you have production devices, promote with `iotctl release deploy Base-Prod 
 5. **Production:** `iotctl release deploy APRS-Prod r2` ◀ APPROVAL POINT.
    - It is refused without a canary pass for this exact manifest.
    - It is also refused if the production ring holds devices of an architecture that no canary pass covered. A component that works on a Pi can still fail on a NUC.
+
+**Base releases** follow the same steps, with two differences:
+- `verify-canary base` also runs a `check` job on the device and requires the host update applied (release, snapshot, `result=ok`), no baseline drift and no pending reboot. If `iotctl device check` reports `reboot_required=yes`, reboot the canary with `iotctl device reboot <thing>` first.
+- `deploy Base-Prod` needs a canary pass for every architecture **and service** present in `Base-Prod`, because the host update must be proven alongside each service's components.
 
 Manifests are SHA-256-locked. Malformed or missing values stop before any AWS call. Deployments, canary verifications and the deployment history record the person who ran them.
 
@@ -128,7 +135,7 @@ These settings live in each service's `deployment.template.json`:
 - **Abort:** the deployment is canceled when **20%** of executions fail, once at least **2** have run. With one or two canary devices it may never trip, so `verify-canary` is the gate.
 - **Per-device rollback:** `failureHandlingPolicy: ROLLBACK` returns a failing device to its previous Greengrass component state.
 - **Cancel:** `iotctl release cancel <ring>` stops a rollout. Devices that already succeeded keep that release. To roll them back, redeploy the previous manifest: `iotctl release history APRS-Prod`, then `iotctl release deploy APRS-Prod r1 --rollback`.
-- **What Greengrass rollback does not cover:** OS packages, firmware and the host baseline. Those change only through `iotctl patch`.
+- **What Greengrass rollback does not cover:** OS packages, firmware and the host baseline. Those change only through Base releases (HostUpdate), and a Greengrass rollback of a Base release does not undo them.
 
 ## Configuration
 
@@ -168,6 +175,7 @@ APRS (`mgt-station/services/aprs/`):
    - re-run `workstation/7_create_iot-deployment-groups.sh` to create the new rings;
    - if the service has a `DATA_PREFIX`, also re-run steps 5 and 8, so devices may upload under it and the station may read it.
 5. **Release it:** `iotctl release prepare <service> r1 …`, `publish-release`, then deploy to `<SERVICE>-Canary`.
+6. **Give it devices:** enroll new devices with `--service <SERVICE>-Canary`, or move an existing device with `iotctl rings add <thing> <SERVICE>-Canary --switch-service` (it then stops running its old service). Keep at least one canary of the new service on each architecture you run: from the moment a device of the new service is in `Base-Prod`, Base releases need a canary of that service too.
 
 ## Self-contained artifacts
 
@@ -211,9 +219,11 @@ git add mgt-station/services/aprs/components/com.ne2z.aprs.Receiver && git commi
 
 | Symptom | Check |
 |---|---|
-| Receiver/Uploader `Install` fails ("not installed") | Baseline drift: the device lacks a package or setting the recipe checks for. `iotctl patch scan <thing>`, then `apply` a plan ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#patch-the-os-and-baseline)) |
+| Receiver/Uploader `Install` fails ("not installed") | Baseline drift: the device lacks a package or setting the recipe checks for. `iotctl device check <thing>`, then deploy a Base release with the current baseline ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#host-updates)) |
 | `deploy APRS-Prod` is refused: `no canary verification` | No canary pass for this exact manifest. Run `iotctl release verify-canary aprs <release> <canary-thing>` |
-| `deploy APRS-Prod` is refused: `architecture(s) … with no canary verification` | The production ring holds a device type that no canary covered. Verify a canary device of that architecture (add one to `APRS-Canary` if you have none) |
+| `deploy APRS-Prod` is refused: `has devices with no canary verification of …` | The production ring holds a device type that no canary covered. Verify a canary device of that architecture (add one to `APRS-Canary` if you have none). For `Base-Prod` the list is architecture-service pairs, such as `x86_64-adsb` |
+| `verify-canary base` fails on the host report | `iotctl device check <thing>`: reboot if `reboot_required=yes`; see `host_update_detail` for a failed update |
+| `publish-release base` says the nucleus zips are missing | On the workstation: `workstation/image.sh hostupdate-artifact` (after `pin-greengrass`), commit, and update the station |
 | `prepare` says the manifest already exists | Manifests are immutable. Choose a new release name (`r3`, `r4`…) |
 | `invalid ring` or `unknown service` | Ring names are `<Service>-Canary` / `<Service>-Prod` of a registered service: `iotctl release services` lists them |
 | Your component change doesn't reach the devices; `publish` logged `already registered (DEPLOYABLE); artifacts left untouched` | That version was already published, so nothing was uploaded. Bump `ComponentVersion` and the artifact `URI` together, then prepare and publish a new release |

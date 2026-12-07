@@ -117,6 +117,7 @@ def sni_allowlist(region):
         rf"^logs\.{r}\.amazonaws\.com$",                         # CloudWatch Logs
         rf"^([a-z0-9.-]+\.)?s3[.-]{r}\.amazonaws\.com$",         # S3 (uploads, artifacts)
         r"^[a-z0-9.-]+\.s3\.amazonaws\.com$",                    # S3 global virtual-host names
+        r"^snapshot\.ubuntu\.com$",                             # Ubuntu snapshots (HostUpdate packages)
     ]
 
 
@@ -179,7 +180,8 @@ topic write iotfleet/enroll/+/response
   }}
 """
         return f"""# Managed by iot-fleet station install. TLS pass-through (no decryption) from
-# the edge devices to the allow-listed AWS endpoints, and their apt cache;
+# the edge devices to the allow-listed AWS endpoints and the Ubuntu snapshot
+# service, and their apt cache;
 # everything else is refused.
 stream {{
   resolver 127.0.0.53 valid=60s ipv6=off;
@@ -197,8 +199,10 @@ listen-address={env['STATION_EDGE_IP']}
 bind-interfaces
 no-resolv
 no-hosts
-# AWS names resolve to the station's TLS pass-through; nothing else resolves.
+# AWS names and the Ubuntu snapshot service (HostUpdate) resolve to the
+# station's TLS pass-through; nothing else resolves.
 address=/amazonaws.com/{env['STATION_EDGE_IP']}
+address=/snapshot.ubuntu.com/{env['STATION_EDGE_IP']}
 address=/{env['STATION_HOST']}/{env['STATION_EDGE_IP']}
 """
     if kind == "apt-cacher-ng":

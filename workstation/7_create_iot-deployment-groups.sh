@@ -4,7 +4,7 @@
 # (mgt-station/services/<svc>/service.conf). Every service has a small canary
 # ring <Service>-Canary and a production ring <Service>-Prod; new software goes
 # to the canary first. Every device is in exactly one Base ring (platform
-# components) and in at most one ring per service it runs. Re-run after adding
+# components) and in exactly one service ring (one service per device). Re-run after adding
 # a service to create its rings; existing groups are left as they are.
 #
 # WORKSTATION

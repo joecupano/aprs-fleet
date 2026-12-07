@@ -60,6 +60,7 @@ ACTOR = re.compile(r"^[a-z_][a-z0-9_.-]{0,31}$")
 COMPONENT_NAMESPACE = "com.ne2z."
 PUBLIC_PREFIX = "aws.greengrass."
 BASE = "base"
+BASE_PREFIX = COMPONENT_NAMESPACE + "platform."   # the Base service's own components (HostUpdate)
 SERVICE_DIR = re.compile(r"^[a-z][a-z0-9]{1,15}$")
 SERVICE_NAME = re.compile(r"^[A-Z][A-Za-z0-9]{1,15}$")
 RING = re.compile(r"^([A-Z][A-Za-z0-9]{1,15})-(Canary|Prod)$")
@@ -166,11 +167,18 @@ def load_service(root, name):
             raise Invalid(f"{path}: {k} is not a valid regex: {e}")
     custom = []
     if name == BASE:
-        if prefix or data or config:
-            raise Invalid(f"{path}: the Base service takes no COMPONENT_PREFIX, DATA_PREFIX or CONFIG_*")
+        if data:
+            raise Invalid(f"{path}: the Base service takes no DATA_PREFIX")
+        if prefix not in ("", BASE_PREFIX):
+            raise Invalid(f"{path}: the Base service's COMPONENT_PREFIX is {BASE_PREFIX}, not {prefix!r}")
         for c in comps:
-            if not c.startswith(PUBLIC_PREFIX):
-                raise Invalid(f"{path}: Base deploys only AWS-provided {PUBLIC_PREFIX}* components, not {c}")
+            if prefix and c.startswith(prefix):
+                if not os.path.isfile(os.path.join(root, name, "components", c, "recipe.yaml")):
+                    raise Invalid(f"{path}: component {c} has no components/{c}/recipe.yaml")
+                custom.append(c)
+            elif not c.startswith(PUBLIC_PREFIX):
+                raise Invalid(f"{path}: Base deploys AWS-provided {PUBLIC_PREFIX}* components and its own "
+                              f"{BASE_PREFIX}* components, not {c}")
     else:
         if not (prefix.startswith(COMPONENT_NAMESPACE) and prefix.endswith(".") and COMPONENT.match(prefix[:-1])):
             raise Invalid(f"{path}: COMPONENT_PREFIX must look like {COMPONENT_NAMESPACE}<service>., got {prefix!r}")
@@ -182,6 +190,14 @@ def load_service(root, name):
         custom = comps
         if data and not DATA_PREFIX.match(data):
             raise Invalid(f"{path}: malformed DATA_PREFIX {data!r}")
+    # Service components never run as root: what they need from the host is the
+    # baseline (edge/host-prep.sh). Only Base platform components (HostUpdate,
+    # which applies that baseline) may.
+    if name != BASE:
+        for c in custom:
+            recipe = open(os.path.join(root, name, "components", c, "recipe.yaml"), encoding="utf-8").read()
+            if re.search(r"^\s*RequiresPrivilege:\s*\"?(true|True|yes)\"?\s*(#.*)?$", recipe, re.M):
+                raise Invalid(f"{path}: component {c} sets RequiresPrivilege: true; only Base platform components may run as root")
     if not os.path.isfile(os.path.join(root, name, "deployment.template.json")):
         raise Invalid(f"{root}/{name}: deployment.template.json is missing")
     return {"dir": name, "name": svc, "description": v["DESCRIPTION"], "prefix": prefix,
@@ -638,8 +654,12 @@ def station_policy():
         {"Sid": "RingDeployments", "Effect": "Allow",
          "Action": ["greengrass:CreateDeployment", "greengrass:CancelDeployment", "greengrass:GetDeployment"],
          "Resource": rings + [f"{gg}:deployments:*"]},
+        # Greengrass deployments are IoT jobs; the station's own jobs (iotfleet-*)
+        # carry one-off device actions (iotctl device, iotctl rotate).
         {"Sid": "DeploymentJobs", "Effect": "Allow",
          "Action": ["iot:CreateJob", "iot:DescribeJob", "iot:UpdateJob", "iot:CancelJob",
+                    "iot:DescribeJobExecution", "iot:CancelJobExecution",
+                    "iot:ListJobExecutionsForThing", "iot:ListJobExecutionsForJob",
                     "iot:DescribeThingGroup", "iot:GetThingShadow", "iot:UpdateThingShadow",
                     "iot:DeleteThingShadow"],
          "Resource": rings + [things, f"{iot}:job/*"]},
@@ -739,6 +759,10 @@ def access_readonly_policy():
         {"Sid": "ViewDevicePolicy", "Effect": "Allow", "Action": ["iot:GetPolicy", "iot:ListPolicyVersions"],
          "Resource": f"{iot}:policy/{pol}"},
         {"Sid": "ViewTunnels", "Effect": "Allow", "Action": "iot:DescribeTunnel", "Resource": f"{iot}:tunnel/*"},
+        {"Sid": "ViewDeviceJobs", "Effect": "Allow",
+         "Action": ["iot:DescribeJob", "iot:DescribeJobExecution", "iot:ListJobExecutionsForThing",
+                    "iot:ListJobExecutionsForJob"],
+         "Resource": [things, f"{iot}:job/*"]},
         {"Sid": "ViewCoreDevices", "Effect": "Allow",
          "Action": ["greengrass:GetCoreDevice", "greengrass:ListEffectiveDeployments",
                     "greengrass:ListInstalledComponents"],

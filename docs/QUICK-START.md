@@ -164,7 +164,8 @@ workstation/image.sh pin-base rpi <ubuntu-24.04.N-preinstalled-server-arm64+rasp
 workstation/image.sh pin-base nuc <noble-server-cloudimg-amd64.img URL> <sha256>
 workstation/image.sh pin-greengrass --arch arm64 <version> <deb-url> <sha256>
 workstation/image.sh pin-greengrass --arch amd64 <version> <deb-url> <sha256>
-git add workstation/image/base-images.lock workstation/image/greengrass/artifacts.lock && git commit -m "Pin edge image inputs"
+workstation/image.sh hostupdate-artifact               # the same nucleus lite pins, for host updates (HostUpdate component)
+git add workstation/image/base-images.lock workstation/image/greengrass/artifacts.lock mgt-station/services/base/components/com.ne2z.platform.HostUpdate/nucleus-*.zip && git commit -m "Pin edge image inputs"
 ```
 
 `pin-base` checks the release's signed `SHA256SUMS` against Ubuntu's keyring.

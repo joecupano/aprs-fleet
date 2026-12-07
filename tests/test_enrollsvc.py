@@ -140,7 +140,7 @@ class RequestValidation(Base):
         with self.assertRaises(SystemExit):           # ambiguous by thing name
             self.s.find_entry("edge-rpi-0000abcd")
         with self.assertRaises(SystemExit):           # a conflict cannot be approved
-            self.s.queue_approve(tid2, self.sign(e2["csr"], f"{self.t}/c.pem"), "Base-Canary")
+            self.s.queue_approve(tid2, self.sign(e2["csr"], f"{self.t}/c.pem"), "Base-Canary,APRS-Canary")
 
     def test_changed_request_on_same_token_is_a_conflict(self):
         self.s.handle_message(self.tid, self.request("edge-rpi-0000abcd"))
@@ -151,11 +151,11 @@ class RequestValidation(Base):
         self.s.handle_message(self.tid, self.request("edge-rpi-0000abcd"))
         other = self.sign(self.csr("edge-rpi-0000abcd", name="other"), f"{self.t}/other.pem")
         with self.assertRaises(SystemExit):
-            self.s.queue_approve("edge-rpi-0000abcd", other, "Base-Canary")
+            self.s.queue_approve("edge-rpi-0000abcd", other, "Base-Canary,APRS-Canary")
         good = self.sign(self.s.find_entry(self.tid)["csr"], f"{self.t}/good.pem")
         os.environ["IOT_DATA_EP"] = ""
         with self.assertRaises(SystemExit):
-            self.s.queue_approve("edge-rpi-0000abcd", good, "Base-Canary")
+            self.s.queue_approve("edge-rpi-0000abcd", good, "Base-Canary,APRS-Canary")
 
     def test_reject_revokes_token(self):
         self.s.handle_message(self.tid, self.request("edge-rpi-0000abcd"))
@@ -218,7 +218,7 @@ class FirstBootEndToEnd(Base):
         # the private key never left the device: the queue holds only the CSR
         self.assertNotIn("PRIVATE KEY", json.dumps(e))
         # an iot-management member approves (AWS half faked by signing the CSR)
-        self.s.queue_approve("edge-rpi-0000abcd", self.sign(e["csr"], f"{self.t}/cert.pem"), "Base-Canary")
+        self.s.queue_approve("edge-rpi-0000abcd", self.sign(e["csr"], f"{self.t}/cert.pem"), "Base-Canary,APRS-Canary")
         # round 2: certificate delivered, Greengrass configured, token consumed
         self.assertEqual(self.a.enroll(self.T, sleep=noop, max_rounds=1), 0)
         gg = open(f"{self.dev}/etc/greengrass/config.yaml").read()
@@ -230,6 +230,13 @@ class FirstBootEndToEnd(Base):
         self.assertEqual(self.s.find_entry(tid)["status"], "delivered")
         self.assertEqual(self.s.load_token(tid)["status"], "consumed")
         self.assertNotIn(tid, open(os.environ["IOT_MQTT_PASSWD"]).read())
+
+    def test_rings_are_one_base_and_exactly_one_service(self):
+        self.assertEqual(self.s.check_rings("Base-Canary,APRS-Canary"), ["Base-Canary", "APRS-Canary"])
+        for bad in ("Base-Canary", "Base-Canary,APRS-Canary,ADSB-Canary", "APRS-Canary,Base-Canary",
+                    "Base-Canary,Base-Prod", ""):
+            with self.assertRaises(SystemExit, msg=bad):
+                self.s.check_rings(bad)
 
     def test_rejected_device_stops(self):
         token = self.s.token_create(14, "")

@@ -21,19 +21,21 @@ This runs, without AWS, network or device:
 
 | Suite | Covers |
 |---|---|
-| `tests/test_release.sh` | per-service release manifests, rendering to Base and service rings, publishing, canary gating (a canary pass for every architecture in the production ring), rollback |
+| `tests/test_release.sh` | per-service release manifests, rendering to Base and service rings, publishing, canary gating (a canary pass for every architecture in the production ring; for Base, every architecture × service, and a passing host report from a `check` job), rollback |
 | `tests/test_services.sh` | the service registry: validation rules (component and data prefixes, Base limits, config regexes, templates), ring resolution, and a second service flowing into rings, releases and the device and station policies |
-| `tests/test_enroll.sh` | queue approval, collisions, retries; ring sets (exactly one Base ring, at most one ring per service, production needs `--approve-production`); OS, platform and architecture checks for Pi and NUC |
+| `tests/test_enroll.sh` | queue approval, collisions, retries; ring sets (exactly one Base ring and exactly one service ring, production needs `--approve-production`); OS, platform and architecture checks for Pi and NUC |
 | `tests/test_policies.sh` | device, management station and people (read-only, break-glass) policy scope; the fleet SCP (station-only actions, stop actions left alone, the 10,240-character limit); trail bucket policies; alert patterns |
-| `tests/test_host_prep.sh` | device baseline v4 (Ubuntu 24.04, Pi and NUC): platform recorded once, OS refused unless Ubuntu 24.04, purged packages and the apt pin, wired-only netplan, plain `resolv.conf`, USB/serial/Bluetooth access for components, the `iot-wifi` scan helper and its single sudoers line, image stage |
-| `tests/test_image.sh` | image inputs and build on the workstation: the station's published public identity, base-image pins (signed `SHA256SUMS`, 24.04 file names), Greengrass pins per architecture (`Architecture` field), one bundle per platform carrying only its architecture, `workstation/image/build-image.sh` input checks and the in-root steps (baseline applied, identity and build state stripped) with a stand-in chroot, refusal on the management station |
+| `tests/test_host_prep.sh` | device baseline v5 (Ubuntu 24.04, Pi and NUC): the jobs agent and staged nucleus lite upgrade units and when they run, platform recorded once, OS refused unless Ubuntu 24.04, purged packages and the apt pin, wired-only netplan, plain `resolv.conf`, USB/serial/Bluetooth access for components, the `iot-wifi` scan helper and its single sudoers line, image stage |
+| `tests/test_image.sh` | image inputs and build on the workstation: the station's published public identity, base-image pins (signed `SHA256SUMS`, 24.04 file names), Greengrass pins per architecture (`Architecture` field), one bundle per platform carrying only its architecture, `workstation/image/build-image.sh` input checks and the in-root steps (baseline applied, identity and build state stripped) with a stand-in chroot, refusal on the management station; the HostUpdate nucleus zips (deterministic, one architecture each) and `apply-host-update.sh` (baseline, snapshot apt with its own lists, staging, skip on re-run, refusal of bad inputs before any change) |
+| `tests/test_jobs.sh` | `iotctl device` and `mgt-station/lib/jobs.sh`: job IDs and targets, ring rollout and abort settings, confirmations and production approval, waiting, cancel, AWS errors not mistaken for a missing job |
+| `tests/test_jobs_agent.py` | the device's `iot-jobs-agent` against fake MQTT messages: only `iotfleet-` jobs, unknown actions REJECTED, each job once, reboot completed across a boot ID change, rotation actions |
 | `tests/test_access.sh` | step 9: fleet-account trail (organization trail reused), alert topics and rules; refuses the management account or an account outside an Organization |
 | `tests/test_org.sh` | `workstation/setup-org.sh`: every call through the `fleet-org` profile (and none through `fleet` with `--fleet-account`); account checks (management account, active fleet member); permission sets assigned to groups on the fleet account (never users, never the administrator set, never the management account); the SCP created from the rendered file and attached to the fleet account only; organization trail; management-account alerts; stops before any change if a console group is missing |
 | `tests/test_layout.sh` | repository layout: the copied shared files are identical (`common.sh`, `fleetlib.py`, `policy.sh`, `host-prep.sh`); `mgt-station/` installs and runs with nothing else from the checkout, and a re-install removes stale files; `workstation/` runs with only `edge/` and `mgt-station/services/` beside it; step 8 reads a relative CA path from where you ran it |
-| `tests/test_station.sh` | management station install, rendered gateway (DNS, NTP, AWS pass-through, apt cache limited to the Ubuntu archives and the device networks), `iotctl` identity and audit |
+| `tests/test_station.sh` | management station install, rendered gateway (DNS, NTP, AWS and `snapshot.ubuntu.com` pass-through, apt cache limited to the Ubuntu archives and the device networks), `iotctl` identity and audit |
 | `tests/test_certs.sh` | management station certificates: renewal, the try-before-switch step, root-only CA keys, migration from the older layout |
-| `tests/test_lifecycle.sh` | patch, rotate, retire over a faked tunnel; the patch gate (a verified canary in `Base-Canary` and in each service canary ring the production device runs); reported architecture against the enrolled one |
-| `tests/test_rings.sh` | `iotctl rings`: show, add, move between canary and production (add before leave), remove; Base rings never removed; production approval; audit record |
+| `tests/test_lifecycle.sh` | rotation over faked IoT Jobs (CSR job, certificate job, resume after an offline device, finalize and rollback jobs), retire |
+| `tests/test_rings.sh` | `iotctl rings`: show, add, move between canary and production (add before leave), switching service only with `--switch-service`; zero or two service rings refused; production approval; audit record |
 | `tests/test_artifacts.sh` | self-contained component artifacts: `build-artifact.sh` lock (baseline and required packages left out) and build (programs checked for the right CPU, libraries by SONAME, reproducible zips, refusal on the station), the recipe architecture rule, the committed Receiver zips against their `build-info`, and the Receiver's device side (unpack checked against `build-info` and swapped whole, run only from the bundled runtime) |
 | `tests/test_tokencard.sh` | workstation token writers: format and target checks (Pi boot partition, NUC EFI partition, `IOT-TOKEN` stick), batch order, unswapped cards; the same locations as the first-boot agent |
 | `tests/test_enrollsvc.py` | the full first-boot protocol between the real agent and the real management station service, in-process; NUC thing names (SMBIOS plus the built-in wired NIC, duplicate UUIDs, USB adapters ignored); Pi model detection; token search order (boot partition, EFI partition, USB stick) |
@@ -48,7 +50,7 @@ Run this only when an AWS sandbox account, a sandbox management station and two 
 1. [First-time setup](FIRST-TIME-SETUP.md) Part 2 (console prerequisites, AWS steps 1–3, `workstation/setup-org.sh`, steps 4–9) in a sandbox Organization: its management account, a fleet member account and a TEAM member account.
 2. First-time setup Part 3: install the management station and run `iotctl endpoints`. Add one administrator, `alice`. Create a second account, `bob`, but do not add it to `iot-management`.
 3. Build both images ([DEVICE-SETUP.md](DEVICE-SETUP.md)): device A is a Raspberry Pi (rpi image), device B a NUC (nuc image, token on an `IOT-TOKEN` stick).
-4. `iotctl release prepare base p1`; `iotctl release prepare aprs r1 --config MYCALL=N0CALL-10` (a synthetic callsign), then `iotctl release publish-release aprs r1`.
+4. On the workstation, `workstation/image.sh hostupdate-artifact` after pinning Greengrass; commit and update the station. `iotctl release prepare base p1 --config SNAPSHOT=<recent>`, `iotctl release publish-release base p1`; `iotctl release prepare aprs r1 --config MYCALL=N0CALL-10` (a synthetic callsign), then `iotctl release publish-release aprs r1`.
 
 | # | Action | Expected |
 |---|---|---|
@@ -58,14 +60,14 @@ Run this only when an AWS sandbox account, a sandbox management station and two 
 | 4 | `alice` approves A and B with `--base Base-Canary --service APRS-Canary`; `iotctl enroll verify` both | Two things with distinct, exclusively attached certificates. Tokens consumed, and their broker logins gone (`mosquitto_sub` with the old token fails) |
 | 5 | **Device isolation:** from a laptop on the device network, `nmap` device A | All ports filtered. On device A (via tunnel), `curl https://example.com` fails and `curl https://<s3 bucket>.s3.<region>.amazonaws.com` reaches AWS |
 | 6 | **Management station gateway:** from outside `EDGE_NETWORKS`, connect to management station 443/3142/8883/53 | Refused. From a device network, a non-allow-listed SNI is closed, and the apt cache refuses any URL outside the Ubuntu archives (`curl -x http://<station>:3142 http://example.com/` fails) |
-| 7 | Deploy `base p1` to `Base-Canary` and `aprs r1` to `APRS-Canary`; run `verify-canary base p1` and `verify-canary aprs r1` on A (`aarch64`) and on B (`x86_64`) | All pass, with SecureTunneling, SystemLogForwarder, Receiver and Uploader running on both architectures, and CloudWatch logs and an S3 object for each |
+| 7 | Deploy `base p1` to `Base-Canary` and `aprs r1` to `APRS-Canary`; run `verify-canary base p1` and `verify-canary aprs r1` on A (`aarch64`) and on B (`x86_64`) | All pass, with SecureTunneling, SystemLogForwarder, HostUpdate (FINISHED), Receiver and Uploader on both architectures, and CloudWatch logs and an S3 object for each. `iotctl device check` on both reports `host_update_result=ok` and the snapshot |
 | 8 | **Cross-device:** with A's certificate, subscribe to `$aws/things/<B>/tunnels/notify` and publish `$aws/things/<B>/jobs/x`. With A's TES credentials, write `aprs/thing=<B>/x` and the artifact bucket | All denied |
 | 9 | `iotctl tunnel ssh <A>`: `id`, `sudo -n true`, try `ssh-add -l`, try `~C` | Session as `iot-admin` with working sudo. No agent, no escape. Audit shows `actor=alice` and the tunnel is tagged `actor=alice` |
 | 10 | On A, `getent passwd` shells; try password SSH to A from the LAN | Only `iot-admin` is login-capable. LAN SSH is refused (firewall and localhost-only sshd) |
 | 11 | **Failed rollout:** APRS release r2 with a Receiver whose `Run` exits 1, deploy to `APRS-Canary` | Rolls back; SecureTunneling (from Base) keeps running. `verify-canary aprs r2` fails, so `APRS-Prod` promotion is refused |
 | 12 | Redeploy `aprs r1` to `APRS-Canary` | Both back on r1 |
-| 13 | **Patch A:** `detect`, `scan`, `apply`, `reboot`, `verify` | `scan` changes nothing. After reboot the firewall is reloaded, the tunnel works, Greengrass is HEALTHY and uploads resume |
-| 14 | **Rotate A:** `rotate start`, `verify`, `rollback`; again `start`, `verify`, `finalize`, `verify` | Device reconnects after rollback on the previous certificate. After finalize the old certificate is refused |
+| 13 | **Host update A and B:** `base p2` with a newer `SNAPSHOT` and a newer pinned nucleus lite to `Base-Canary`; `device check`; `device reboot`; `verify-canary base p2` on both | Packages upgrade to the snapshot; check shows `reboot_required=yes` and the staged nucleus. After the reboot job completes, `nucleus_result=ok <version>`, the firewall is reloaded, the tunnel works, Greengrass is HEALTHY and uploads resume. `deploy Base-Prod p2` is refused until both pass |
+| 14 | **Rotate A** (over IoT Jobs): `rotate start`, `verify`, `rollback`; again `start`, `verify`, `finalize`, `verify` | Device reconnects after rollback on the previous certificate. After finalize the old certificate is refused |
 | 15 | **Retire B:** preview, then `--apply` | B's certificate is REVOKED, B is gone from the core devices, its host key is unpinned, and its S3 data is still readable |
 | 16 | `gpasswd -d alice iot-management`; `alice` runs `iotctl token list` | Refused immediately. No device change needed |
 | 17 | **SCP:** with the standing `AdministratorAccess` (before Part 4), try `aws greengrassv2 create-deployment` and `aws iot create-certificate-from-csr` on the workstation; try `aws cloudtrail stop-logging --name iot-fleet-account-trail` (if it exists) with `IoTFleetBreakGlass` | Both fleet calls are denied by a service control policy. The trail call is denied. `iotctl` deployments still work |
@@ -77,7 +79,7 @@ Run this only when an AWS sandbox account, a sandbox management station and two 
 Capture per step:
 
 ```
-step | time (UTC) | actor | thing | component versions | baseline sha (patch detect) | core status | observed | pass/fail | notes
+step | time (UTC) | actor | thing | component versions | baseline sha (device check) | core status | observed | pass/fail | notes
 ```
 
 ## Behavior that needs live validation
@@ -88,7 +90,8 @@ These are implemented to the documentation available, but only a sandbox can pro
    - package name and version format of the pinned `.deb` (`GREENGRASS_LITE_PACKAGE`)
    - systemd target name (`greengrass-lite.target`) and the `ggcore` user owning `/etc/greengrass`
    - config keys in the generated `/etc/greengrass/config.yaml`: `runWithDefault.posixUser`, `greengrassDataPlanePort`
-   - the reconnect log line `iot-rotate-device` waits for (`FLEET_CONNECT_PATTERN`)
+   - the reconnect log line `iot-rotate-device` and `iot-staged-upgrade` wait for (`FLEET_CONNECT_PATTERN`)
+   - installing a nucleus lite `.deb` over the running one from `iot-staged-upgrade` (after `greengrass-lite.target`), and reinstalling the previous version with `--allow-downgrades` when the new one does not reconnect
 2. **Components on nucleus lite:**
    - `aws.greengrass.SecureTunneling` and `aws.greengrass.SystemLogForwarder` deploy and run
    - the Uploader's dependency on `aws.greengrass.TokenExchangeService` resolves to nucleus lite's built-in token service
@@ -120,6 +123,13 @@ These are implemented to the documentation available, but only a sandbox can pro
    - the alert email template renders as intended
    - the console pages operators use work with `IoTFleetReadOnly`, and the break-glass actions work with `IoTFleetBreakGlass` (the console may call actions the policies don't list)
 9. **Firewall:** the nftables ruleset loads early (`iot-firewall.service`), the first-boot DNS exception closes (it reads the DHCP-offered resolvers from the systemd-networkd lease files), and `/etc/resolv.conf` stays a plain file naming only the station (systemd-resolved is masked).
+10. **Updates pushed through AWS, on a Pi and on a NUC:**
+   - `iot-jobs-agent` connects as `<thing>#jobs` alongside nucleus lite (same certificate, no disconnects of either client), and nucleus lite ignores `iotfleet-` jobs in the default namespace (it uses only `namespace-aws-gg-deployment`)
+   - `jobs/notify` and `jobs/get/accepted` payloads match what the agent parses; a job queued while the device is offline runs when it reconnects
+   - HostUpdate runs as root (`RequiresPrivilege`) from its Run step on nucleus lite and shows FINISHED; Greengrass runs it again at each start and it skips the work
+   - `apt-get update` from `https://snapshot.ubuntu.com/ubuntu/<snapshot>` through the station's SNI pass-through (`Acquire::https::Proxy=DIRECT`), on arm64 and amd64, and `upgrade --with-new-pkgs` completes without prompts
+   - a reboot job completes as SUCCEEDED from the next boot; a ring reboot respects the rollout rate
+   - rotation end to end: the CSR fits in the job's status details, and the certificate fits in the job document
 10. **Ubuntu 24.04 baseline, on a Pi and on a NUC:**
    - `ssh.service` (not `ssh.socket`) listens on localhost only, with the host key `iot-hostkey.service` made on first boot
    - `iot-growfs` grows the root filesystem once; WiFi stays unassociated (`iw dev` shows no link) and `sudo -u ggc_user sudo -n /usr/local/sbin/iot-wifi scan` lists access points

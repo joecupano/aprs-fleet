@@ -3,7 +3,11 @@
   "deploymentName": "{{RING}}-{{RELEASE}}",
   "components": {
     "aws.greengrass.SecureTunneling": {"componentVersion": "{{VERSION:aws.greengrass.SecureTunneling}}"},
-    "aws.greengrass.SystemLogForwarder": {"componentVersion": "{{VERSION:aws.greengrass.SystemLogForwarder}}"}
+    "aws.greengrass.SystemLogForwarder": {"componentVersion": "{{VERSION:aws.greengrass.SystemLogForwarder}}"},
+    "com.ne2z.platform.HostUpdate": {
+      "componentVersion": "{{VERSION:com.ne2z.platform.HostUpdate}}",
+      "configurationUpdate": {"merge": {"Snapshot": "{{CONFIG:SNAPSHOT}}", "Release": "{{RELEASE}}"}}
+    }
   },
   "deploymentPolicies": {
     "failureHandlingPolicy": "ROLLBACK",

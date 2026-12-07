@@ -127,7 +127,7 @@ test_bundle_refuses_baseline_mismatch_unless_allowed() {
   assert_contains "$OUT" "differs from the management station's"
   assert_no_file "$T/b.tar"
   run_ok "$W" bundle --platform rpi --from "$T/pub" --out "$T/b.tar" --allow-baseline-mismatch
-  assert_contains "$OUT" "baseline 'outdated'"; assert_file "$T/b.tar"
+  assert_contains "$OUT" "until the next Base release (HostUpdate) reaches them"; assert_file "$T/b.tar"
 }
 
 test_bundle_rejects_bad_station_files() {
@@ -275,6 +275,86 @@ test_build_refuses_non_ubuntu_root_and_needs_root_for_images() {
   fi
   run_fail "$BI" --platform pi --bundle "$T/b-rpi.tar" --prepare-only; assert_contains "$OUT" "--platform rpi|nuc"
   run_fail "$BI" --platform rpi --bundle "$T/b-rpi.tar" --size 2G --prepare-only; assert_contains "$OUT" "4G..64G"
+}
+
+# HostUpdate: the workstation builds nucleus-<arch>.zip from the image pin, and the
+# component's apply script on the device accepts exactly that (test mode: system
+# commands are logged, not run).
+hostupdate_env() {
+  img_env; pinned
+  cp -r "$REPO/mgt-station/services" "$T/svc"; export FLEET_SERVICES_DIR="$T/svc"
+  HU="$T/svc/base/components/com.ne2z.platform.HostUpdate"
+  export FLEET_SKIP_SYSTEM=1 FLEET_SYSRUN_LOG="$T/sysrun.log" FLEET_DEVICE_STATE="$T/dev" FLEET_REBOOT_FLAG="$T/reboot-required"
+}
+apply_hu() { run_ok bash "$HU/apply-host-update.sh" "$HU" "$HU/nucleus-$1.zip" "$2" "$3"; }
+hu_state() { sed -n "s/^$1=//p" "$T/dev/host-update.state"; }
+
+test_hostupdate_artifact_is_deterministic_and_single_arch() {
+  hostupdate_env
+  run_ok "$W" hostupdate-artifact
+  local a z
+  for a in aarch64 x86_64; do
+    z="$HU/nucleus-$a.zip"; assert_file "$z"
+    assert_eq "$(python3 -I -c 'import sys,zipfile; print(" ".join(sorted(zipfile.ZipFile(sys.argv[1]).namelist())))' "$z")" \
+      "AmazonRootCA1.pem artifacts.lock $(deb "$( [ $a = aarch64 ] && echo arm64 || echo amd64)")"
+  done
+  python3 -I -c 'import sys,zipfile; sys.stdout.write(zipfile.ZipFile(sys.argv[1]).read("artifacts.lock").decode())' "$HU/nucleus-aarch64.zip" > "$T/l"
+  grep -qx 'GREENGRASS_LITE_ARCH=arm64' "$T/l"; ! grep -q 'AMD64\|ARM64_' "$T/l" || fail "other architecture in the lock"
+  local s1; s1="$(sha256sum "$HU/nucleus-x86_64.zip")"
+  run_ok "$W" hostupdate-artifact
+  assert_eq "$(sha256sum "$HU/nucleus-x86_64.zip")" "$s1"
+  # the recipe now passes the publish check
+  run_ok python3 -I "$REPO/mgt-station/lib/fleetlib.py" check-recipe --dir "$HU" --component com.ne2z.platform.HostUpdate --version 1.0.0
+}
+
+test_apply_host_update_baseline_snapshot_and_staged_nucleus() {
+  hostupdate_env
+  run_ok "$W" hostupdate-artifact
+  FLEET_FAKE_NUCLEUS_VERSION=2.1.0 apply_hu aarch64 20261201T000000Z b1
+  grep -qx "bash $HU/host-prep.sh apply" "$T/sysrun.log"
+  grep -q "^apt-get .*Dir::State::Lists=$T/dev/apt-snapshot-lists .*Acquire::https::Proxy=DIRECT .* -q update$" "$T/sysrun.log"
+  grep -q '^apt-get .* upgrade --with-new-pkgs$' "$T/sysrun.log"
+  ! grep -v '^apt-get\|^bash ' "$T/sysrun.log" | grep -q . || fail "unexpected system command: $(cat "$T/sysrun.log")"
+  assert_eq "$(hu_state RESULT) $(hu_state RELEASE) $(hu_state SNAPSHOT)" "ok b1 20261201T000000Z"
+  assert_eq "$(hu_state HOST_PREP_SHA256)" "$(sha256sum "$REPO/edge/host-prep.sh" | cut -c1-64)"
+  # installed 2.1.0, zip pins 2.2.0: staged for the next boot, reboot required
+  assert_eq "$(hu_state NUCLEUS_STAGED) $(hu_state REBOOT_REQUIRED)" "2.2.0 yes"
+  grep -qx 'GREENGRASS_LITE_VERSION=2.2.0' "$T/dev/nucleus/staged/artifacts.lock"
+  assert_file "$T/dev/nucleus/staged/$(deb arm64)"; assert_file "$T/dev/nucleus/staged/AmazonRootCA1.pem"
+  # Greengrass runs it again at every start: same release, nothing redone
+  : > "$T/sysrun.log"
+  apply_hu aarch64 20261201T000000Z b1
+  assert_contains "$OUT" "already applied"
+  [ ! -s "$T/sysrun.log" ] || fail "re-applied the same release"
+  # a new snapshot with the nucleus already current: nothing staged
+  FLEET_FAKE_NUCLEUS_VERSION=2.2.0 apply_hu aarch64 20261215T000000Z b2
+  assert_eq "$(hu_state NUCLEUS_STAGED) $(hu_state REBOOT_REQUIRED)" "none no"
+  assert_no_file "$T/dev/nucleus/staged"
+}
+
+test_apply_host_update_refuses_bad_inputs() {
+  hostupdate_env
+  run_ok "$W" hostupdate-artifact
+  run_fail bash "$HU/apply-host-update.sh" "$HU" "$HU/nucleus-aarch64.zip" "" b1
+  assert_contains "$OUT" "set CONFIG_SNAPSHOT in the Base release"
+  assert_eq "$(hu_state RESULT)" failed
+  run_fail bash "$HU/apply-host-update.sh" "$HU" "$HU/nucleus-aarch64.zip" '20261201T000000Z;reboot' b1
+  run_fail bash "$HU/apply-host-update.sh" "$HU" "$HU/nucleus-aarch64.zip" 20261201T000000Z 'B1 x'
+  # a zip with anything else in it, or a .deb that does not match its lock
+  python3 -I - "$HU/nucleus-aarch64.zip" "$T/evil.zip" "$T/swapped.zip" <<'PY'
+import sys, zipfile
+src = zipfile.ZipFile(sys.argv[1])
+with zipfile.ZipFile(sys.argv[2], "w") as z:
+    for n in src.namelist(): z.writestr(n, src.read(n))
+    z.writestr("../../etc/cron.d/x", "* * * * * root id\n")
+with zipfile.ZipFile(sys.argv[3], "w") as z:
+    for n in src.namelist(): z.writestr(n, b"not the pinned package" if n.endswith(".deb") else src.read(n))
+PY
+  run_fail bash "$HU/apply-host-update.sh" "$HU" "$T/evil.zip" 20261201T000000Z b1
+  assert_contains "$OUT" "nucleus zip rejected"
+  run_fail bash "$HU/apply-host-update.sh" "$HU" "$T/swapped.zip" 20261201T000000Z b1
+  assert_contains "$OUT" "sha256 mismatch"
+  [ ! -s "$T/sysrun.log" ] || fail "changed the host before validating its inputs"
 }
 
 test_image_steps_refuse_to_run_on_the_management_station() {

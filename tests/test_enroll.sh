@@ -133,7 +133,7 @@ test_invalid_or_unauthorized_ring_is_refused() {
   queue_request "$THING"
   run_fail "$E" approve "$THING" --base Base-Canary --service APRS-Ring2 --confirm x
   assert_contains "$OUT" "invalid ring"
-  run_fail "$E" approve "$THING" --base Base-Prod --confirm "$THING:Base-Prod"
+  run_fail "$E" approve "$THING" --base Base-Prod --service APRS-Canary --confirm "$THING:Base-Prod,APRS-Canary"
   assert_contains "$OUT" "not authorized without --approve-production"
   run_fail "$E" approve "$THING" --base Base-Canary --service APRS-Prod --confirm x
   assert_contains "$OUT" "not authorized without --approve-production"
@@ -142,7 +142,7 @@ test_invalid_or_unauthorized_ring_is_refused() {
 }
 
 test_unknown_rejected_or_conflicting_requests_cannot_be_approved() {
-  run_fail "$E" approve edge-rpi-ffff0000 --base Base-Canary --confirm edge-rpi-ffff0000:Base-Canary
+  run_fail "$E" approve edge-rpi-ffff0000 "${RINGS[@]}" --confirm "edge-rpi-ffff0000:$CSV"
   assert_contains "$OUT" "no enrollment request"
   queue_request "$THING"
   run_ok "$E" reject "$THING" --reason "not on the inventory"
@@ -193,18 +193,10 @@ test_ring_set_rules_are_enforced_before_aws() {
   run_fail "$E" approve "$THING" --base Base-Canary --service Base-Prod --confirm x
   assert_contains "$OUT" "is a base ring"
   run_fail "$E" approve "$THING" --base Base-Canary --service APRS-Canary --service APRS-Prod --approve-production --confirm x
-  assert_contains "$OUT" "two rings of service aprs"
+  assert_contains "$OUT" "only one --service is allowed"
+  run_fail "$E" approve "$THING" --base Base-Canary --confirm x
+  assert_contains "$OUT" "--service <Svc-Canary|Svc-Prod> is required"
   assert_no_aws
-}
-
-test_base_ring_alone_is_enough() {
-  queue_request "$THING"; approve_rules
-  sed -i 's/Base-Canary\\tAPRS-Canary/Base-Canary/' "$FAKE_AWS_RULES"
-  run_ok "$E" approve "$THING" --base Base-Canary --confirm "$THING:Base-Canary"
-  assert_aws_count add-thing-to-thing-group 1
-  grep -qx 'RINGS=Base-Canary' "$FLEET_STATE_DIR/enrollments/$THING/approval.env"
-  run_ok "$E" verify "$THING"
-  assert_contains "$OUT" "enrolled into Base-Canary"
 }
 
 test_platform_and_arch_are_recorded_and_checked() {

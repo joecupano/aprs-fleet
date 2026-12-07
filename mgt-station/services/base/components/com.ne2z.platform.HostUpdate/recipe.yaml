@@ -1,0 +1,59 @@
+RecipeFormatVersion: "2020-01-25"
+ComponentName: com.ne2z.platform.HostUpdate
+ComponentVersion: "1.0.0"
+ComponentDescription: Host updates for edge devices - the host baseline (host-prep.sh), Ubuntu packages pinned to one Ubuntu snapshot, and the Greengrass nucleus lite package (staged, installed at the next reboot).
+ComponentPublisher: NE2Z
+# The only component that runs as root (Base platform components only; the
+# registry refuses RequiresPrivilege anywhere else). It never reboots: reboots
+# are separate jobs (iotctl device reboot).
+#
+# Snapshot and Release come from the Base release (CONFIG_SNAPSHOT, the release
+# name). A new snapshot is a configuration change only; a new host-prep.sh or
+# nucleus lite package needs a new ComponentVersion.
+#
+# Run (not Install) does the work and exits: Greengrass runs it again whenever
+# the configuration changes, and the component then shows FINISHED. A failure
+# fails the deployment, but nothing on the host is rolled back.
+ComponentConfiguration:
+  DefaultConfiguration:
+    Snapshot: ""
+    Release: ""
+Manifests:
+  - Platform:
+      os: linux
+      architecture: aarch64
+    Lifecycle:
+      Run:
+        RequiresPrivilege: true
+        Script: >-
+          bash {artifacts:path}/apply-host-update.sh {artifacts:path} {artifacts:path}/nucleus-aarch64.zip
+          '{configuration:/Snapshot}' '{configuration:/Release}'
+    Artifacts:
+      - URI: s3://ART_BUCKET/com.ne2z.platform.HostUpdate/1.0.0/apply-host-update.sh
+        Permission:
+          Read: OWNER
+      - URI: s3://ART_BUCKET/com.ne2z.platform.HostUpdate/1.0.0/host-prep.sh
+        Permission:
+          Read: OWNER
+      - URI: s3://ART_BUCKET/com.ne2z.platform.HostUpdate/1.0.0/nucleus-aarch64.zip
+        Permission:
+          Read: OWNER
+  - Platform:
+      os: linux
+      architecture: amd64
+    Lifecycle:
+      Run:
+        RequiresPrivilege: true
+        Script: >-
+          bash {artifacts:path}/apply-host-update.sh {artifacts:path} {artifacts:path}/nucleus-x86_64.zip
+          '{configuration:/Snapshot}' '{configuration:/Release}'
+    Artifacts:
+      - URI: s3://ART_BUCKET/com.ne2z.platform.HostUpdate/1.0.0/apply-host-update.sh
+        Permission:
+          Read: OWNER
+      - URI: s3://ART_BUCKET/com.ne2z.platform.HostUpdate/1.0.0/host-prep.sh
+        Permission:
+          Read: OWNER
+      - URI: s3://ART_BUCKET/com.ne2z.platform.HostUpdate/1.0.0/nucleus-x86_64.zip
+        Permission:
+          Read: OWNER

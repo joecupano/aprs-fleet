@@ -2,7 +2,7 @@
 # Edge host baseline (edge/host-prep.sh, Ubuntu 24.04 on Pi and NUC): single
 # iot-admin account, station-only firewall, wired-only network, localhost-only
 # sshd, pinned Greengrass nucleus lite, hardware access for components, purged
-# packages, first-boot units and the patch helper.
+# packages, first-boot units, the jobs agent and the staged nucleus upgrade.
 # Fake filesystem root.
 source "$(dirname "$0")/lib.sh"
 HP="$REPO/edge/host-prep.sh"
@@ -108,7 +108,7 @@ test_apply_builds_single_account_station_only_baseline() {
   [ -f "$(f /etc/resolv.conf)" ] && [ ! -L "$(f /etc/resolv.conf)" ] || fail "resolv.conf is not a plain file"
   grep -qx 'systemctl disable ssh.socket systemd-resolved.service' "$FLEET_SYSRUN_LOG"
   grep -qx 'systemctl mask systemd-resolved.service' "$FLEET_SYSRUN_LOG"
-  # nothing that reconfigures the device behind the patch workflow
+  # nothing that reconfigures the device behind HostUpdate
   grep -qx 'purge cloud-init snapd unattended-upgrades wpasupplicant network-manager modemmanager' "$FLEET_SYSRUN_LOG"
   grep -qx 'Pin-Priority: -1' "$(f /etc/apt/preferences.d/iot-fleet)"
   grep -q '^Package: cloud-init snapd ' "$(f /etc/apt/preferences.d/iot-fleet)"
@@ -123,16 +123,19 @@ test_apply_builds_single_account_station_only_baseline() {
   cmp -s "$(f /etc/iot-fleet/station-ca.pem)" "$T/in/station-ca.pem"
   grep -qx 'STATION_HOST=iot-mgmt.example.net' "$(f /etc/iot-fleet/station.conf)"
   cmp -s "$(f /etc/greengrass/AmazonRootCA1.pem)" "$T/in/greengrass/AmazonRootCA1.pem"
-  grep -qx "apt-get install -y -q $T/in/greengrass/aws-greengrass-lite_2.2.0_arm64.deb" "$FLEET_SYSRUN_LOG"
+  grep -qx "apt-get install -y -q --allow-downgrades $T/in/greengrass/aws-greengrass-lite_2.2.0_arm64.deb" "$FLEET_SYSRUN_LOG"
   grep -qx 'systemctl enable iot-firstboot.service' "$FLEET_SYSRUN_LOG"
-  grep -qx 'systemctl disable greengrass-lite.target' "$FLEET_SYSRUN_LOG"
-  grep -qx 'systemctl enable iot-firewall.service iot-firewall-refresh.timer iot-hostkey.service iot-growfs.service ssh.service' "$FLEET_SYSRUN_LOG"
+  grep -qx 'systemctl disable greengrass-lite.target iot-jobs-agent.service' "$FLEET_SYSRUN_LOG"
+  # the jobs agent starts only once enrolled (iot-firstboot enables it)
+  grep -qx 'ConditionPathExists=/var/lib/iot-fleet-device/enrolled' "$(f /etc/systemd/system/iot-jobs-agent.service)"
+  cmp -s "$(f /usr/local/sbin/iot-jobs-agent)" <(bash "$HP" show-file iot-jobs-agent) || fail "jobs agent not installed"
+  grep -qx 'systemctl enable iot-firewall.service iot-firewall-refresh.timer iot-hostkey.service iot-growfs.service ssh.service iot-staged-upgrade.service' "$FLEET_SYSRUN_LOG"
   grep -qx 'HostKey /etc/ssh/ssh_host_ed25519_key' "$(f /etc/ssh/sshd_config.d/10-iot-fleet.conf)"
   grep -qx 'ConditionPathExists=!/var/lib/iot-fleet-device/enrolled' "$(f /etc/systemd/system/iot-firstboot.service)"
   grep -qx 'RestartPreventExitStatus=3' "$(f /etc/systemd/system/iot-firstboot.service)"
   cmp -s "$(f /usr/local/sbin/edge-host-prep)" "$HP" || fail "installed host-prep differs"
   run_ok bash "$HP" check
-  # later applies (patch workflow) keep everything without the inputs
+  # later applies (HostUpdate) keep everything without the inputs
   run_ok bash "$HP" apply
 }
 
@@ -178,27 +181,51 @@ test_image_mode_skips_live_system_actions() {
   grep -qx 'sshd -t' "$FLEET_SYSRUN_LOG"
 }
 
-test_patch_helper_scan_only_simulates_and_apply_checks_sha() {
+# iot-staged-upgrade (embedded): installs a nucleus package staged by HostUpdate at
+# boot, and puts the previous one back if Greengrass does not reconnect.
+staged_env() {
+  host_env
+  export FLEET_SKIP_SYSTEM=1 FLEET_NUCLEUS_DIR="$T/nuc" FLEET_HOST_UPDATE_STATE="$T/hu.state"
+  export FLEET_HOST_PREP="$T/fake-hp" FLEET_REBOOT_FLAG="$T/reboot-required"
+  bash "$HP" show-file iot-staged-upgrade > "$T/staged"; chmod +x "$T/staged"
+  # fake edge-host-prep: records which package directory it installed
+  printf '#!/bin/bash\n[ "$1 $2" = "apply --greengrass" ] || exit 9\necho "$(sed -n s/^GREENGRASS_LITE_VERSION=//p "$3/artifacts.lock")" >> "%s/installed"\n' "$T" > "$T/fake-hp"
+  chmod +x "$T/fake-hp"
+  mkdir -p "$T/nuc/current" "$T/nuc/staged"
+  echo GREENGRASS_LITE_VERSION=2.2.0 > "$T/nuc/current/artifacts.lock"
+  echo GREENGRASS_LITE_VERSION=2.3.0 > "$T/nuc/staged/artifacts.lock"
+  printf 'RELEASE=b2\nNUCLEUS_STAGED=2.3.0\nREBOOT_REQUIRED=yes\n' > "$T/hu.state"
+}
+
+test_staged_nucleus_is_installed_at_boot() {
+  staged_env
+  FLEET_CONNECT_CHECK=true run_ok "$T/staged"
+  assert_eq "$(cat "$T/installed")" "2.3.0"
+  assert_no_file "$T/nuc/staged"
+  grep -qx 'NUCLEUS_RESULT=ok 2.3.0' "$T/hu.state"; grep -qx 'NUCLEUS_STAGED=none' "$T/hu.state"
+  grep -qx 'REBOOT_REQUIRED=no' "$T/hu.state"; grep -qx 'RELEASE=b2' "$T/hu.state"
+  run_ok "$T/staged"                                          # nothing staged: nothing to do
+  assert_eq "$(wc -l < "$T/installed")" 1
+}
+
+test_staged_nucleus_falls_back_when_greengrass_does_not_reconnect() {
+  staged_env
+  FLEET_CONNECT_CHECK=false run_ok "$T/staged"
+  assert_eq "$(tr '\n' ' ' < "$T/installed")" "2.3.0 2.2.0 "      # new, then the previous one again
+  grep -qx 'NUCLEUS_RESULT=rolled-back 2.3.0' "$T/hu.state"
+  assert_no_file "$T/nuc/staged"
+}
+
+test_staged_upgrade_unit_runs_after_greengrass_only_when_staged() {
   host_env
   first_apply
-  local p sha; p="$(f /usr/local/sbin/edge-patch)"; sha="$(sha256sum "$HP" | cut -c1-64)"
-  : > "$APT_LOG"
-  run_ok "$p" scan
-  assert_contains "$OUT" "pkg=libssl3t64=3.0.13-0ubuntu3.4"
-  assert_eq "$(cat "$APT_LOG")" "apt-get -s -q upgrade"
-  run_fail "$p" apply "$(printf '0%.0s' {1..64})" libssl3t64=3.0.13-0ubuntu3.4 < "$HP"
-  assert_contains "$OUT" "does not match"
-  run_fail "$p" apply "$sha" 'libssl3t64=1;rm' < "$HP"
-  assert_contains "$OUT" "invalid package spec"
-  assert_not_contains "$(cat "$APT_LOG")" "install"
-  run_ok "$p" apply "$sha" libssl3t64=3.0.13-0ubuntu3.4 < "$HP"
-  grep -qx 'apt-get install -y -q --only-upgrade -o Dpkg::Options::=--force-confold libssl3t64=3.0.13-0ubuntu3.4' "$APT_LOG"
-  run_ok "$p" detect
-  assert_contains "$OUT" "os=ubuntu"
-  assert_contains "$OUT" "version_id=24.04"
-  assert_contains "$OUT" "platform=rpi"
-  assert_contains "$OUT" "host_prep_sha256=$sha"
-  run_fail "$p" bash
+  local u; u="$(f /etc/systemd/system/iot-staged-upgrade.service)"
+  grep -qx 'ConditionPathExists=/var/lib/iot-fleet-device/nucleus/staged/artifacts.lock' "$u"
+  grep -q '^After=greengrass-lite.target' "$u"
+  grep -q 'iot-staged-upgrade.service' <<<"$(grep '^systemctl enable iot-firewall' "$FLEET_SYSRUN_LOG")" || fail "unit not enabled"
+  assert_no_file "$(f /usr/local/sbin/edge-patch)"
+  # the installed nucleus package is kept as the fallback for the next upgrade
+  assert_file "$(f /var/lib/iot-fleet-device/nucleus/current/artifacts.lock)"
 }
 
 test_platforms_and_os_are_enforced() {
@@ -253,12 +280,19 @@ EOF
   ! grep -qE 'connect|wpa|nmcli' "$w" || fail "helper can associate"
 }
 
+# Service components never run as root; only the Base platform component
+# HostUpdate does, because it applies this baseline. The registry enforces it too.
 test_component_recipes_never_run_as_root() {
   local r
   for r in "$REPO"/mgt-station/services/*/components/*/recipe.yaml; do
+    case "$r" in */services/base/components/com.ne2z.platform.HostUpdate/recipe.yaml) continue ;; esac
     ! grep -q 'RequiresPrivilege: true' "$r" || fail "$r requests root"
     ! grep -vE '^[[:space:]]*#' "$r" | grep -qE 'apt-get|usermod|modprobe|udevadm' || fail "$r changes the host"
   done
+  local svc="$T/svc"; cp -r "$REPO/mgt-station/services" "$svc"
+  sed -i 's/RequiresPrivilege: false/RequiresPrivilege: true/' "$svc/aprs/components/com.ne2z.aprs.Uploader/recipe.yaml"
+  run_fail python3 -I "$REPO/mgt-station/lib/fleetlib.py" services --services "$svc"
+  assert_contains "$OUT" "only Base platform components may run as root"
 }
 
 # The Pi account (iot-admin) and the station service account (iot-fleet) are

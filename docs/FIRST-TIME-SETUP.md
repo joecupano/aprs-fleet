@@ -211,7 +211,7 @@ The station CA and the Roles Anywhere CA are two separate CAs, both on the manag
 
 **Network**
 
-- **The management station is each device's only peer.** The device drops all inbound traffic and sends traffic only to the management station, on TCP 443/3142/8443/8883/8884 and UDP 53/123 (3142 is the apt cache, used only for patching). The one exception is described in [DEVICE-SETUP.md](DEVICE-SETUP.md#network-at-first-boot).
+- **The management station is each device's only peer.** The device drops all inbound traffic and sends traffic only to the management station, on TCP 443/3142/8443/8883/8884 and UDP 53/123 (3142 is the apt cache for the device's normal Ubuntu sources; host updates fetch from Ubuntu's snapshot service through the 443 pass-through). The one exception is described in [DEVICE-SETUP.md](DEVICE-SETUP.md#network-at-first-boot).
 - **The management station's DNS answers only AWS names and its own.** Its TLS pass-through accepts only the device networks and the allow-listed AWS hostnames.
 - **The pass-through never decrypts.** It forwards the encrypted connection unchanged, so the management station can route AWS traffic and log the hostnames, but cannot read or forge it.
 
@@ -222,7 +222,8 @@ The station CA and the Roles Anywhere CA are two separate CAs, both on the manag
 
 **Software on the device**
 
-- **Components never run as root.** They run as `ggc_user` and change nothing on the host. The host baseline (`edge/host-prep.sh`, applied by the image and `iotctl patch`) owns every package, udev rule and permission.
+- **Service components never run as root.** They run as `ggc_user` and change nothing on the host. The host baseline (`edge/host-prep.sh`, applied by the image and afterwards by the Base platform component `com.ne2z.platform.HostUpdate`) owns every package, udev rule and permission. `iotctl release` refuses a root recipe in any service but Base.
+- **Every change to a running device arrives through AWS.** Components and host updates through Greengrass deployments; reboots, checks and certificate rotation through AWS IoT Jobs that only the management station can create, and that the device's agent accepts only from a fixed list of actions. The secure tunnel is for interactive shells only.
 - **Components bring their own programs.** A service's binaries and libraries ship inside its component, built from pinned, signature-checked Ubuntu packages and checked file by file on the device before use. The baseline installs no service software, so adding a service never changes the host.
 - **Hardware access is by group, not root:** `plugdev` (USB), `dialout` (USB serial), `bluetooth` (BlueZ over D-Bus), and one sudo rule for a read-only WiFi scan. WiFi is never associated and Bluetooth networking (`bnep`) is blocked, so neither radio can become a network path.
 
@@ -389,7 +390,7 @@ Run it now, after step 3 and before step 4. It needs both profiles signed in: `f
 
 - **Does:** creates the IoT thing groups used as deployment rings, two for each service in the registry (`mgt-station/services/`).
   - Base gets `Base-Canary` and `Base-Prod`; APRS gets `APRS-Canary` and `APRS-Prod`.
-  - Every device belongs to exactly one Base ring, plus at most one ring per service it runs.
+  - Every device belongs to exactly one Base ring, plus exactly one service ring: a device runs one service.
   - Existing groups are left unchanged.
   - Re-run it after adding a service ([APP-MANAGEMENT.md](APP-MANAGEMENT.md#adding-a-service)).
 - **Asks:** nothing.

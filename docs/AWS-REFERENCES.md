@@ -178,8 +178,12 @@ Used by enrollment and `iotctl tunnel`. Tunnels replace inbound SSH on the devic
 - [MQTT topics and the device message broker](https://docs.aws.amazon.com/iot/latest/developerguide/topics.html)
 - [MQTT over TLS on port 8883 and 443 (ALPN)](https://docs.aws.amazon.com/iot/latest/developerguide/protocols.html)
 - [AWS IoT Core endpoints and quotas](https://docs.aws.amazon.com/general/latest/gr/iot-core.html)
+- [AWS IoT Jobs](https://docs.aws.amazon.com/iot/latest/developerguide/iot-jobs.html) (`iotctl device`, `iotctl rotate`)
+- [Jobs device MQTT API](https://docs.aws.amazon.com/iot/latest/developerguide/jobs-mqtt-api.html) (the device's `iot-jobs-agent`)
+- [Job rollout, abort and timeout configuration](https://docs.aws.amazon.com/iot/latest/developerguide/jobs-configurations-details.html)
+- [`aws iot create-job`](https://docs.aws.amazon.com/cli/latest/reference/iot/create-job.html), [`describe-job-execution`](https://docs.aws.amazon.com/cli/latest/reference/iot/describe-job-execution.html), [`cancel-job-execution`](https://docs.aws.amazon.com/cli/latest/reference/iot/cancel-job-execution.html)
 
-## 3. AWS IoT Greengrass (steps 5 and 7, releases, patching)
+## 3. AWS IoT Greengrass (steps 5 and 7, releases, host updates)
 
 - [What is AWS IoT Greengrass](https://docs.aws.amazon.com/greengrass/v2/developerguide/what-is-iot-greengrass.html)
 - [Greengrass nucleus lite](https://docs.aws.amazon.com/greengrass/v2/developerguide/greengrass-nucleus-lite-component.html)
@@ -198,6 +202,8 @@ Used by enrollment and `iotctl tunnel`. Tunnels replace inbound SSH on the devic
 - [`aws greengrassv2 list-installed-components`](https://docs.aws.amazon.com/cli/latest/reference/greengrassv2/list-installed-components.html)
 - [`aws greengrassv2 describe-component`](https://docs.aws.amazon.com/cli/latest/reference/greengrassv2/describe-component.html)
 - [`aws greengrassv2 create-component-version`](https://docs.aws.amazon.com/cli/latest/reference/greengrassv2/create-component-version.html)
+
+- [Ubuntu snapshot service](https://snapshot.ubuntu.com/) (not AWS: the package snapshot a Base release's `SNAPSHOT` pins; see [Ubuntu's announcement](https://ubuntu.com/blog/ubuntu-snapshots-on-azure-ensuring-predictability-and-consistency-in-cloud-deployments))
 
 ## 4. Amazon S3 (steps 4 and 5, release artifacts, data uploads)
 

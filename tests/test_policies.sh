@@ -149,7 +149,11 @@ assert s["FleetThings"]["Resource"] == "arn:aws:iot:us-east-1:111122223333:thing
 assert sorted(r for r in s["RingDeployments"]["Resource"] if "thinggroup" in r) == ["arn:aws:iot:us-east-1:111122223333:thinggroup/*-Canary", "arn:aws:iot:us-east-1:111122223333:thinggroup/*-Prod"]
 assert all("thinggroup/*-" in r or "deployments" in r for r in s["RingDeployments"]["Resource"])
 assert "iot:RotateTunnelAccessToken" not in acts
-wild = sorted(a for x in d["Statement"] if "*" in lst(x["Resource"]) for a in lst(x["Action"]))
+# one-off device actions (iotctl device, rotation) are IoT jobs on fleet things only
+j = s["DeploymentJobs"]
+assert {"iot:CreateJob", "iot:DescribeJobExecution", "iot:ListJobExecutionsForThing", "iot:CancelJob"} <= set(j["Action"]), j
+assert "arn:aws:iot:us-east-1:111122223333:thing/edge-*" in j["Resource"] and "*" not in j["Resource"]
+wild =sorted(a for x in d["Statement"] if "*" in lst(x["Resource"]) for a in lst(x["Action"]))
 assert set(wild) <= {"iot:CreateCertificateFromCsr", "iot:DescribeEndpoint", "iot:ListTunnels",
                      "greengrass:ListCoreDevices", "greengrass:ListComponents", "greengrass:ListDeployments"}, wild
 EOF

@@ -21,7 +21,7 @@ test_install_creates_accounts_state_and_configs() {
   grep -qx 'systemctl enable --now iot-fleet-renew-certs.timer' "$FLEET_SYSRUN_LOG"
   # code installed read-only, workstation files and tests excluded; state private
   assert_file "$(sf /opt/iot-fleet/iotctl)"; [ -x "$(sf /opt/iot-fleet/iotctl)" ] || fail "iotctl not executable"
-  assert_file "$(sf /opt/iot-fleet/lib/common.sh)"; assert_file "$(sf /opt/iot-fleet/edge/host-prep.sh)"
+  assert_file "$(sf /opt/iot-fleet/lib/common.sh)"; assert_file "$(sf /opt/iot-fleet/services/base/components/com.ne2z.platform.HostUpdate/host-prep.sh)"
   assert_no_file "$(sf /opt/iot-fleet/tests)"
   assert_no_file "$(sf /opt/iot-fleet/workstation)"
   assert_eq "$(stat -c %a "$(sf /var/lib/iot-fleet)")" 700
@@ -58,6 +58,10 @@ test_rendered_gateway_only_serves_the_edge_devices() {
   grep -q 'data\\.tunneling\\.iot\\.us\\-east\\-1\\.amazonaws\\.com' "$n"
   local d; d="$(sf /etc/dnsmasq.d/iot-fleet.conf)"
   grep -qx 'address=/amazonaws.com/192.0.2.10' "$d"; grep -qx 'no-resolv' "$d"; grep -qx 'listen-address=192.0.2.10' "$d"
+  # HostUpdate: Ubuntu snapshots over HTTPS, passed through (apt verifies Ubuntu's signatures)
+  grep -qx 'address=/snapshot.ubuntu.com/192.0.2.10' "$d"
+  grep -qF '~^snapshot\.ubuntu\.com$ $ssl_preread_server_name;' "$n"
+  assert_eq "$(grep -c 'ubuntu' "$d")" 1                        # no other Ubuntu (or other) names resolve
   local m; m="$(sf /etc/mosquitto/conf.d/iot-fleet.conf)"
   grep -qx 'listener 8884' "$m"; grep -qx 'allow_anonymous false' "$m"; grep -qx 'listener 1884 127.0.0.1' "$m"
   grep -qx 'pattern write iotfleet/enroll/%u/request' "$(sf /etc/iot-fleet/mqtt/acl)"
