@@ -28,14 +28,12 @@ git clone <repo-url> aprs-fleet && cd aprs-fleet
 tests/run.sh                                   # offline checks; must pass
 ```
 
-For building Pi images and writing SD cards (Part 4). All image work happens on the workstation; the management station takes no part:
+For building edge images and writing SD cards and token sticks (Part 4). All image work happens on the workstation; the management station takes no part:
 
 ```bash
-sudo snap install rpi-imager                   # writes the build Pi's card and each receiver's card
-                                               # on WSL2, use Raspberry Pi Imager on Windows instead
-# only for the optional pi-gen build:
-sudo apt install -y docker.io qemu-user-static binfmt-support
-sudo usermod -aG docker $USER                  # then log out and back in
+sudo apt install -y xz-utils qemu-utils qemu-user-static binfmt-support cloud-guest-utils e2fsprogs \
+  gpg ubuntu-keyring ubuntu-cloudimage-keyring  # workstation/image/build-image.sh (qemu-user-static: arm64 images on x86_64)
+sudo snap install rpi-imager                   # writes each Pi's card; on WSL2, use Raspberry Pi Imager on Windows
 ```
 
 You also need an SD-card reader.
@@ -158,52 +156,41 @@ From then on, administrator access to the fleet account comes only through an ap
 
 Everything here runs on the workstation. The management station builds nothing: `install.sh` already published its public identity (CA certificate, SSH public key, `station.conf`) in `/etc/iot-fleet/public/`, and the bundle step copies it with `scp`. Use a checkout at the same commit the station runs. Full details: [DEVICE-SETUP.md, Build the image](DEVICE-SETUP.md#build-the-image).
 
-### I1. Pin Greengrass (once per Greengrass version)
+### I1. Pin the base images and Greengrass (once per version)
 
 ```bash
-workstation/image.sh pin-greengrass <version> <deb-url> <sha256>
-git add workstation/image/greengrass/artifacts.lock && git commit -m "Pin Greengrass nucleus lite <version>"
+workstation/image.sh pin-base rpi <ubuntu-24.04.N-preinstalled-server-arm64+raspi.img.xz URL> <sha256>
+workstation/image.sh pin-base nuc <noble-server-cloudimg-amd64.img URL> <sha256>
+workstation/image.sh pin-greengrass --arch arm64 <version> <deb-url> <sha256>
+workstation/image.sh pin-greengrass --arch amd64 <version> <deb-url> <sha256>
+git add workstation/image/base-images.lock workstation/image/greengrass/artifacts.lock && git commit -m "Pin edge image inputs"
 ```
 
-### I2. Create the bundle
+`pin-base` checks the release's signed `SHA256SUMS` against Ubuntu's keyring.
+
+### I2. Create the bundles
 
 ```bash
-workstation/image.sh bundle --station <you>@<management-station>   # writes edge-image-bundle.tar
+workstation/image.sh bundle --platform rpi --station <you>@<management-station>   # writes edge-image-bundle-rpi.tar
+workstation/image.sh bundle --platform nuc --station <you>@<management-station>   # writes edge-image-bundle-nuc.tar
 ```
 
-It refuses to run if this checkout's `edge/host-prep.sh` differs from the station's.
+They refuse to run if this checkout's `edge/host-prep.sh` differs from the station's.
 
-### I3. Build the image: build Pi (default)
-
-1. **Workstation:** use Raspberry Pi Imager to write Ubuntu Server 24.04 LTS (64-bit) to the build Pi's card, with a user and SSH turned on. Boot the build Pi with internet access and copy the bundle to it: `scp edge-image-bundle.tar <user>@<build-pi>:`.
-2. **Build Pi:** one `sudo` command. `apply` locks your Imager account, so a second `sudo` would fail:
-   ```bash
-   tar -xf edge-image-bundle.tar && cd bundle && sha256sum -c SHA256SUMS
-   sudo sh -c 'bash host-prep.sh apply --platform rpi --station-conf station.conf --station-ca station-ca.pem \
-       --station-key station-key.pub --greengrass greengrass \
-     && rm -f /etc/ssh/ssh_host_* && truncate -s0 /etc/machine-id && poweroff'
-   ```
-3. **Workstation:** put the build Pi's card in the reader and copy it to an image file:
-   ```bash
-   lsblk -o NAME,SIZE,MODEL,MOUNTPOINTS            # identify the card (sdX)
-   sudo umount /dev/sdX?* 2>/dev/null || true
-   sudo dd if=/dev/sdX of=aprs-base.img bs=4M status=progress conv=fsync
-   ```
-   On WSL2, read the card on Windows instead, for example with Win32 Disk Imager.
-
-### I3 (alternative). Build the image: pi-gen
+### I3. Build the images
 
 ```bash
-PIGEN_REF=<pi-gen tag or commit> workstation/image/build-pi-gen.sh --bundle edge-image-bundle.tar
+sudo workstation/image/build-image.sh --platform rpi --bundle edge-image-bundle-rpi.tar
+sudo workstation/image/build-image.sh --platform nuc --bundle edge-image-bundle-nuc.tar
 ```
 
-The image is written to `build/image/pi-gen/deploy/`.
+The images are written to `build/image/edge-<platform>-<date>-<baseline>.img.xz`, each with a manifest.
 
 ## Done
 
 The management station is ready and you have an image. Next:
 
-1. Write the image to each receiver card, then create and write its enrollment token, boot it and approve it: [DEVICE-SETUP.md, Prepare and enroll each Pi](DEVICE-SETUP.md#prepare-and-enroll-each-pi).
+1. Write the image to each device, then create and write its enrollment token, boot it and approve it: [DEVICE-SETUP.md, Prepare and enroll each device](DEVICE-SETUP.md#prepare-and-enroll-each-device).
 2. Publish and deploy your first release: [APP-MANAGEMENT.md](APP-MANAGEMENT.md#your-first-release).
 
 If a step fails, see [Troubleshooting](FIRST-TIME-SETUP.md#troubleshooting).

@@ -2,7 +2,7 @@
 # Edge host baseline (edge/host-prep.sh, Ubuntu 24.04 on Pi and NUC): single
 # iot-admin account, station-only firewall, wired-only network, localhost-only
 # sshd, pinned Greengrass nucleus lite, hardware access for components, purged
-# packages, first-boot units, the patch helper and the pi-gen image stage.
+# packages, first-boot units and the patch helper.
 # Fake filesystem root.
 source "$(dirname "$0")/lib.sh"
 HP="$REPO/edge/host-prep.sh"
@@ -261,59 +261,6 @@ test_component_recipes_never_run_as_root() {
   done
 }
 
-# pi-gen substage with a stand-in for pi-gen's on_chroot
-test_pigen_stage_applies_baseline_and_strips_identity() {
-  host_env
-  local R="$T/rootfs" S="$T/stage"
-  mkdir -p "$R/etc/ssh" "$S"; cp -r "$REPO/workstation/image/pi-gen/stage-aprs/00-host-prep" "$S/"
-  cp "$T/root/etc/passwd" "$T/root/etc/os-release" "$R/etc/"
-  echo key > "$R/etc/ssh/ssh_host_ed25519_key"; echo id > "$R/etc/machine-id"
-  local F="$S/00-host-prep/files"; mkdir -p "$F"
-  cp "$HP" "$F/host-prep.sh"; cp "$T/in/station.conf" "$T/in/station-ca.pem" "$F/"
-  cp "$T/in/station-key.pub" "$F/station-key.pub"; cp -r "$T/in/greengrass" "$F/"; echo "HOST_PREP_VERSION=4" > "$F/image-release"
-  ( cd "$S/00-host-prep"
-    on_chroot() { sed "s|/root/aprs-build|$ROOTFS_DIR/root/aprs-build|g" | FLEET_HOST_ROOT="$ROOTFS_DIR" bash; }
-    export -f on_chroot; export ROOTFS_DIR="$R"
-    bash ./00-run.sh ) > "$T/stage.out" 2>&1 || fail "stage failed: $(cat "$T/stage.out")"
-  assert_file "$R/home/iot-admin/.ssh/authorized_keys"
-  assert_file "$R/etc/iot-fleet/firewall.nft"
-  assert_file "$R/etc/iot-fleet/image-release"
-  assert_no_file "$R/etc/ssh/ssh_host_ed25519_key"
-  assert_eq "$(stat -c %s "$R/etc/machine-id")" 0
-  assert_no_file "$R/root/aprs-build"
-  ! grep -rq "PRIVATE KEY" "$R" || fail "private key material in the image"
-}
-
-test_pigen_wrapper_uses_bundle_and_pins_ref() {
-  host_env
-  local W="$REPO/workstation/image/build-pi-gen.sh"
-  run_fail "$W" --prepare-only
-  assert_contains "$OUT" "set PIGEN_REF"
-  local G="$T/pi-gen-src"; mkdir -p "$G/stage2"; echo x > "$G/stage2/00-run.sh"
-  git -C "$G" init -q; git -C "$G" -c user.email=t@example -c user.name=t add -A
-  git -C "$G" -c user.email=t@example -c user.name=t commit -qm init; git -C "$G" tag v-test
-  # bundle as produced by `workstation/image.sh bundle`
-  local B="$T/b/bundle"; mkdir -p "$B"
-  cp "$HP" "$B/host-prep.sh"; cp "$T/in/station.conf" "$T/in/station-ca.pem" "$B/"; cp "$T/in/station-key.pub" "$B/"
-  cp -r "$T/in/greengrass" "$B/"; rm -f "$B/greengrass/"*.key
-  (cd "$B" && sha256sum host-prep.sh station.conf station-ca.pem station-key.pub greengrass/* > SHA256SUMS)
-  tar -C "$T/b" -cf "$T/bundle.tar" bundle
-  PIGEN_REF=v-test PIGEN_URL="$G" run_fail "$W" --prepare-only
-  assert_contains "$OUT" "--bundle"
-  PIGEN_REF=v-test PIGEN_URL="$G" run_ok "$W" --bundle "$T/bundle.tar" --prepare-only
-  local D="$FLEET_STATE_DIR/build/image/pi-gen" m; m="$(tail -1 <<<"$OUT")"
-  grep -qx "PIGEN_COMMIT=$(git -C "$G" rev-parse HEAD)" "$m"
-  grep -qx "HOST_PREP_SHA256=$(sha256sum "$HP" | cut -c1-64)" "$m"
-  grep -qx 'FIRST_USER_NAME="iot-admin"' "$D/config"
-  grep -qx "PUBKEY_SSH_FIRST_USER=\"$(cut -d' ' -f1,2 "$T/in/station-key.pub")\"" "$D/config"
-  ! grep -q '^FIRST_USER_PASS' "$D/config" || fail "image has a password user"
-  assert_file "$D/stage2/SKIP_IMAGES"
-  # a tampered bundle is refused
-  echo x >> "$B/station.conf"; tar -C "$T/b" -cf "$T/bad.tar" bundle
-  PIGEN_REF=v-test PIGEN_URL="$G" run_fail "$W" --bundle "$T/bad.tar" --prepare-only
-  assert_contains "$OUT" "checksums do not match"
-}
-
 # The Pi account (iot-admin) and the station service account (iot-fleet) are
 # named in several files; each side must agree, and the two must differ.
 test_account_names_agree() {
@@ -321,7 +268,6 @@ test_account_names_agree() {
   pi="$(sed -n 's/^MGR=//p' "$HP")"
   [ "$pi" = iot-admin ] || fail "host-prep account: $pi"
   grep -qx "DEVICE_USER=$pi" "$REPO/mgt-station/lib/tunnel.sh" || fail "tunnel user differs from $pi"
-  grep -qx "FIRST_USER_NAME=\"$pi\"" "$REPO/workstation/image/pi-gen/config.template" || fail "image user differs from $pi"
   svc="$(sed -n 's/^SVC=\([^ ]*\) .*/\1/p' "$REPO/mgt-station/install.sh")"
   [ "$svc" = iot-fleet ] || fail "station account: $svc"
   grep -q "SVC=$svc\$" "$REPO/mgt-station/renew-certs.sh" || fail "renew-certs account differs from $svc"

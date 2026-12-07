@@ -26,7 +26,7 @@ This runs, without AWS, network or Pi:
 | `tests/test_enroll.sh` | queue approval, collisions, retries; ring sets (exactly one Base ring, at most one ring per service, production needs `--approve-production`); OS, platform and architecture checks for Pi and NUC |
 | `tests/test_policies.sh` | device, management station and people (read-only, break-glass) policy scope; the fleet SCP (station-only actions, stop actions left alone, the 10,240-character limit); trail bucket policies; alert patterns |
 | `tests/test_host_prep.sh` | device baseline v4 (Ubuntu 24.04, Pi and NUC): platform recorded once, OS refused unless Ubuntu 24.04, purged packages and the apt pin, wired-only netplan, plain `resolv.conf`, USB/serial/Bluetooth access for components, the `iot-wifi` scan helper and its single sudoers line, image stage |
-| `tests/test_image.sh` | image inputs on the workstation: the station's published public identity, Greengrass pin, bundle checks (baseline match, bad station files), pi-gen hand-off, refusal on the management station |
+| `tests/test_image.sh` | image inputs and build on the workstation: the station's published public identity, base-image pins (signed `SHA256SUMS`, 24.04 file names), Greengrass pins per architecture (`Architecture` field), one bundle per platform carrying only its architecture, `workstation/image/build-image.sh` input checks and the in-root steps (baseline applied, identity and build state stripped) with a stand-in chroot, refusal on the management station |
 | `tests/test_access.sh` | step 9: fleet-account trail (organization trail reused), alert topics and rules; refuses the management account or an account outside an Organization |
 | `tests/test_org.sh` | `workstation/setup-org.sh`: every call through the `fleet-org` profile (and none through `fleet` with `--fleet-account`); account checks (management account, active fleet member); permission sets assigned to groups on the fleet account (never users, never the administrator set, never the management account); the SCP created from the rendered file and attached to the fleet account only; organization trail; management-account alerts; stops before any change if a console group is missing |
 | `tests/test_layout.sh` | repository layout: the copied shared files are identical (`common.sh`, `fleetlib.py`, `policy.sh`, `host-prep.sh`); `mgt-station/` installs and runs with nothing else from the checkout, and a re-install removes stale files; `workstation/` runs with only `edge/` and `mgt-station/services/` beside it; step 8 reads a relative CA path from where you ran it |
@@ -34,7 +34,7 @@ This runs, without AWS, network or Pi:
 | `tests/test_certs.sh` | management station certificates: renewal, the try-before-switch step, root-only CA keys, migration from the older layout |
 | `tests/test_lifecycle.sh` | patch, rotate, retire over a faked tunnel; the patch gate (a verified canary in `Base-Canary` and in each service canary ring the production device runs); reported architecture against the enrolled one |
 | `tests/test_rings.sh` | `iotctl rings`: show, add, move between canary and production (add before leave), remove; Base rings never removed; production approval; audit record |
-| `tests/test_tokencard.sh` | workstation token writers: format and card checks, batch order, unswapped cards |
+| `tests/test_tokencard.sh` | workstation token writers: format and target checks (Pi boot partition, NUC EFI partition, `IOT-TOKEN` stick), batch order, unswapped cards; the same locations as the first-boot agent |
 | `tests/test_enrollsvc.py` | the full first-boot protocol between the real agent and the real management station service, in-process; NUC thing names (SMBIOS plus the built-in wired NIC, duplicate UUIDs, USB adapters ignored); Pi model detection; token search order (boot partition, EFI partition, USB stick) |
 
 ## Sandbox acceptance sequence (two Pis)
@@ -46,7 +46,7 @@ Run this only when an AWS sandbox account, a sandbox management station and two 
 **Setup:**
 1. [First-time setup](FIRST-TIME-SETUP.md) Part 2 (console prerequisites, AWS steps 1–3, `workstation/setup-org.sh`, steps 4–9) in a sandbox Organization: its management account, a fleet member account and a TEAM member account.
 2. First-time setup Part 3: install the management station and run `iotctl endpoints`. Add one administrator, `alice`. Create a second account, `bob`, but do not add it to `iot-management`.
-3. Build two images ([DEVICE-SETUP.md](DEVICE-SETUP.md)): Pi A from the build-Pi path, Pi B from pi-gen.
+3. Build both images ([DEVICE-SETUP.md](DEVICE-SETUP.md)): device A is a Pi (rpi image), device B a NUC (nuc image, token on an `IOT-TOKEN` stick).
 4. `iotctl release prepare base p1`; `iotctl release prepare aprs r1 --config MYCALL=N0CALL-10` (a synthetic callsign), then `iotctl release publish-release aprs r1`.
 
 | # | Action | Expected |
@@ -101,7 +101,10 @@ These are implemented to the documentation available, but only a sandbox can pro
    - the `pattern` ACLs isolate tokens from each other
 5. **IoT policy variables:** `${iot:Connection.Thing.ThingName}` resolves for all of the nucleus's connections with the `EXCLUSIVE_THING` association. `${credentials-iot:ThingName}` is present in token-service credentials.
 6. **Management station role:** the `iot:TunnelDestinationService` condition on `iot:OpenTunnel`, and the resource ARN formats in `station.json` for Greengrass deployments and core devices, are accepted by IAM.
-7. **pi-gen:** `FIRST_USER_NAME=iot-admin` with `PUBKEY_ONLY_SSH`, and no `FIRST_USER_PASS`, behaves as expected at the chosen `PIGEN_REF`. `host-prep.sh apply --image` passes its final check in the chroot.
+7. **Image build:** `workstation/image/build-image.sh` on a real workstation for both platforms:
+   - `host-prep.sh apply --image` passes its final check in the chroot (arm64 under qemu-user-static); purging snapd and cloud-init inside the chroot leaves no seeded snaps or cloud-init state
+   - installing `linux-generic` in the NUC cloud image's chroot updates GRUB, and the image boots on an N100 with UEFI (Secure Boot on and off)
+   - the Pi image boots on a Pi 4 and a Pi 5; the root filesystem grows to the card on first boot
 8. **Access controls (`workstation/setup-org.sh`, step 9, TEAM):**
    - the organization trail covers the fleet account for EventBridge: a member account's EventBridge receives `AWS API Call via CloudTrail` events with only the organization trail logging, and `describe-trails` in the member lists it with `IsOrganizationTrail` true (step 9 relies on both)
    - `create-trail --is-organization-trail` works after `enable-aws-service-access` for CloudTrail, with the bucket policy's `AWSLogs/<org id>/` prefix

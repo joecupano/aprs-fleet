@@ -314,7 +314,7 @@ ssh-keygen -R <management-station>
 ssh-keygen -R <build-pi>
 ```
 
-`git clean -X` removes only ignored files. Committed files, including the Greengrass pin `workstation/image/greengrass/artifacts.lock`, stay. Delete old image files (`aprs-base.img`, `edge-image-bundle.tar`) too: they contain the old management station's CA certificate and SSH key.
+`git clean -X` removes only ignored files. Committed files, including the pins `workstation/image/base-images.lock` and `workstation/image/greengrass/artifacts.lock`, stay. Delete old image files (`edge-*.img.xz`, `edge-image-bundle-*.tar`) too: they contain the old management station's CA certificate and SSH key.
 
 ## Management station
 
