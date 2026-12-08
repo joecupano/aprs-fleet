@@ -255,7 +255,7 @@ Steps in this part, and the script each one runs:
 | 3.6 | `workstation/5_create-token-exchange-role-n-alias.sh` | the devices' AWS role and role alias |
 | 3.7 | `workstation/6_create_iot-core-device-policy.sh` | the device IoT policy |
 | 3.8 | `workstation/7_create_iot-deployment-groups.sh` | the deployment rings |
-| 3.9 | `workstation/8_create_station-role.sh` | the management station's AWS role (EC2 now; on-premises in Step 4.5) |
+| 3.9 | `workstation/8_create_station-role.sh` | the management station's AWS role (EC2: run now. On-premises VM: **skip**, Step 4.5 runs it) |
 | 3.10 | `workstation/9_create_access-controls.sh` | fleet-account alerts |
 | 3.11 | `workstation/lib/policy.sh render` | read every policy offline |
 
@@ -286,6 +286,13 @@ Steps in this part, and the script each one runs:
 - **Changes in AWS:** nothing. It only writes `~/.aws/config` and a short-lived token cache on your workstation.
 - **If the browser asks for an identity you don't have:** Part 2 isn't finished. The page wants an Identity Center *user* (not an IAM user or the root user). Do Steps 2.5 to 2.8 first.
 
+Run the script **twice**, once for each account. Each run asks the prompts below, and the second run needs a different account and permission set:
+
+```bash
+workstation/2_configure_credentials.sh          # fleet: the fleet account
+workstation/2_configure_credentials.sh --org    # fleet-org: the management account
+```
+
 **Where to find the answers to the script's prompts:**
 
 | Prompt | What to enter | Where to find it |
@@ -297,11 +304,6 @@ Steps in this part, and the script each one runs:
 | *(browser opens)* | sign in as your user and approve the request. Then choose the **fleet account** and `AdministratorAccess` for `fleet`, or the **management account** and `IoTFleetOrgAdministrator` for `fleet-org` | your invitation email set the password and MFA |
 | CLI default client Region | the region to deploy the fleet into, for example `us-east-1`. This is separate from the SSO region. Keep it the same as `AWS_REGION` in `workstation/env.sh` (Step 3.3, default `us-east-1`) | you choose it |
 | CLI default output format | `json` | you choose it |
-
-```bash
-workstation/2_configure_credentials.sh          # aprs: the fleet account
-workstation/2_configure_credentials.sh --org    # fleet-org: the management account
-```
 
 The session lasts as long as the permission set's session duration. When a later command fails with `Token has expired`, run `aws sso login --profile fleet` (or `--profile fleet-org`).
 
@@ -335,7 +337,8 @@ aws sso login --profile fleet --use-device-code
 
 > **Where:** workstation · **Account:** management (it reads the fleet account from `workstation/env.sh`) · **Needs:** Steps 3.2 and 3.3, and the groups from Step 2.5 · **Done when:** the script prints `Done`, and you confirmed the subscription email
 
-- **Run:** `workstation/setup-org.sh --alert-email <address>`
+- **Run:** `workstation/setup-org.sh --alert-email you@example.com` (use your real address)
+- **In short:** it creates two permission sets, a guardrail policy on the fleet account, an organization CloudTrail trail and four alert rules, all in the management account. It takes a minute or two. Look for `Done` at the end, then confirm the subscription emails (one per region). Until you do, no alerts arrive. These are the **management account's** alerts: Step 3.10 sends a second, separate set for the fleet account, so expect two sets of confirmation emails.
 
 Run it now, after Step 3.3 and before Step 3.5. It needs both profiles signed in: `fleet` (the fleet account, through `workstation/env.sh`) and `fleet-org` (the management account). Every change it makes is in the **management account**; it only reads `workstation/env.sh` to learn the fleet account. Don't `export AWS_PROFILE=fleet-org`: it refuses, because `workstation/env.sh` must resolve the fleet account through `fleet`.
 
@@ -347,7 +350,7 @@ Run it now, after Step 3.3 and before Step 3.5. It needs both profiles signed in
   | `IoTFleetReadOnly` | `IoTFleetOperators` | 8 hours | viewing fleet things, rings, certificates, deployments, core devices, the `/aws/greengrass/*` logs, every service's data (its data prefix in the data bucket) and CloudTrail event history |
   | `IoTFleetBreakGlass` | `IoTFleetBreakGlass` | 1 hour | setting certificates INACTIVE or REVOKED, cancelling deployments, closing tunnels, disabling the station's Roles Anywhere trust anchor or detaching its EC2 instance profile |
 
-  Neither can deploy, publish components, issue certificates, open tunnels, or change IAM or policies. One limit: IAM can't restrict `iot:UpdateCertificate` to INACTIVE or REVOKED, so break-glass could also reactivate an INACTIVE certificate. Every break-glass session sends an alert. The policies are generated from `workstation/env.sh` into `workstation/build/policies/access-readonly.json` and `access-breakglass.json`. You can read them offline with `mgt-station/ops/policy.sh render`.
+  Neither can deploy, publish components, issue certificates, open tunnels, or change IAM or policies. One limit: IAM can't restrict `iot:UpdateCertificate` to INACTIVE or REVOKED, so break-glass could also reactivate an INACTIVE certificate. Every break-glass session sends an alert. The policies are generated from `workstation/env.sh` into `workstation/build/policies/access-readonly.json` and `access-breakglass.json`. You can read them offline with `workstation/lib/policy.sh render` (Step 3.11).
 - **Service control policy `IoTFleetGuardrails`**, attached to the fleet account only (it turns on SCPs in the Organization first if they're off). Generated into `workstation/build/policies/fleet-scp.json`:
   - **only `IoTFleetStationRole`** may create deployments or component versions, issue certificates from a CSR, attach IoT policies or thing principals, add things to rings, create jobs, or open tunnels. Administrators can't either, which is the point: the only way to deploy to, enroll or tunnel into the devices is through `iotctl` on the management station. The other ways to get a working device certificate (creating or registering certificates, the older policy-attach call, bulk and fleet provisioning) and taking over an open tunnel are denied to everyone; the station doesn't use them.
   - It doesn't cover what an administrator legitimately changes in Steps 3.6 and 3.7: the device role, its role alias and the device IoT policy. An administrator session can still widen what devices may do in AWS, but not run code on them.
@@ -413,7 +416,7 @@ Run it now, after Step 3.3 and before Step 3.5. It needs both profiles signed in
 
 ### Step 3.9: Create the management station's AWS role
 
-> **Where:** workstation · **Account:** fleet · **Needs:** Step 3.8. **EC2 station: do it now. On-premises station: skip; Step 4.5 does it** · **Done when:** EC2: the script prints a reminder to attach `IoTFleetStationProfile` to the instance
+> **Where:** workstation · **Account:** fleet · **Needs:** Step 3.8. **EC2 station: do it now. On-premises station: skip; Step 4.5 does it** · **Done when:** EC2: the script prints a reminder to attach `IoTFleetStationProfile` to the instance. On-premises: nothing to do now
 
 - **Run:** `workstation/8_create_station-role.sh ec2` or `workstation/8_create_station-role.sh rolesanywhere ca.pem`
 - **Does:** creates the IAM role `IoTFleetStationRole` with the least-privilege policy `workstation/build/policies/station.json` (no IAM access, no policy authoring, and SSH tunnels to `edge-*` only). It then lets the management station obtain short-lived credentials for that role. Which form you run depends on where the management station lives:
@@ -426,7 +429,7 @@ Run it now, after Step 3.3 and before Step 3.5. It needs both profiles signed in
 
 > **Where:** workstation · **Account:** fleet · **Needs:** Step 3.8 (or 3.9) · **Done when:** you confirmed the subscription email
 
-- **Run:** `workstation/9_create_access-controls.sh --alert-email <address>`
+- **Run:** `workstation/9_create_access-controls.sh --alert-email you@example.com` (use your real address)
 - **Does:** sets up, in the **fleet account**, the alerts that make any elevated session there visible. Who may sign in, and with what, was set by `workstation/setup-org.sh`.
   - **CloudTrail:** EventBridge only sees API calls while a trail records them. The organization trail from `workstation/setup-org.sh` covers the fleet account, and the script uses it. Without it, an existing logging multi-region trail is used, or the script creates `iot-fleet-account-trail`, writing to a new private, encrypted bucket `iot-fleet-cloudtrail-<account>`, with log file validation.
   - **Alerts:** an SNS topic `iot-fleet-access-alerts` with an email subscription, and two EventBridge rules:

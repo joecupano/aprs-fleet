@@ -38,6 +38,7 @@ From a workstation with the AWS CLI (Step 3.1), make a profile for the account t
 aws configure sso --profile fleet-old       # choose the account and AdministratorAccess
 export AWS_PROFILE=fleet-old
 export AWS_REGION=us-east-1                # the fleet region (AWS_REGION in the old env.sh)
+export IDC_REGION=us-east-1                # the region IAM Identity Center is enabled in
 ACCT="$(aws sts get-caller-identity --query Account --output text)"; echo "$ACCT"
 ```
 
@@ -65,14 +66,12 @@ aws iam list-instance-profiles --query "InstanceProfiles[?starts_with(InstancePr
 aws s3api list-buckets --query "Buckets[?starts_with(Name,'iot-fleet-')].Name" --output text
 aws logs describe-log-groups --log-group-name-prefix /aws/greengrass --query 'logGroups[].logGroupName' --output text
 aws cloudtrail describe-trails --query 'trailList[].[Name,HomeRegion,IsOrganizationTrail]' --output text
-for r in $(printf '%s\n' us-east-1 "$AWS_REGION" <identity-center-region> | sort -u); do
+for r in $(printf '%s\n' us-east-1 "$AWS_REGION" "$IDC_REGION" | sort -u); do
   echo "== $r"
   aws --region "$r" events list-rules --name-prefix iot-fleet-access- --query 'Rules[].Name' --output text
   aws --region "$r" sns list-topics --query "Topics[?ends_with(TopicArn,':iot-fleet-access-alerts')].TopicArn" --output text
 done
 ```
-
-Replace `<identity-center-region>` with the region IAM Identity Center is enabled in.
 
 ## Remove the fleet's AWS resources
 
@@ -222,7 +221,7 @@ done
 Delete these only if Step 3.10 created them: the inventory lists rules named `iot-fleet-access-*`, a topic `iot-fleet-access-alerts` and a trail `iot-fleet-account-trail`. Leave any other trail alone. In situation A, an earlier version of Step 3.10 may also have created the `iot-fleet-access-identity-center` rule here.
 
 ```bash
-for r in $(printf '%s\n' us-east-1 "$AWS_REGION" <identity-center-region> | sort -u); do
+for r in $(printf '%s\n' us-east-1 "$AWS_REGION" "$IDC_REGION" | sort -u); do
   for rule in $(aws --region "$r" events list-rules --name-prefix iot-fleet-access- --query 'Rules[].Name' --output text); do
     aws --region "$r" events remove-targets --rule "$rule" --ids email
     aws --region "$r" events delete-rule --name "$rule"
@@ -248,7 +247,7 @@ Run the [inventory](#take-an-inventory-first) again. Every command should print 
 Situation A only. Once the fleet's resources are gone, the old account holds Identity Center and, usually, an Organization. In the IAM Identity Center console:
 
 1. **Old permission sets.** If an earlier version of Step 3.10 created `IoTFleetReadOnly` and `IoTFleetBreakGlass`, go to **AWS accounts**, select this account, and remove their assignments. Then delete both sets under **Permission sets**. `workstation/setup-org.sh` creates them again, on the fleet account.
-2. **Keep or reset Identity Center.** Keeping it is simplest: users, MFA devices, groups and the access portal URL all stay. To reset it completely, delete the IAM Identity Center configuration (in its **Settings**). That deletes every user, group, permission set and assignment, and a new instance gets a new access portal URL. You then do the [Part 2](FIRST-TIME-SETUP.md#part-2-aws-console-setup-by-hand) from the start, signed in as root.
+2. **Keep or reset Identity Center.** Keeping it is simplest: users, MFA devices, groups and the access portal URL all stay. To reset it completely, delete the IAM Identity Center configuration (in its **Settings**). That deletes every user, group, permission set and assignment, and a new instance gets a new access portal URL. You then redo [Part 2](FIRST-TIME-SETUP.md#part-2-aws-console-setup-by-hand) from the start, signed in as root.
 3. **`AdministratorAccess` on this account.** The old setup assigned it here, which TEAM can't work with (it can't manage a permission set provisioned to the management account). Don't remove it yet: create `IoTFleetOrgAdministrator`, assign it to `IoTFleetOrgAdmins` on this account (Steps 2.7 and 2.8), and sign in with it. Only then remove the `AdministratorAccess` assignment here. If you remove it first, only the root user can get back in.
 4. **IAM users and access keys.** Check **IAM → Users** for users or access keys made along the way, and delete what isn't needed. The project uses none.
 
@@ -262,7 +261,7 @@ Situation B, and only to remove these for good. Use the `fleet-org` profile (the
 |---|---|
 | SCP `IoTFleetGuardrails` | **Organizations → Policies → Service control policies →** `IoTFleetGuardrails` → **Targets**: detach it from the fleet account, then delete it. The fleet account keeps AWS's `FullAWSAccess`: an account must always have at least one SCP. Leave SCPs enabled unless you use them nowhere else |
 | Organization trail `iot-fleet-org-trail` | **CloudTrail → Trails** (in its home region) → delete. Then empty and delete the bucket `iot-fleet-org-cloudtrail-<management account>` (`empty_bucket` above works). Delete trails before closing any account: CloudTrail trails keep delivering after an account is closed |
-| Alerts | in `us-east-1`, the Identity Center region and the fleet region: the `iot-fleet-access-*` EventBridge rules (remove the `email` target first) and the `iot-fleet-access-alerts` topic, as in [part 10](#9-fleet-account-trail-and-alerts-step-310) |
+| Alerts | in `us-east-1`, the Identity Center region and the fleet region: the `iot-fleet-access-*` EventBridge rules (remove the `email` target first) and the `iot-fleet-access-alerts` topic, as in [part 9](#9-fleet-account-trail-and-alerts-step-310) |
 | Permission sets `IoTFleetReadOnly`, `IoTFleetBreakGlass` | **IAM Identity Center → AWS accounts →** the fleet account: remove their assignments. Then delete the sets |
 | CloudTrail trusted access | only if nothing else uses it: **Organizations → Services → CloudTrail → Disable trusted access** |
 
