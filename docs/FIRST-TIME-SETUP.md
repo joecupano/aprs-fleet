@@ -178,9 +178,19 @@ Go to **Users → Add user** and enter a username, email address and name for yo
 
 > **Where:** AWS console · **Account:** management account · **Needs:** Step 2.3 · **Done when:** both permission sets exist with the session lengths given
 
-Go to **Permission sets → Create permission set**, choose **Predefined permission set**, and select **AdministratorAccess**:
-- Keep the name `AdministratorAccess`, and set the session duration to **4 hours**: long enough for the setup without a new login. Step 5.4 lowers it to 1 hour. This is the set TEAM grants on the fleet account.
-- Create it again with the name **`IoTFleetOrgAdministrator`** and a **1-hour** session. This one is for the management account only. TEAM can't manage a permission set that is provisioned to the management account, so the fleet's `AdministratorAccess` must never be assigned there (`workstation/setup-org.sh` warns if it is).
+Open **IAM Identity Center → Permission sets** and look at the list first. A permission set name must be unique, so a set you made in an earlier attempt makes the console say *duplicate*. If a set below already exists, open it and fix its settings instead of creating it again.
+
+**Permission set 1: `AdministratorAccess`.** This is the set TEAM grants on the fleet account. Its name must be exactly `AdministratorAccess`: the scripts and the service control policy match on it.
+1. Choose **Create permission set → Predefined permission set → AdministratorAccess**, then **Next**.
+2. Leave the name as `AdministratorAccess`. Set **Session duration** to **4 hours**: long enough for the setup without a new login. Step 5.4 lowers it to 1 hour.
+3. Choose **Next**, then **Create**.
+
+**Permission set 2: `IoTFleetOrgAdministrator`.** This one is for the management account only. TEAM can't manage a permission set that is provisioned to the management account, so the fleet's `AdministratorAccess` must never be assigned there (`workstation/setup-org.sh` warns if it is).
+1. Choose **Create permission set → Predefined permission set → AdministratorAccess** again. It has the same permissions, but it needs its own name.
+2. The console pre-fills the name `AdministratorAccess`. **Replace it** with `IoTFleetOrgAdministrator`, or the console says *duplicate*. Set **Session duration** to **1 hour**.
+3. Choose **Next**, then **Create**.
+
+The list now shows both `AdministratorAccess` (4 hours) and `IoTFleetOrgAdministrator` (1 hour).
 
 ### Step 2.8: Assign them to groups, not to users
 
