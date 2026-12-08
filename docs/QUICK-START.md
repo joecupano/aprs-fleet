@@ -41,7 +41,7 @@ You also need an SD-card reader for Pis, and for NUCs a USB SSD enclosure or an 
 
 ## Part 2: AWS resources (workstation)
 
-Run these from the checkout. Never run them on the management station; the scripts refuse to.
+Run these on the **workstation**, from the `aprs-fleet` directory you cloned in Part 1. Never run them on the management station; the scripts refuse to.
 
 ```bash
 workstation/1_install_aws-cli.sh                         # AWS CLI v2
@@ -120,7 +120,7 @@ sudo mgt-station/install.sh --env station.env
 
 ### M5. Roles Anywhere handoff (on-premises VM only)
 
-On the **workstation**, in the checkout:
+On the **workstation**, in the cloned `aprs-fleet` directory:
 
 ```bash
 scp <you>@<management-station>:/etc/iot-fleet/rolesanywhere-ca.pem ca.pem
@@ -155,7 +155,7 @@ From then on, administrator access to the fleet account comes only through an ap
 
 ## Part 4: Build the device images (workstation)
 
-Everything here runs on the workstation. The management station builds nothing: `install.sh` already published its public identity (CA certificate, SSH public key, `station.conf`) in `/etc/iot-fleet/public/`, and the bundle step copies it with `scp`. Use a checkout at the same commit the station runs. Full details: [DEVICE-SETUP.md, Build the image](DEVICE-SETUP.md#build-the-image).
+Everything here runs on the workstation. The management station builds nothing: `install.sh` already published its public identity (CA certificate, SSH public key, `station.conf`) in `/etc/iot-fleet/public/`, and the bundle step copies it with `scp`. Use a clone at the same commit the station runs. Full details: [DEVICE-SETUP.md, Build the image](DEVICE-SETUP.md#build-the-image).
 
 ### I1. Pin the base images and Greengrass (once per version)
 
@@ -177,7 +177,7 @@ workstation/image.sh bundle --platform rpi --station <you>@<management-station> 
 workstation/image.sh bundle --platform nuc --station <you>@<management-station>   # writes edge-image-bundle-nuc.tar
 ```
 
-They refuse to run if this checkout's `edge/host-prep.sh` differs from the station's.
+They refuse to run if this clone's `edge/host-prep.sh` differs from the station's.
 
 ### I3. Build the images
 
@@ -198,7 +198,7 @@ workstation/hostupdate.sh build --snapshot <YYYYMMDDTHHMMSSZ>    # first change 
 git add mgt-station/services/base/components/com.ne2z.platform.HostUpdate && git commit -m "HostUpdate artifacts"
 ```
 
-Then update the management station's checkout and re-run `install.sh` ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#update-the-management-stations-code)).
+Then update the management station's clone and re-run `install.sh` ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#update-the-management-stations-code)).
 
 ## Done
 
