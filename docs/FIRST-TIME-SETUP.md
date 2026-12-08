@@ -216,12 +216,14 @@ The list now shows both `AdministratorAccess` (4 hours) and `IoTFleetOrgAdminist
 
 > **Where:** AWS console · **Account:** management account · **Needs:** Steps 2.5 to 2.7 · **Done when:** each assignment appears under AWS accounts
 
-In the IAM Identity Center console, choose **Multi-account permissions → AWS accounts** in the left menu. Make both assignments below. For each: tick the account, choose **Assign users or groups**, open the **Groups** tab and tick the group, choose **Next**, tick the permission set, choose **Next**, then **Submit**.
+In the IAM Identity Center console, choose **Multi-account permissions → AWS accounts** in the left menu. The page shows the Organization as a tree. An account that sits inside an organizational unit (for example `aprs-fleet` inside `APRS-OU`) is hidden until you expand **Root** and then the unit. Make both assignments below. For each: tick the account, choose **Assign users or groups**, open the **Groups** tab and tick the group, choose **Next**, tick the permission set, choose **Next**, then **Submit**.
 
 | Tick this account | Group | Permission set |
 |---|---|---|
 | the **fleet account** (`aprs-fleet`) | `IoTFleetAdmins` | `AdministratorAccess` |
 | the **management account** | `IoTFleetOrgAdmins` | `IoTFleetOrgAdministrator` |
+
+**If the Groups tab is empty,** Identity Center has no groups in this region yet. Check the region selector matches Step 2.3, and that you created the groups under **IAM Identity Center**, not **IAM**. Otherwise go back and finish Steps 2.5 and 2.6 first.
 
 Assign to the **group**, not to your user. Step 5.4 then removes the fleet assignment in one step, and `workstation/setup-org.sh` warns if it finds `AdministratorAccess` assigned directly to a user. Your user gets both sets because Step 2.6 put it in both groups.
 
