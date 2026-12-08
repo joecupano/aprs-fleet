@@ -4,12 +4,12 @@
 # An existing env.sh is preserved; pass --force to regenerate it.
 #
 # (us-east-1 is the one region where create-bucket must not be
-# given a location constraint; step 4 handles that.)
+# given a location constraint; Step 3.5 handles that.)
 
 # WORKSTATION
 set -euo pipefail
 cd "$(dirname "$0")" || exit 1
-[ ! -e /etc/iot-fleet/station.env ] || { echo "ERROR: this is an AWS bootstrap step: run it on the administrator workstation (with your SSO login), not on the management station (docs/FIRST-TIME-SETUP.md, Part 2)" >&2; exit 1; }
+[ ! -e /etc/iot-fleet/station.env ] || { echo "ERROR: this is an AWS bootstrap step: run it on the administrator workstation (with your SSO login), not on the management station (docs/FIRST-TIME-SETUP.md, Part 3)" >&2; exit 1; }
 mkdir -p ./{iam,iot,releases,build}
 install -d -m 0700 ./ssh
 
@@ -25,7 +25,7 @@ export DATA_BUCKET=iot-fleet-data-${ACCOUNT_ID}
 export ART_BUCKET=iot-fleet-artifacts-${ACCOUNT_ID}
 export TES_ROLE=GreengrassV2TokenExchangeRole
 export TES_ALIAS=GreengrassV2TokenExchangeRoleAlias
-export DEVICE_POLICY=IoTFleetCoreDevicePolicy         # scoped per-device IoT policy (step 6)
+export DEVICE_POLICY=IoTFleetCoreDevicePolicy         # scoped per-device IoT policy (Step 3.7)
 ENV
 fi
 

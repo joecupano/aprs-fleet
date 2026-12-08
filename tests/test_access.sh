@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Step 9 (workstation/9_create_access-controls.sh): CloudTrail and access alerts in the
+# Step 3.10 (workstation/9_create_access-controls.sh): CloudTrail and access alerts in the
 # fleet member account, against the fake AWS CLI.
 source "$(dirname "$0")/lib.sh"
 S9="$REPO/workstation/9_create_access-controls.sh"

@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# 4.1 S3 buckets
+# Step 3.5: S3 buckets
 # DATA_BUCKET receives every service's uploads (<data prefix>/thing=<thing>/...). ART_BUCKET holds component artifacts.
 # Both are private (public access blocked), encrypted, versioned and HTTPS-only.
 # The artifact bucket also denies writes from the device (TES) role.

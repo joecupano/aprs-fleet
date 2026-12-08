@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# 4.6 Management-station role (one-time, by the AWS account administrator)
+# Step 3.9: Management-station role (one-time, by the AWS account administrator)
 #
 # The station's iot-fleet service account is the only identity that operates
 # the fleet; people never receive AWS credentials. This creates the role it
@@ -41,7 +41,7 @@ case "$mode" in
     fleetpy render-policy station-trust-ec2 --out build/policies/station-trust.json ;;
   rolesanywhere)
     ca="${2:?usage: $0 rolesanywhere <rolesanywhere-ca.pem>}"
-    [ -f "$ca" ] || die "$ca not found. Copy the management station's /etc/iot-fleet/rolesanywhere-ca.pem to this machine first (docs/FIRST-TIME-SETUP.md, step S6)"
+    [ -f "$ca" ] || die "$ca not found. Copy the management station's /etc/iot-fleet/rolesanywhere-ca.pem to this machine first (docs/FIRST-TIME-SETUP.md, Step 4.5)"
     openssl x509 -in "$ca" -noout -ext basicConstraints 2>/dev/null | grep -q 'CA:TRUE' || die "$ca is not a CA certificate"
     cert_data="$(sed '/-----/d' "$ca" | tr -d '\n')"
     anchor="$(aws rolesanywhere list-trust-anchors --query "trustAnchors[?name=='iot-fleet-station'].trustAnchorArn | [0]" --output text)"

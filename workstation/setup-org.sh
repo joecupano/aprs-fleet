@@ -4,10 +4,10 @@
 #
 #   workstation/setup-org.sh --alert-email <address> [--profile fleet-org] [--fleet-account <id>]
 #
-# Run on the administrator workstation after step 3 and before step 4, signed
+# Run on the administrator workstation after Step 3.3 and before Step 3.5, signed
 # in to BOTH profiles: fleet (the fleet member account; env.sh) and fleet-org
 # (the Organization's management account; workstation/2_configure_credentials.sh --org).
-# After Part 4 you may hold no fleet-account access: pass --fleet-account <id>
+# After Step 5.4 you may hold no fleet-account access: pass --fleet-account <id>
 # instead, and the fleet profile isn't used.
 # Every change below is made in the management account:
 #
@@ -30,9 +30,9 @@
 #     management account. Created in us-east-1, the Identity Center region and
 #     AWS_REGION.
 #
-# Needs, from the console first (docs/FIRST-TIME-SETUP.md, Step 2 prerequisites):
+# Needs, from the console first (docs/FIRST-TIME-SETUP.md, Part 2):
 # the fleet member account and the groups IoTFleetAdmins, IoTFleetOperators,
-# IoTFleetBreakGlass and IoTFleetApprovers. TEAM is deployed later (Part 4).
+# IoTFleetBreakGlass and IoTFleetApprovers. TEAM is deployed later (Step 5.1).
 # Safe to re-run: existing objects are kept and policies re-applied. A re-run
 # itself raises Identity Center and Organizations alerts.
 set -euo pipefail
@@ -113,7 +113,7 @@ missing=""
 for g in "$GROUP_ADMINS:$G_ADMINS" "$GROUP_OPS:$G_OPS" "$GROUP_BG:$G_BG" "$GROUP_APPROVERS:$G_APPROVERS"; do
   [ -n "${g#*:}" ] || missing+=" ${g%%:*}"
 done
-[ -z "$missing" ] || die "Identity Center group(s) missing:$missing. Create them in the IAM Identity Center console first (docs/FIRST-TIME-SETUP.md, Step 2 prerequisites)"
+[ -z "$missing" ] || die "Identity Center group(s) missing:$missing. Create them in the IAM Identity Center console first (docs/FIRST-TIME-SETUP.md, Part 2)"
 
 pset_arn() {   # pset_arn <name>: ARN of the permission set with that name, or nothing
   local a
@@ -166,7 +166,7 @@ ensure_set "$SET_RO" PT8H "IoT fleet: read-only views (IoT, Greengrass, fleet lo
 ensure_set "$SET_BG" PT1H "IoT fleet: emergency stop only (certificates, deployments, tunnels, station access)" \
   "$P/access-breakglass.json" "$G_BG"
 
-# Report how AdministratorAccess is assigned. On the fleet account Part 4
+# Report how AdministratorAccess is assigned. On the fleet account Step 5.4
 # replaces the standing assignment with TEAM. It must not be provisioned to the
 # management account: TEAM, as delegated administrator, can't manage a
 # permission set that is (the management account uses IoTFleetOrgAdministrator).
@@ -175,14 +175,14 @@ if [ -n "$admin" ]; then
   rows="$(sso sso-admin list-account-assignments --instance-arn "$INSTANCE" --account-id "$FLEET" \
            --permission-set-arn "$admin" --query 'AccountAssignments[].[PrincipalType,PrincipalId]' --output text)"
   if grep -q '^USER' <<<"$rows"; then
-    warn "AdministratorAccess on the fleet account is assigned directly to a user. Assign it to the group $GROUP_ADMINS instead, so Part 4 can remove it in one step"
+    warn "AdministratorAccess on the fleet account is assigned directly to a user. Assign it to the group $GROUP_ADMINS instead, so Step 5.4 can remove it in one step"
   fi
   if awk -v g="$G_ADMINS" '$1=="GROUP" && $2==g {f=1} END {exit !f}' <<<"$rows"; then
-    log "AdministratorAccess on the fleet account is assigned to $GROUP_ADMINS (a standing assignment; Part 4 replaces it with TEAM)"
+    log "AdministratorAccess on the fleet account is assigned to $GROUP_ADMINS (a standing assignment; Step 5.4 replaces it with TEAM)"
   fi
   if [ -n "$(sso sso-admin list-account-assignments --instance-arn "$INSTANCE" --account-id "$MGMT" \
                --permission-set-arn "$admin" --query 'AccountAssignments[].PrincipalId' --output text | grep -v '^None$')" ]; then
-    warn "AdministratorAccess is assigned on the management account. TEAM can't manage a permission set provisioned there: use a separate IoTFleetOrgAdministrator set for the management account and remove this assignment (docs/FIRST-TIME-SETUP.md, Step 2 prerequisites)"
+    warn "AdministratorAccess is assigned on the management account. TEAM can't manage a permission set provisioned there: use a separate IoTFleetOrgAdministrator set for the management account and remove this assignment (docs/FIRST-TIME-SETUP.md, Part 2)"
   fi
 fi
 
@@ -219,13 +219,13 @@ ACCOUNT_ID="$MGMT" ensure_trail "$TRAIL" "$TRAIL_BUCKET" "$P/org-trail-bucket.js
 # ---- alerts in the management account
 ACCOUNT_ID="$MGMT" ensure_alerts "$email" "$A" "$P" "us-east-1 $IDC $AWS_REGION" "${KINDS[@]}"
 
-# ---- TEAM status (deployed in Part 4)
+# ---- TEAM status (deployed in Step 5.1)
 delegated="$(org organizations list-delegated-administrators --service-principal sso.amazonaws.com \
   --query 'DelegatedAdministrators[].Id' --output text 2>/dev/null | grep -v '^None$' || true)"
 if [ -n "$delegated" ]; then
   log "IAM Identity Center delegated administrator (TEAM account): $delegated"
 else
-  log "no IAM Identity Center delegated administrator yet: TEAM is deployed in Part 4"
+  log "no IAM Identity Center delegated administrator yet: TEAM is deployed in Step 5.1"
 fi
 
-log "Done. Confirm the subscription emails, then continue with step 4 (fleet profile)."
+log "Done. Confirm the subscription emails, then continue with Step 3.5 (fleet profile)."

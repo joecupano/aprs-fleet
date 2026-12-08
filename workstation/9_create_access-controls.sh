@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# 4.7 Audit and access alerts in the fleet account (one-time, by the administrator)
+# Step 3.10: Audit and access alerts in the fleet account (one-time, by the administrator)
 #
 #   workstation/9_create_access-controls.sh --alert-email <address>
 #
@@ -51,4 +51,4 @@ require_member_account "$ACCOUNT_ID"
 ensure_trail "$TRAIL" "$TRAIL_BUCKET" "$P/trail-bucket.json"
 ensure_alerts "$email" "$A" "$P" "us-east-1 $AWS_REGION" "${KINDS[@]}"
 
-log "Done. Confirm the subscription emails. After the management station works (S7), deploy TEAM and remove the standing AdministratorAccess assignment (docs/FIRST-TIME-SETUP.md, Part 4)."
+log "Done. Confirm the subscription emails. After the management station works (Step 4.6), deploy TEAM and remove the standing AdministratorAccess assignment (docs/FIRST-TIME-SETUP.md, Part 5)."

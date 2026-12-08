@@ -78,17 +78,18 @@ flowchart LR
 
 | I want to… | Read |
 |---|---|
-| Set everything up for the first time: my workstation, the AWS accounts and the management station | [docs/FIRST-TIME-SETUP.md](docs/FIRST-TIME-SETUP.md) |
+| Set everything up for the first time, step by step (Step 1.1 to 5.4): my workstation, the AWS console, the AWS resources and the management station | [docs/FIRST-TIME-SETUP.md](docs/FIRST-TIME-SETUP.md) |
 | Get just the setup steps for the workstation, the management station and the device images, without the explanations | [docs/QUICK-START.md](docs/QUICK-START.md) |
-| Understand the security model: keys, certificates, AWS roles and who trusts whom | [docs/FIRST-TIME-SETUP.md, Security model](docs/FIRST-TIME-SETUP.md#security-model) |
+| Understand the security model: keys, certificates, AWS roles and who trusts whom | [docs/SECURITY-MODEL.md](docs/SECURITY-MODEL.md) |
 | See exactly how the project uses PKI: CAs, certificate profiles, trust anchors, enrollment binding, renewal and revocation (for readers who know PKI) | [docs/CREDENTIAL.md](docs/CREDENTIAL.md) |
 | Build the Pi and NUC images and add a new device to the fleet | [docs/DEVICE-SETUP.md](docs/DEVICE-SETUP.md) |
 | Look after running devices and the management station: shell access, host updates, device actions, certificates, retirement, administrators, updates, backup | [docs/DEVICE-MANAGEMENT.md](docs/DEVICE-MANAGEMENT.md) |
-| Release a service's software with Greengrass, add a service, change settings, roll back |
-| Write a new service: the device baseline contract, building artifacts, naming, using USB, Bluetooth and WiFi without root | [docs/SERVICE-AUTHORING.md](docs/SERVICE-AUTHORING.md) | [docs/APP-MANAGEMENT.md](docs/APP-MANAGEMENT.md) |
+| Release a service's software with Greengrass, add a service, change settings, roll back | [docs/APP-MANAGEMENT.md](docs/APP-MANAGEMENT.md) |
+| Write a new service: the device baseline contract, building artifacts, naming, using USB, Bluetooth and WiFi without root | [docs/SERVICE-AUTHORING.md](docs/SERVICE-AUTHORING.md) |
 | Change the code and test it | [docs/TESTING.md](docs/TESTING.md) |
 | Wipe a lab installation (AWS, workstation, management station, devices) to start again from scratch | [docs/LAB-SETUP.md](docs/LAB-SETUP.md) |
 | Look up the AWS documentation behind each service the project uses | [docs/AWS-REFERENCES.md](docs/AWS-REFERENCES.md) |
+| Fix an error during setup | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
 
 New to the project? Start with [docs/FIRST-TIME-SETUP.md](docs/FIRST-TIME-SETUP.md) and follow it in order. It ends by pointing you to device setup and your first release.
 

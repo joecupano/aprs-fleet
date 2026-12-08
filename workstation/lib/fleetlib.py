@@ -504,7 +504,7 @@ def env_req(key, rx):
 
 def ring_arns(iot):
     """Every ring: <Service>-Canary / <Service>-Prod. The station role cannot create
-    thing groups (workstation step 7 does), so the suffix wildcards add no reach."""
+    thing groups (workstation Step 3.8 does), so the suffix wildcards add no reach."""
     return [f"{iot}:thinggroup/*-Canary", f"{iot}:thinggroup/*-Prod"]
 
 
@@ -729,7 +729,7 @@ def art_bucket_policy():
 
 
 # --------------------------------------------------------------------------- people (Identity Center)
-# Step 9 attaches these as inline policies of two permission sets. After the
+# Step 3.4 attaches these as inline policies of two permission sets. After the
 # setup, nobody keeps AdministratorAccess: operators look (read-only) and a
 # small break-glass group can only STOP things while the station is down.
 # Neither can deploy, issue certificates, open tunnels or touch IAM.
@@ -797,7 +797,7 @@ def access_breakglass_policy():
     rings = ring_arns(iot)
     return {"Version": "2012-10-17", "Statement": [
         # UpdateCertificate can't be limited to INACTIVE/REVOKED by IAM; it can also
-        # reactivate an INACTIVE certificate. Every use alerts (step 9).
+        # reactivate an INACTIVE certificate. Every use alerts (Step 3.4).
         {"Sid": "DeactivateOrRevokeCertificates", "Effect": "Allow",
          "Action": ["iot:UpdateCertificate", "iot:DescribeCertificate", "iot:ListPrincipalThings"],
          "Resource": f"{iot}:cert/*"},

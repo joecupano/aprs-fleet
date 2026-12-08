@@ -191,7 +191,7 @@ bssid=aa:bb:cc:dd:ee:ff freq=2437 signal=-61.00 ssid=Example Net
 - **Local data** goes under `/var/lib/iot-services/<service>/`. Keep it bounded: delete what has been uploaded, and cap what hasn't, because a device can be offline for days and the disk is shared.
 - **Uploads:** declare a dependency on `aws.greengrass.TokenExchangeService` and use the AWS SDK's default credentials. The device role allows writing only to `s3://<data bucket>/<DATA_PREFIX>/thing=<thing>/`, where `<thing>` is the device's own thing name (read it from the `AWS_IOT_THING_NAME` environment variable Greengrass sets). Use a layout like the APRS Uploader's, `<prefix>/thing=<thing>/dt=<YYYY-MM-DD>/…`.
 - **Freshness:** if the service has a `DATA_PREFIX`, `iotctl release verify-canary` (for this service and for Base releases) and `iotctl rotate verify` require a new object under the device's prefix after the change. A service that uploads rarely should upload a small heartbeat on start.
-- A new `DATA_PREFIX` needs the device and station policies re-rendered: re-run steps 5 and 8 from the workstation ([APP-MANAGEMENT.md, Adding a service](APP-MANAGEMENT.md#adding-a-service)).
+- A new `DATA_PREFIX` needs the device and station policies re-rendered: re-run Steps 3.6 and 3.9 ([FIRST-TIME-SETUP.md](FIRST-TIME-SETUP.md#part-3-aws-resources-scripts)) from the workstation ([APP-MANAGEMENT.md, Adding a service](APP-MANAGEMENT.md#adding-a-service)).
 
 ## Before the first release
 

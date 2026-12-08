@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# 4.4 Scoped IoT policy for core devices ($DEVICE_POLICY)
+# Step 3.7: Scoped IoT policy for core devices ($DEVICE_POLICY)
 # Attached to each Pi's own certificate. Every grant is bound to the thing the
 # certificate is (exclusively) attached to, via ${iot:Connection.Thing.ThingName}:
 #   - connect only as client <thing> / <thing>#N, and only if attached

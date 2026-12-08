@@ -9,7 +9,7 @@ You build one image per platform (`rpi`, `nuc`) per management station, and agai
 ## What you need
 
 - **Devices:** a Raspberry Pi 4 or 5, or an Intel N100 NUC, each with wired Ethernet, at least 1 GB RAM and at least 32 GB of storage (SD card for the Pi, internal SSD or eMMC for the NUC). All run Ubuntu 24.04 LTS Server, 64-bit. No keyboard, screen or SSH access is needed once the image is on them. Plus whatever the services need (for APRS: an RTL-SDR dongle and a 2 m antenna).
-- **On the workstation:** a checkout of this repository at the **same commit the management station runs**, SSH access to the management station, `sudo`, and the image tools (`sudo apt install -y xz-utils qemu-utils qemu-user-static binfmt-support cloud-guest-utils e2fsprogs gpg ubuntu-keyring ubuntu-cloudimage-keyring`). For Pis, Raspberry Pi Imager and an SD-card reader; for NUCs, a USB stick for the token (and one to flash the disk from, see step 3). See [Install the software](FIRST-TIME-SETUP.md#install-the-software).
+- **On the workstation:** a clone of this repository at the **same commit the management station runs**, SSH access to the management station, `sudo`, and the image tools (`sudo apt install -y xz-utils qemu-utils qemu-user-static binfmt-support cloud-guest-utils e2fsprogs gpg ubuntu-keyring ubuntu-cloudimage-keyring`). For Pis, Raspberry Pi Imager and an SD-card reader; for NUCs, a USB stick for the token (and one to flash the disk from, see step 3). See [Step 1.3](FIRST-TIME-SETUP.md#step-13-install-the-image-building-tools).
 - **On the management station:** an account in the `iot-management` group, for tokens and approval (steps 4, 6 and 7).
 
 ## Steps at a glance
@@ -35,7 +35,7 @@ The image is the same for every device of a platform and holds nothing secret: n
 5. An administrator checks the request on the management station and approves it into its rings. Only then does AWS IoT issue the device's certificate from its CSR.
 6. The device collects its certificate, starts Greengrass, receives its rings' deployments, and from then on is managed only through AWS: Greengrass deployments (services and host updates), AWS IoT Jobs (reboots, checks, certificate rotation) and, for interactive shells, secure tunnels opened from the management station.
 
-See [Who proves what, and how](FIRST-TIME-SETUP.md#who-proves-what-and-how) for how the keys and certificates fit together.
+See [Who proves what, and how](SECURITY-MODEL.md#who-proves-what-and-how) for how the keys and certificates fit together.
 
 ---
 
@@ -43,7 +43,7 @@ See [Who proves what, and how](FIRST-TIME-SETUP.md#who-proves-what-and-how) for 
 
 ### 1. Pin the inputs and create the bundles (workstation)
 
-In the workstation's checkout. Pinning is done once per version and committed, so every image built from that commit uses exactly those inputs:
+In the workstation's clone. Pinning is done once per version and committed, so every image built from that commit uses exactly those inputs:
 
 ```bash
 # Ubuntu 24.04 base images (URL and sha256 from the release's SHA256SUMS)
@@ -61,10 +61,10 @@ workstation/image.sh bundle --platform nuc --station <you>@<management-station> 
 ```
 
 - **`pin-base`** downloads the release's `SHA256SUMS` and its signature `SHA256SUMS.gpg`, verifies the signature with Ubuntu's own keyring (`ubuntu-archive-keyring` for cdimage.ubuntu.com, `ubuntu-cloudimage-keyring` for cloud-images.ubuntu.com), checks that the signed list holds the sha256 you gave, then downloads the image and checks it. It writes `workstation/image/base-images.lock`. The Pi image (`preinstalled-server-arm64+raspi`) boots both Pi 4 and Pi 5. The NUC image is Ubuntu's amd64 server cloud image; the baseline adds the generic kernel, firmware and microcode for real hardware.
-- **`pin-greengrass`** downloads the nucleus lite `.deb` for one architecture, checks it against the release page's SHA-256 and its `Architecture` field, checks Amazon Root CA 1, and writes `workstation/image/greengrass/artifacts.lock` (pinning one architecture keeps the other's pin). The downloads are cached under `build/` and not committed; on another checkout they are downloaded again and checked against the locks.
+- **`pin-greengrass`** downloads the nucleus lite `.deb` for one architecture, checks it against the release page's SHA-256 and its `Architecture` field, checks Amazon Root CA 1, and writes `workstation/image/greengrass/artifacts.lock` (pinning one architecture keeps the other's pin). The downloads are cached under `build/` and not committed; on another clone they are downloaded again and checked against the locks.
 - **`hostupdate-artifact`** packs the same pinned `.deb` per architecture into `nucleus-aarch64.zip` and `nucleus-x86_64.zip` in the HostUpdate component, so enrolled devices get that nucleus lite through a Base release. Re-run it, and bump the component's version, whenever you pin a new Greengrass version.
-- **`bundle`** copies the management station's public files from `/etc/iot-fleet/public/` with `scp`, checks them, and packs the platform's bundle: this checkout's `host-prep.sh` (the device baseline), the station's `station.conf`, CA certificate and SSH public key, and that architecture's pinned Greengrass files. It contains **no secrets**.
-- **Same baseline as the station.** The management station also publishes the SHA-256 of its `host-prep.sh`. `bundle` refuses to continue if this checkout's copy differs, because new devices would then start on a different baseline from the one the Base release's HostUpdate component maintains. Check out the commit the station runs, or update the station first. `--allow-baseline-mismatch` overrides the check; such devices converge on the Base release's baseline once enrolled.
+- **`bundle`** copies the management station's public files from `/etc/iot-fleet/public/` with `scp`, checks them, and packs the platform's bundle: this clone's `host-prep.sh` (the device baseline), the station's `station.conf`, CA certificate and SSH public key, and that architecture's pinned Greengrass files. It contains **no secrets**.
+- **Same baseline as the station.** The management station also publishes the SHA-256 of its `host-prep.sh`. `bundle` refuses to continue if this clone's copy differs, because new devices would then start on a different baseline from the one the Base release's HostUpdate component maintains. Check out the commit the station runs, or update the station first. `--allow-baseline-mismatch` overrides the check; such devices converge on the Base release's baseline once enrolled.
 - **No SSH access to the station from here?** Copy the four files in `/etc/iot-fleet/public/` some other way and use `bundle --platform <p> --from <dir>`.
 
 ### 2. Build the image (workstation)
@@ -210,7 +210,7 @@ From its first boot, a device talks only to the management station, and only ove
 
 | Symptom | Check |
 |---|---|
-| `bundle` says `host-prep.sh` differs from the management station's | The workstation checkout and the station run different commits. `git log -1` on both; check out the station's commit, or update the station first ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#update-the-management-stations-code)) |
+| `bundle` says `host-prep.sh` differs from the management station's | The workstation clone and the station run different commits. `git log -1` on both; check out the station's commit, or update the station first ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#update-the-management-stations-code)) |
 | `pin-base` says the signature does not verify | The URL points at a mirror or a release whose `SHA256SUMS.gpg` isn't signed by the expected key, or the keyring package is missing (`sudo apt install ubuntu-keyring ubuntu-cloudimage-keyring`). Use the cdimage.ubuntu.com (Pi) or cloud-images.ubuntu.com (NUC) release directory |
 | `workstation/image/build-image.sh` says arm64 binfmt is not registered | `sudo apt install qemu-user-static binfmt-support`, then check `ls /proc/sys/fs/binfmt_misc/qemu-aarch64` |
 | `bundle` says a station file is missing | The station was installed before it published `/etc/iot-fleet/public/`. Re-run `sudo mgt-station/install.sh --env station.env` on it |

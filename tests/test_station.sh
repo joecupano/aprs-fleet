@@ -127,7 +127,7 @@ test_reinstall_keeps_ca_keys_and_tokens() {
 test_rolesanywhere_uses_certificate_not_keys() {
   station_env
   sed 's/^CRED_MODE=ec2/CRED_MODE=rolesanywhere/' "$SENV" > "$T/ra.env"
-  # First run: the RA_* ARNs come from bootstrap step 8, which needs the CA created here,
+  # First run: the RA_* ARNs come from Step 3.9, which needs the CA created here,
   # so the install must succeed without them, create the CA, and leave AWS unconfigured.
   run_ok "$REPO/mgt-station/install.sh" --env "$T/ra.env"
   assert_contains "$OUT" "Roles Anywhere ARNs (RA_*) not set yet"

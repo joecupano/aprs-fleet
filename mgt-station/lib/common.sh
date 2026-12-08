@@ -65,7 +65,7 @@ load_env() {
 # credentials. Refuse there with a clear message, then load env.sh.
 bootstrap_env() {
   if [ -e /etc/iot-fleet/station.env ] && [ -z "${FLEET_ENV_FILE:-}" ]; then
-    die "this is an AWS bootstrap step: run it on the administrator workstation (with your SSO login, in its checkout), not on the management station (docs/FIRST-TIME-SETUP.md, Part 2)"
+    die "this is an AWS bootstrap step: run it on the administrator workstation (with your SSO login, in its clone), not on the management station (docs/FIRST-TIME-SETUP.md, Part 3)"
   fi
   FLEET_ENV_FILE="${FLEET_ENV_FILE:-$FLEET_ROOT/env.sh}"
   [ -f "$FLEET_ENV_FILE" ] || die "$FLEET_ENV_FILE not found: run workstation/3_create_folder-n-environment.sh first"
@@ -79,9 +79,9 @@ bootstrap_env() {
 require_member_account() {
   local mgmt
   mgmt="$(aws organizations describe-organization --query Organization.MasterAccountId --output text 2>/dev/null)" \
-    || die "account $1 is not in an AWS Organization. The fleet needs its own member account (docs/FIRST-TIME-SETUP.md, Step 2 prerequisites)"
+    || die "account $1 is not in an AWS Organization. The fleet needs its own member account (docs/FIRST-TIME-SETUP.md, Part 2)"
   [ "$mgmt" != "$1" ] \
-    || die "account $1 is the Organization's management account. Sign the fleet profile into the fleet member account instead (docs/FIRST-TIME-SETUP.md, Step 2 prerequisites)"
+    || die "account $1 is the Organization's management account. Sign the fleet profile into the fleet member account instead (docs/FIRST-TIME-SETUP.md, Part 2)"
 }
 
 require_vars() {

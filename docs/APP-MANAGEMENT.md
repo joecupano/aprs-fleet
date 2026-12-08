@@ -173,7 +173,7 @@ APRS (`mgt-station/services/aprs/`):
 3. **Install the update on the station:** commit, then re-run `mgt-station/install.sh` on the management station ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#update-the-management-stations-code)).
 4. **Update AWS:** from the workstation, with temporary `AdministratorAccess` through TEAM:
    - re-run `workstation/7_create_iot-deployment-groups.sh` to create the new rings;
-   - if the service has a `DATA_PREFIX`, also re-run steps 5 and 8, so devices may upload under it and the station may read it.
+   - if the service has a `DATA_PREFIX`, also re-run Steps 3.6 and 3.9 of [FIRST-TIME-SETUP.md](FIRST-TIME-SETUP.md#part-3-aws-resources-scripts), so devices may upload under it and the station may read it.
 5. **Release it:** `iotctl release prepare <service> r1 …`, `publish-release`, then deploy to `<SERVICE>-Canary`.
 6. **Give it devices:** enroll new devices with `--service <SERVICE>-Canary`, or move an existing device with `iotctl rings add <thing> <SERVICE>-Canary --switch-service` (it then stops running its old service). Keep at least one canary of the new service on each architecture you run: from the moment a device of the new service is in `Base-Prod`, Base releases need a canary of that service too.
 

@@ -202,7 +202,7 @@ sudo gpasswd -d alice iot-management           # remove: takes effect immediatel
 
 Removing someone is one step. Nothing on the devices changes, because people never hold device keys, and `iotctl` uses the station's own AWS role, not theirs.
 
-**AWS console access** is separate, and managed in IAM Identity Center by group membership: `IoTFleetOperators` (read-only) and `IoTFleetBreakGlass` (emergency stop only). Nobody keeps `AdministratorAccess` on the fleet account after the setup: members of `IoTFleetAdmins` request it through TEAM, and a member of `IoTFleetApprovers` approves ([FIRST-TIME-SETUP.md, Part 4](FIRST-TIME-SETUP.md#part-4-lock-down-administrator-access)). Even then, the fleet's service control policy keeps deployments, device certificates and tunnels to the management station. Every group-membership change sends an alert email.
+**AWS console access** is separate, and managed in IAM Identity Center by group membership: `IoTFleetOperators` (read-only) and `IoTFleetBreakGlass` (emergency stop only). Nobody keeps `AdministratorAccess` on the fleet account after the setup: members of `IoTFleetAdmins` request it through TEAM, and a member of `IoTFleetApprovers` approves ([FIRST-TIME-SETUP.md, Part 5](FIRST-TIME-SETUP.md#part-5-lock-down-administrator-access)). Even then, the fleet's service control policy keeps deployments, device certificates and tunnels to the management station. Every group-membership change sends an alert email.
 
 ### Audit
 
@@ -214,7 +214,7 @@ Every `iotctl` command is written to `/var/log/iot-fleet/audit.log` and to syslo
 
 ### Update the management station's code
 
-The management station runs a read-only copy of this repository from `/opt/iot-fleet`. To update it, pull the new code into the management station's checkout and re-run the installer:
+The management station runs a read-only copy of this repository from `/opt/iot-fleet`. To update it, pull the new code into the management station's clone and re-run the installer:
 
 ```bash
 cd ~/aprs-fleet && git pull
@@ -223,9 +223,9 @@ sudo mgt-station/install.sh --env station.env
 
 Re-running `install.sh` is safe: it copies the code, re-renders the configuration from `station.env`, and keeps the CAs, keys, tokens, endpoints and state. Test changes on the workstation first ([TESTING.md](TESTING.md)).
 
-If the update changes `edge/host-prep.sh`, roll it out as a Base release ([Host updates](#host-updates)) and build new images from the same commit: the workstation's `workstation/image.sh bundle` refuses a checkout whose `host-prep.sh` differs from the station's ([DEVICE-SETUP.md](DEVICE-SETUP.md#1-pin-the-inputs-and-create-the-bundles-workstation)).
+If the update changes `edge/host-prep.sh`, roll it out as a Base release ([Host updates](#host-updates)) and build new images from the same commit: the workstation's `workstation/image.sh bundle` refuses a clone whose `host-prep.sh` differs from the station's ([DEVICE-SETUP.md](DEVICE-SETUP.md#1-pin-the-inputs-and-create-the-bundles-workstation)).
 
-The checkout's `station.env` is the master copy. `install.sh` copies it over `/etc/iot-fleet/station.env` on every run, so edit the checkout's copy, never the one in `/etc`.
+The clone's `station.env` is the master copy. `install.sh` copies it over `/etc/iot-fleet/station.env` on every run, so edit the clone's copy, never the one in `/etc`.
 
 ### Management station key or CA change
 
@@ -271,7 +271,7 @@ journalctl -u iot-fleet-renew-certs.service    # the timer's output
 
 **If a certificate has already expired,** run `iotctl station renew-certs`. An expired Roles Anywhere certificate can still be renewed: the new pair is signed locally by the station's own CA, so no working AWS credentials are needed. AWS must be reachable, though, because the new pair is tested against it before the station switches to it.
 
-**Replacing the Roles Anywhere CA** (not needed within its 10 years) changes what AWS trusts, so it needs step 8 again from the workstation ([FIRST-TIME-SETUP.md, S6](FIRST-TIME-SETUP.md#s6-roles-anywhere-handoff-workstation-then-management-station-rolesanywhere-only)), with administrator access requested through TEAM ([When you need administrator access again](FIRST-TIME-SETUP.md#when-you-need-administrator-access-again)). There is no automated procedure for it.
+**Replacing the Roles Anywhere CA** (not needed within its 10 years) changes what AWS trusts, so it needs Step 3.9 again from the workstation ([FIRST-TIME-SETUP.md, Step 4.5](FIRST-TIME-SETUP.md#step-45-roles-anywhere-handoff-on-premises-vm-only)), with administrator access requested through TEAM ([When you need administrator access again](FIRST-TIME-SETUP.md#when-you-need-administrator-access-again)). There is no automated procedure for it.
 
 ### Backup and recovery
 

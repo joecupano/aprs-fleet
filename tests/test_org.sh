@@ -72,7 +72,7 @@ test_first_run_sets_access_scp_trail_and_alerts() {
   assert_contains "$OUT" "management account $MGMT, fleet account 111122223333"
   assert_contains "$OUT" "AdministratorAccess on the fleet account is assigned to IoTFleetAdmins"
   assert_not_contains "$OUT" "assigned on the management account"
-  assert_contains "$OUT" "TEAM is deployed in Part 4"
+  assert_contains "$OUT" "TEAM is deployed in Step 5.1"
   # every call goes to the management account profile
   ! grep -v -- '--profile fleet-org' "$FAKE_AWS_LOG" | grep -q . || fail "a call without --profile fleet-org"
   # permission sets: assigned to their groups on the FLEET account, never to users or AdministratorAccess

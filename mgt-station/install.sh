@@ -49,11 +49,11 @@ while [ $# -gt 0 ]; do
 done
 [ "$SKIP_SYSTEM" = 1 ] || [ "$(id -u)" = 0 ] || die "run as root"
 [ -n "$envfile" ] || die "usage: mgt-station/install.sh --env station.env"
-[ -f "$envfile" ] || die "$envfile not found. Create it first: cp mgt-station/station.env.example station.env, then edit it (docs/FIRST-TIME-SETUP.md, step S4)"
+[ -f "$envfile" ] || die "$envfile not found. Create it first: cp mgt-station/station.env.example station.env, then edit it (docs/FIRST-TIME-SETUP.md, Step 4.3)"
 slib check-env "$envfile" --allow-missing-ra >/dev/null
 kv() { sed -n "s/^\(export \)\{0,1\}$1=\(.*\)$/\2/p" "$envfile" | tail -1 | tr -d '"'"'"; }
 MODE="$(kv CRED_MODE)"; HOST="$(kv STATION_HOST)"; EDGE_IP="$(kv STATION_EDGE_IP)"
-# Roles Anywhere: the RA_* ARNs come from bootstrap step 8, which needs the CA this script
+# Roles Anywhere: the RA_* ARNs come from Step 3.9, which needs the CA this script
 # creates. So the first run may lack them: install everything else, and finish on re-run.
 RA_PENDING=0
 if [ "$MODE" = rolesanywhere ]; then
@@ -173,8 +173,8 @@ if [ "$MODE" = rolesanywhere ]; then
     log "created Roles Anywhere CA"
   fi
   chmod 0600 "$PRIV/rolesanywhere-ca.key"; chmod 0644 "$ROOT$ETC/rolesanywhere-ca.pem"; own root:root "$PRIV/rolesanywhere-ca.key"
-  log "Roles Anywhere CA for the trust anchor: $ETC/rolesanywhere-ca.pem (give it to the AWS admin for step 8)"
-  log "Roles Anywhere CA fingerprint: $(openssl x509 -in "$ROOT$ETC/rolesanywhere-ca.pem" -noout -fingerprint -sha256 | sed 's/.*=//') (step 8 must report the same)"
+  log "Roles Anywhere CA for the trust anchor: $ETC/rolesanywhere-ca.pem (give it to the AWS admin for Step 4.5)"
+  log "Roles Anywhere CA fingerprint: $(openssl x509 -in "$ROOT$ETC/rolesanywhere-ca.pem" -noout -fingerprint -sha256 | sed 's/.*=//') (Step 4.5 must report the same)"
 fi
 own -R "$SVC:$SVC" "$ROOT$STATE"
 
@@ -206,7 +206,7 @@ render enrolld-unit  "$ROOT/etc/systemd/system/iot-enrolld.service" 0644
 render renew-unit    "$ROOT/etc/systemd/system/iot-fleet-renew-certs.service" 0644
 render renew-timer   "$ROOT/etc/systemd/system/iot-fleet-renew-certs.timer" 0644
 if [ "$RA_PENDING" = 1 ]; then
-  warn "Roles Anywhere ARNs (RA_*) not set yet: AWS access is not configured. This is expected on the first run. Next (docs/FIRST-TIME-SETUP.md, step S6): on the workstation, copy /etc/iot-fleet/rolesanywhere-ca.pem and run workstation/8_create_station-role.sh rolesanywhere ca.pem; add the printed RA_* lines to station.env here; run install.sh again."
+  warn "Roles Anywhere ARNs (RA_*) not set yet: AWS access is not configured. This is expected on the first run. Next (docs/FIRST-TIME-SETUP.md, Step 4.5): on the workstation, copy /etc/iot-fleet/rolesanywhere-ca.pem and run workstation/8_create_station-role.sh rolesanywhere ca.pem; add the printed RA_* lines to station.env here; run install.sh again."
 else
   slib check-env "$envfile" >/dev/null   # full validation, RA_* now required
   render aws-config  "$ROOT$STATE/.aws/config" 0600

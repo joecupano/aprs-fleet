@@ -2,13 +2,13 @@
 
 Documentation for every AWS service and API this project uses, grouped by where it appears. Identity, credential and certificate management comes first because it carries the most risk. Verify links against current AWS documentation, since AWS reorganizes pages occasionally.
 
-"Step N" means step N of the AWS setup in [FIRST-TIME-SETUP.md](FIRST-TIME-SETUP.md#part-2-aws-services-setup), which is the script `N_…sh`.
+Steps are named as in [FIRST-TIME-SETUP.md](FIRST-TIME-SETUP.md#part-3-aws-resources-scripts): "Step 3.6" is the guide step that runs `workstation/5_create-token-exchange-role-n-alias.sh`. The table in Part 3 of the guide maps each script to its step.
 
 ## 1. Identity, credentials and certificates
 
 ### 1.1 Administrator access: IAM Identity Center (SSO)
 
-Used by bootstrap steps 1 and 2 (`aws configure sso`, `aws sso login`). The administrator uses short-lived credentials, and no long-lived access keys exist. After the setup, standing administrator access is replaced by TEAM (section 1.1a).
+Used by Steps 3.1 and 3.2 (`aws configure sso`, `aws sso login`). The administrator uses short-lived credentials, and no long-lived access keys exist. After the setup, standing administrator access is replaced by TEAM (section 1.1a).
 
 - [What is IAM Identity Center](https://docs.aws.amazon.com/singlesignon/latest/userguide/what-is.html)
 - [Getting started with IAM Identity Center (enable it)](https://docs.aws.amazon.com/singlesignon/latest/userguide/get-set-up-for-idc.html)
@@ -25,7 +25,7 @@ Used by bootstrap steps 1 and 2 (`aws configure sso`, `aws sso login`). The admi
 - [IAM security best practices (temporary credentials over long-term keys)](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html)
 - [`aws sts get-caller-identity`](https://docs.aws.amazon.com/cli/latest/reference/sts/get-caller-identity.html)
 
-### 1.1a Accounts, people and guardrails (step 2 prerequisites, `workstation/setup-org.sh`, step 9, Part 4)
+### 1.1a Accounts, people and guardrails (Part 2, Step 3.4 `workstation/setup-org.sh`, Step 3.10, Part 5)
 
 Used to put the fleet in its own member account, guard it with a service control policy, replace standing administrator access with read-only and break-glass permission sets and approved TEAM requests, and alert on Identity Center and Organization changes, elevated sessions and root activity.
 
@@ -57,7 +57,7 @@ Used to put the fleet in its own member account, guard it with a service control
 
 ### 1.2 Management station credentials: EC2 instance profile
 
-Used by step 8 with `ec2` and `CRED_MODE=ec2`. The management station receives `IoTFleetStationRole` through the instance profile, and no access keys are created.
+Used by Step 3.9 with `ec2` and `CRED_MODE=ec2`. The management station receives `IoTFleetStationRole` through the instance profile, and no access keys are created.
 
 - [IAM roles for Amazon EC2](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/iam-roles-for-amazon-ec2.html)
 - [Using instance profiles](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_switch-role-ec2_instance-profiles.html)
@@ -72,7 +72,7 @@ Used by step 8 with `ec2` and `CRED_MODE=ec2`. The management station receives `
 
 ### 1.3 Management station credentials: IAM Roles Anywhere (on-premises)
 
-Used by step 8 with `rolesanywhere <ca.pem>` and `CRED_MODE=rolesanywhere`. The management station's private CA signs a certificate that the management station exchanges for temporary role credentials. The CA certificate is the only item handed to the administrator, and it contains no secrets.
+Used by Step 3.9 (run in Step 4.5) with `rolesanywhere <ca.pem>` and `CRED_MODE=rolesanywhere`. The management station's private CA signs a certificate that the management station exchanges for temporary role credentials. The CA certificate is the only item handed to the administrator, and it contains no secrets.
 
 - [What is IAM Roles Anywhere](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/introduction.html)
 - [Getting started: trust anchor, profile, role](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/getting-started.html)
@@ -112,7 +112,7 @@ Used by enrollment (`create-certificate-from-csr`), rotation and retirement. Eac
 
 ### 1.5 Device authorization: IoT policies and thing policy variables
 
-Used by step 6 (`IoTFleetCoreDevicePolicy`). The policy is bound to each device's own thing, so a device can act only as itself.
+Used by Step 3.7 (`IoTFleetCoreDevicePolicy`). The policy is bound to each device's own thing, so a device can act only as itself.
 
 - [AWS IoT Core policies](https://docs.aws.amazon.com/iot/latest/developerguide/iot-policies.html)
 - [AWS IoT Core policy variables (`iot:Connection.Thing.ThingName` and others)](https://docs.aws.amazon.com/iot/latest/developerguide/iot-policy-variables.html)
@@ -132,7 +132,7 @@ Used by step 6 (`IoTFleetCoreDevicePolicy`). The policy is bound to each device'
 
 ### 1.6 Device access to AWS services: token exchange role and role alias
 
-Used by step 5. A device presents its X.509 certificate to the IoT credentials provider and receives short-lived credentials. This is how it uploads to S3 under its own prefix.
+Used by Step 3.6. A device presents its X.509 certificate to the IoT credentials provider and receives short-lived credentials. This is how it uploads to S3 under its own prefix.
 
 - [Authorizing direct calls to AWS services using the IoT credentials provider](https://docs.aws.amazon.com/iot/latest/developerguide/authorizing-direct-aws.html)
 - [Role alias (`CreateRoleAlias`)](https://docs.aws.amazon.com/iot/latest/developerguide/authorizing-direct-aws.html#create-role-alias)
@@ -160,7 +160,7 @@ Used by enrollment and `iotctl tunnel`. Tunnels replace inbound SSH on the devic
 - [Provisioning devices that have device certificates (background on the options)](https://docs.aws.amazon.com/iot/latest/developerguide/provision-wo-cert.html)
 - [Device provisioning overview](https://docs.aws.amazon.com/iot/latest/developerguide/iot-provision.html)
 
-## 2. AWS IoT Core: things and groups (steps 6 and 7, enrollment)
+## 2. AWS IoT Core: things and groups (Steps 3.7 and 3.8, enrollment)
 
 - [Managing things with the registry](https://docs.aws.amazon.com/iot/latest/developerguide/thing-registry.html)
 - [Thing groups](https://docs.aws.amazon.com/iot/latest/developerguide/thing-groups.html)
@@ -183,7 +183,7 @@ Used by enrollment and `iotctl tunnel`. Tunnels replace inbound SSH on the devic
 - [Job rollout, abort and timeout configuration](https://docs.aws.amazon.com/iot/latest/developerguide/jobs-configurations-details.html)
 - [`aws iot create-job`](https://docs.aws.amazon.com/cli/latest/reference/iot/create-job.html), [`describe-job-execution`](https://docs.aws.amazon.com/cli/latest/reference/iot/describe-job-execution.html), [`cancel-job-execution`](https://docs.aws.amazon.com/cli/latest/reference/iot/cancel-job-execution.html)
 
-## 3. AWS IoT Greengrass (steps 5 and 7, releases, host updates)
+## 3. AWS IoT Greengrass (Steps 3.6 and 3.8, releases, host updates)
 
 - [What is AWS IoT Greengrass](https://docs.aws.amazon.com/greengrass/v2/developerguide/what-is-iot-greengrass.html)
 - [Greengrass nucleus lite](https://docs.aws.amazon.com/greengrass/v2/developerguide/greengrass-nucleus-lite-component.html)
@@ -205,7 +205,7 @@ Used by enrollment and `iotctl tunnel`. Tunnels replace inbound SSH on the devic
 
 - [Ubuntu snapshot service](https://snapshot.ubuntu.com/) (not AWS, and used only by the workstation: `workstation/hostupdate.sh` builds change sets from a snapshot; devices never contact it; see [Ubuntu's announcement](https://ubuntu.com/blog/ubuntu-snapshots-on-azure-ensuring-predictability-and-consistency-in-cloud-deployments))
 
-## 4. Amazon S3 (steps 4 and 5, release artifacts, data uploads)
+## 4. Amazon S3 (Steps 3.5 and 3.6, release artifacts, data uploads)
 
 The buckets block public access, use encryption, versioning and HTTPS-only policies, and deny device writes to the artifact bucket.
 

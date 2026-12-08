@@ -1,6 +1,6 @@
 # Credentials and PKI
 
-This document describes how the fleet uses PKI: which CAs exist, what they sign, who trusts what, and how each credential is issued, renewed, rotated and revoked. It assumes you know PKI fundamentals: key pairs, X.509, CSRs, chains, EKUs and revocation. For a plain-language introduction, see [Security model](FIRST-TIME-SETUP.md#security-model).
+This document describes how the fleet uses PKI: which CAs exist, what they sign, who trusts what, and how each credential is issued, renewed, rotated and revoked. It assumes you know PKI fundamentals: key pairs, X.509, CSRs, chains, EKUs and revocation. For a plain-language introduction, see [SECURITY-MODEL.md](SECURITY-MODEL.md).
 
 ## Overview
 
@@ -45,7 +45,7 @@ flowchart LR
 |---|---|---|---|
 | Station CA certificate | each device, `/etc/iot-fleet/station-ca.pem` | built into the image from the station's `/etc/iot-fleet/public/` ([DEVICE-SETUP.md](DEVICE-SETUP.md#build-the-image)) | `workstation/image.sh bundle` checks it is a single PEM certificate. Image builders should compare the fingerprint `bundle` prints with the station's |
 | Amazon Root CA 1 | each device, Greengrass `rootCaPath` | downloaded when Greengrass is pinned | SHA-256 fingerprint hard-coded in `workstation/image.sh`, file hash recorded in `artifacts.lock`, re-checked by `host-prep.sh check` |
-| Roles Anywhere CA certificate | AWS, trust anchor `iot-fleet-station` | `workstation/8_create_station-role.sh rolesanywhere ca.pem` | the script checks it is a CA certificate. `install.sh` and step 8 both print its SHA-256 fingerprint so you can compare them |
+| Roles Anywhere CA certificate | AWS, trust anchor `iot-fleet-station` | `workstation/8_create_station-role.sh rolesanywhere ca.pem` | the script checks it is a CA certificate. `install.sh` and Step 3.9 (or Step 4.5) both print its SHA-256 fingerprint so you can compare them |
 | Station SSH public key | each device, `~iot-admin/.ssh/authorized_keys` | built into the image | exactly one line, `from="127.0.0.1,::1"` plus no-forwarding options, enforced by `host-prep.sh check` |
 | Device SSH host keys | station, `/var/lib/iot-fleet/ssh/known_hosts` with `HostKeyAlias=<thing>` | taken from the enrollment request when the device is approved | `StrictHostKeyChecking=yes` and a fixed `UserKnownHostsFile`; no trust on first use |
 
@@ -104,7 +104,7 @@ The device key is created on the device. The station's job is to decide, with a 
 |---|---|---|---|
 | Station CA | first `install.sh` | not renewed within its 10 years. Replacing it means building new images; enrolled devices don't use it ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#management-station-key-or-ca-change)) | rebuild images and stop using the old ones. `install.sh` refuses to create a new CA if the key is lost but the certificate exists |
 | Broker certificate | `install.sh` | **automatic**: the daily root timer renews it with a new key when fewer than 30 days remain, or when the SAN would change; then mosquitto restarts | no CRL; devices trust the CA, not the leaf |
-| Roles Anywhere CA | first `install.sh` (`rolesanywhere`) | not renewed within its 10 years | disable or replace the trust anchor in AWS (step 8) |
+| Roles Anywhere CA | first `install.sh` (`rolesanywhere`) | not renewed within its 10 years | disable or replace the trust anchor in AWS (Step 3.9) |
 | Roles Anywhere client | `install.sh` | **automatic**: a new key and certificate when fewer than 30 days remain. The new pair is tested against AWS (`sts get-caller-identity` as `iot-fleet`) before an atomic switch of `current`. The previous pair is kept for rollback | no CRL configured; withdraw by disabling the trust anchor or the profile |
 | Device certificate | enrollment approval | `iotctl rotate`, over AWS IoT Jobs (the CSR comes back in the job's status, the certificate goes out in a second job): new key on the device, new certificate, overlap while both are ACTIVE, automatic restore on the device if Greengrass doesn't reconnect, then `finalize` sets the old certificate INACTIVE (reversible) and shreds the old key. The new CSR must not reuse the current key | `iotctl rotate revoke` sets it **REVOKED** (irreversible); `iotctl retire` revokes and unbinds everything |
 | Station SSH key | first `install.sh` | manual two-step baseline change through Base releases ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#management-station-key-or-ca-change)) | remove it from the baseline |
@@ -117,7 +117,7 @@ All station renewals and failures are written to `/var/log/iot-fleet/audit.log` 
 - **Online CA keys, separated by Unix permissions.** Both station CA keys live on the station in `/etc/iot-fleet/private` (root, 0700). The `iot-fleet` service account, which runs every `iotctl` command and holds all other secrets, **cannot read them**. Signing happens only in `renew-certs.sh`, as root, through the timer or one exact sudo rule.
 - **No HSM or TPM.** Keys are software keys on disk. Back up `/etc/iot-fleet/private` encrypted ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#backup-and-recovery)). Without the station CA key, new images can't match the existing CA; without the Roles Anywhere CA key, AWS trust has to be set up again.
 - **Device keys never leave the device**, including during rotation: the pending key stays in `/var/lib/iot-fleet-device/rotation/` (0700) until it is activated or destroyed.
-- **People hold no keys.** Administrators act through `iotctl`. People's AWS access is short-lived Identity Center sessions with MFA. After the setup, nobody keeps `AdministratorAccess` on the fleet account: it's granted only through approved, time-limited TEAM requests. Operators get `IoTFleetReadOnly`, and a small group gets `IoTFleetBreakGlass`, which can only stop things. Assignment changes, Organization policy changes, elevated sessions and root activity send alert emails ([FIRST-TIME-SETUP.md, Part 4](FIRST-TIME-SETUP.md#part-4-lock-down-administrator-access)).
+- **People hold no keys.** Administrators act through `iotctl`. People's AWS access is short-lived Identity Center sessions with MFA. After the setup, nobody keeps `AdministratorAccess` on the fleet account: it's granted only through approved, time-limited TEAM requests. Operators get `IoTFleetReadOnly`, and a small group gets `IoTFleetBreakGlass`, which can only stop things. Assignment changes, Organization policy changes, elevated sessions and root activity send alert emails ([FIRST-TIME-SETUP.md, Part 5](FIRST-TIME-SETUP.md#part-5-lock-down-administrator-access)).
 
 ## Design limits and known gaps
 
@@ -132,7 +132,7 @@ All station renewals and failures are written to `/var/log/iot-fleet/audit.log` 
 
 ## Related documents
 
-- [FIRST-TIME-SETUP.md, Security model](FIRST-TIME-SETUP.md#security-model): an introduction to the same model, for readers new to PKI
+- [SECURITY-MODEL.md](SECURITY-MODEL.md): an introduction to the same model, for readers new to PKI
 - [DEVICE-SETUP.md](DEVICE-SETUP.md): the image build and the enrollment steps
 - [DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md): rotation, revocation, station certificates, backup
 - [AWS-REFERENCES.md](AWS-REFERENCES.md): AWS documentation for IoT certificates, Roles Anywhere and the credentials provider

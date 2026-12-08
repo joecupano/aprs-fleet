@@ -4,8 +4,16 @@
 #
 # Run on the administrator's workstation, never on the management station.
 #
-# IAM Identity Center must already be set up (user, AdministratorAccess permission set,
-# account assignment). See docs/FIRST-TIME-SETUP.md, Part 2, step 2, for how, and for where each answer comes from.
+# PREREQUISITE, done by hand in the AWS console before this script: IAM Identity Center
+# must already be set up. This script only signs in to it; it creates nothing. The browser
+# page asks you to sign in as an Identity Center USER (not an IAM user, not the root user),
+# so these must exist first:
+#   - the AWS Organization with the fleet and TEAM member accounts
+#   - IAM Identity Center enabled as an organization instance
+#   - the groups, and your user in IoTFleetAdmins and IoTFleetOrgAdmins
+#     (accept the invitation email, set a password, register MFA)
+#   - permission sets AdministratorAccess and IoTFleetOrgAdministrator, assigned to those groups
+# Click-by-click instructions: docs/FIRST-TIME-SETUP.md, Part 2 (Steps 2.1 to 2.9).
 #
 # You need your AWS access portal URL before you start. Find it in the AWS console:
 #   IAM Identity Center > Dashboard > "AWS access portal URL"
@@ -18,7 +26,7 @@
 #   SSO region:               the region IAM Identity Center is enabled in (for example us-east-1)
 #   SSO registration scopes:  (press Enter)
 # A browser opens: approve the request. Then choose the FLEET member account (for example
-# iot-fleet) and the AdministratorAccess role. Never the management account: step 3 refuses it.
+# iot-fleet) and the AdministratorAccess role. Never the management account: Step 3.3 refuses it.
 #   CLI default region:       us-east-1
 #   CLI default output:       json
 # The profile name is fixed to "fleet", which the later scripts expect.

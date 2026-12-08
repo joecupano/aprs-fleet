@@ -63,6 +63,9 @@ python3 -W ignore::ResourceWarning tests/test_jobs_agent.py 2>&1 | grep -vE 'iot
 python3 -W ignore::ResourceWarning tests/test_jobs_agent.py >/dev/null 2>&1 || rc=1
 find "$REPO" -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null
 
+step "documentation links (files and #anchors)"
+python3 -I tests/check_doc_links.py || rc=1
+
 step "result"
 [ "$rc" = 0 ] && echo "ALL CHECKS PASSED" || echo "FAILURES (see above)"
 exit "$rc"
