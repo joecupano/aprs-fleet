@@ -186,9 +186,9 @@ Open **IAM Identity Center → Permission sets** and look at the list first. A p
 3. Choose **Next**, then **Create**.
 
 **Permission set 2: `IoTFleetOrgAdministrator`.** This one is for the management account only. TEAM can't manage a permission set that is provisioned to the management account, so the fleet's `AdministratorAccess` must never be assigned there (`workstation/setup-org.sh` warns if it is).
-1. Choose **Create permission set → Predefined permission set → AdministratorAccess** again. It has the same permissions, but it needs its own name.
-2. The console pre-fills the name `AdministratorAccess`. **Replace it** with `IoTFleetOrgAdministrator`, or the console says *duplicate*. Set **Session duration** to **1 hour**.
-3. Choose **Next**, then **Create**.
+1. Choose **Create permission set → Custom permission set**, then **Next**. Don't use *Predefined* again: that flow fixes the name to `AdministratorAccess`, and the console says *permission set with name AdministratorAccess already exists*.
+2. Under **AWS managed policies**, tick **AdministratorAccess** (the policy), then **Next**. The permissions are the same as set 1.
+3. Enter the name `IoTFleetOrgAdministrator` and set **Session duration** to **1 hour**. Choose **Next**, then **Create**.
 
 The list now shows both `AdministratorAccess` (4 hours) and `IoTFleetOrgAdministrator` (1 hour).
 
