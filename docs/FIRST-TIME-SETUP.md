@@ -121,43 +121,60 @@ The workstation scripts only *sign in* to an existing IAM Identity Center. They 
 
 Two AWS rules make this split necessary. A service control policy never applies to the management account, so only a member account can be guarded by one. And TEAM can't grant access to the management account, or manage permission sets provisioned there ([TEAM prerequisites](https://aws-samples.github.io/iam-identity-center-team/docs/deployment/prerequisites.html)).
 
+**How to read the navigation.** Each step starts with the console page to open, then the menu items to click, written like **Settings → Authentication**. In IAM Identity Center, the menu is the left-hand panel. The **region selector** is at the top right of the console. Steps 2.3 to 2.9 only work in the region where you enabled Identity Center (Step 2.3), so check the selector first. AWS renames console items from time to time; if a label differs, pick the nearest match.
+
 Steps in this part: **2.1** root user · **2.2** Organization and accounts · **2.3** Identity Center · **2.4** MFA · **2.5** groups · **2.6** users · **2.7** permission sets · **2.8** assignments · **2.9** check.
 
 ### Step 2.1: Secure the root user
 
 > **Where:** AWS console, signed in as root · **Account:** management account · **Needs:** nothing · **Done when:** the root user has MFA and no access keys
 
-Signed in as root, open **IAM → Security credentials**, assign an MFA device (a hardware key if you have one), and delete any access keys listed. Store the root credentials offline. The root user can't be restricted or locked out, so after this setup it's for emergencies only, and any use of it sends an alert (`workstation/setup-org.sh`).
+1. Go to <https://console.aws.amazon.com>, choose **Root user**, and sign in with the account's email address.
+2. At the top right, click your account name and choose **Security credentials**.
+3. Under **Multi-factor authentication (MFA)**, choose **Assign MFA device**, and follow the prompts (a hardware key if you have one).
+4. Under **Access keys**, **Delete** any key listed.
+5. Store the root credentials offline.
+
+The root user can't be restricted or locked out, so after this setup it's for emergencies only, and any use of it sends an alert (`workstation/setup-org.sh`).
 
 ### Step 2.2: Create the Organization and the two member accounts
 
 > **Where:** AWS console · **Account:** management account · **Needs:** Step 2.1 · **Done when:** the Organization lists the management account and two member accounts (fleet and TEAM), each with root MFA
 
-Open the [AWS Organizations console](https://console.aws.amazon.com/organizations/v2/home) and choose **Create an organization** (all features). This account becomes the **management account**. Then choose **Add an AWS account → Create an AWS account** twice:
-- the **fleet account**, for example `aprs-fleet`
-- the **TEAM account**, for example `aprs-team`
+**Create the Organization.** Go to the [AWS Organizations console](https://console.aws.amazon.com/organizations/v2/home) and choose **Create an organization**. Leave **all features** on. The account you are signed in to becomes the **management account**. AWS may email a verification link to that account's address: open it.
 
-Each needs its own email address. Leave the IAM role name at its default. Secure each new account's root user as in item 1: use **Forgot password** on its email address to set one, then add MFA.
+**Create the member accounts.** In Organizations, open **AWS accounts**, then choose **Add an AWS account → Create an AWS account**. Do it twice:
+- the **fleet account**: account name `aprs-fleet`
+- the **TEAM account**: account name `aprs-team`
+
+Each needs its own email address. Leave the **IAM role name** at its default (`OrganizationAccountAccessRole`).
+
+**Secure each new account's root user.** Go to <https://console.aws.amazon.com>, choose **Root user**, enter the new account's email address, and choose **Forgot password?** to set one. Then repeat Step 2.1 in that account (MFA, no access keys). Sign out, then sign back in to the management account for the next steps.
 
 ### Step 2.3: Enable IAM Identity Center
 
 > **Where:** AWS console · **Account:** management account · **Needs:** Step 2.2 · **Done when:** the Identity Center dashboard shows an *organization instance*, and you have noted its region
 
-Open the [IAM Identity Center console](https://console.aws.amazon.com/singlesignon/home), in the management account, and choose **Enable**.
-- Choose the **organization instance**. Do not choose an account instance. Account instances cannot grant access to AWS accounts, so there would be nothing to sign in to. This is from the AWS documentation, so check it if the console offers other options.
-- **Choose the region carefully.** Identity Center lives in one region. It can't be moved, only deleted and recreated. Pick the region you want people to sign in through. It can differ from the region you deploy the fleet into.
+1. **Choose the region first.** Identity Center lives in one region. It can't be moved, only deleted and recreated. Set the **region selector** (top right) to the region you want people to sign in through. It can differ from the region you deploy the fleet into.
+2. Go to the [IAM Identity Center console](https://console.aws.amazon.com/singlesignon/home), signed in to the management account, and choose **Enable**.
+3. Choose the **organization instance** ("Enable with AWS Organizations"). Do not choose an account instance: it cannot grant access to AWS accounts, so there would be nothing to sign in to. This is from the AWS documentation, so check it if the console offers other options.
+4. On the **Dashboard**, note the region and the **AWS access portal URL**. Step 3.2 needs both.
 
 ### Step 2.4: Require MFA at every sign-in
 
 > **Where:** AWS console · **Account:** management account · **Needs:** Step 2.3 · **Done when:** Authentication settings show MFA required at every sign-in
 
-Go to **Settings → Authentication → Multi-factor authentication → Configure**. Prompt users for MFA **every time they sign in**, and require users without a registered MFA device to register one at sign-in.
+In the IAM Identity Center console, choose **Settings** in the left menu, open the **Authentication** tab, and under **Multi-factor authentication** choose **Configure**. Set:
+- **Prompt users for MFA**: **Every time they sign in (always-on)**
+- **If a user does not yet have a registered MFA device**: **Require them to register an MFA device at sign in**
+
+Then choose **Save changes**.
 
 ### Step 2.5: Create the groups
 
 > **Where:** AWS console · **Account:** management account · **Needs:** Step 2.3 · **Done when:** all seven groups exist with exactly these names
 
-Go to **Groups → Create group**, and create these with exactly these names (`workstation/setup-org.sh` looks up the first four by name):
+In the IAM Identity Center console, choose **Groups** in the left menu, then **Create group**. Enter the **Group name** and choose **Create group**. Repeat for each name in the table (`workstation/setup-org.sh` looks up the first four by name):
 
 | Group | Who belongs | Gets |
 |---|---|---|
@@ -172,13 +189,16 @@ Go to **Groups → Create group**, and create these with exactly these names (`w
 
 > **Where:** AWS console · **Account:** management account · **Needs:** Step 2.5 · **Done when:** you accepted the invitation email, set a password and registered MFA
 
-Go to **Users → Add user** and enter a username, email address and name for yourself (and anyone else), and add each user to their groups. AWS emails each person an invitation. Accept yours, set a password, and register an MFA device when asked.
+1. In the IAM Identity Center console, choose **Users** in the left menu, then **Add user**.
+2. Enter a **Username**, **Email address**, **First name** and **Last name** for yourself, and choose **Next**.
+3. On the groups page, tick the groups for this user (for yourself during setup: `IoTFleetAdmins` and `IoTFleetOrgAdmins`), choose **Next**, then **Add user**. Repeat for anyone else.
+4. AWS emails each person an invitation. Open yours, accept it, set a password, and register an MFA device when asked.
 
 ### Step 2.7: Create the two administrator permission sets
 
 > **Where:** AWS console · **Account:** management account · **Needs:** Step 2.3 · **Done when:** both permission sets exist with the session lengths given
 
-Open **IAM Identity Center → Permission sets** and look at the list first. A permission set name must be unique, so a set you made in an earlier attempt makes the console say *duplicate*. If a set below already exists, open it and fix its settings instead of creating it again.
+In the IAM Identity Center console, choose **Multi-account permissions → Permission sets** in the left menu. Look at the list first. A permission set name must be unique, so a set you made in an earlier attempt makes the console say *duplicate*. If a set below already exists, open it and fix its settings instead of creating it again.
 
 **Permission set 1: `AdministratorAccess`.** This is the set TEAM grants on the fleet account. Its name must be exactly `AdministratorAccess`: the scripts and the service control policy match on it.
 1. Choose **Create permission set → Predefined permission set → AdministratorAccess**, then **Next**.
@@ -196,19 +216,22 @@ The list now shows both `AdministratorAccess` (4 hours) and `IoTFleetOrgAdminist
 
 > **Where:** AWS console · **Account:** management account · **Needs:** Steps 2.5 to 2.7 · **Done when:** each assignment appears under AWS accounts
 
-Go to **AWS accounts**:
-- select the **fleet account**, choose **Assign users or groups**, select the **group** `IoTFleetAdmins`, then **AdministratorAccess**, and submit
-- select the **management account**, and assign **`IoTFleetOrgAdministrator`** to the group `IoTFleetOrgAdmins` (add yourself to `IoTFleetOrgAdmins` for the setup)
+In the IAM Identity Center console, choose **Multi-account permissions → AWS accounts** in the left menu. Make both assignments below. For each: tick the account, choose **Assign users or groups**, open the **Groups** tab and tick the group, choose **Next**, tick the permission set, choose **Next**, then **Submit**.
 
-Because these are assigned to groups, Step 5.4 removes the fleet assignment in one step, and `workstation/setup-org.sh` warns if it finds `AdministratorAccess` assigned directly to a user.
+| Tick this account | Group | Permission set |
+|---|---|---|
+| the **fleet account** (`aprs-fleet`) | `IoTFleetAdmins` | `AdministratorAccess` |
+| the **management account** | `IoTFleetOrgAdmins` | `IoTFleetOrgAdministrator` |
+
+Assign to the **group**, not to your user. Step 5.4 then removes the fleet assignment in one step, and `workstation/setup-org.sh` warns if it finds `AdministratorAccess` assigned directly to a user. Your user gets both sets because Step 2.6 put it in both groups.
 
 ### Step 2.9: Check it
 
 > **Where:** browser · **Account:** fleet and management accounts · **Needs:** Steps 2.6 to 2.8 · **Done when:** the access portal lists the fleet account with `AdministratorAccess` and the management account with `IoTFleetOrgAdministrator`
 
-Open your **AWS access portal URL** (Step 3.2 says where to find it) in a browser, sign in as your user, and confirm that the fleet account with `AdministratorAccess`, and the management account with `IoTFleetOrgAdministrator`, are listed.
+Open your **AWS access portal URL** in a browser. It is on the Identity Center **Dashboard**, under **Settings summary** (Step 2.3 noted it). Sign in as your user with the password and MFA from Step 2.6. On the **Accounts** tab, expand each account and confirm that `aprs-fleet` offers `AdministratorAccess` and the management account offers `IoTFleetOrgAdministrator`.
 
-**You now have what Step 3.2 asks for:** the AWS access portal URL (Identity Center console → **Dashboard**) and the Identity Center region. Keep both at hand.
+**You now have what Step 3.2 asks for:** the AWS access portal URL and the Identity Center region. Keep both at hand.
 
 ---
 
