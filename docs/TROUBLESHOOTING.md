@@ -15,5 +15,4 @@ Errors and fixes for [FIRST-TIME-SETUP.md](FIRST-TIME-SETUP.md). Steps are named
 | `workstation/setup-org.sh`: `cannot use the fleet-org profile` or `not the management account` | Run `workstation/2_configure_credentials.sh --org` and choose the management account with `IoTFleetOrgAdministrator` |
 | `workstation/setup-org.sh`: `cannot tell the IAM Identity Center region` | Run it as `IDC_REGION=<region> workstation/setup-org.sh --alert-email <address>` |
 | No alert emails arrive | Confirm the subscription email for each region and account (SNS sends one per topic). Re-running `workstation/setup-org.sh` should produce an Identity Center alert to test with |
-| A bootstrap script fails with `AccessDenied` or `ForbiddenException` after Step 5.4 | Expected without an active TEAM request. See [When you need administrator access again](FIRST-TIME-SETUP.md#when-you-need-administrator-access-again) |
 | An administrator's deployment, certificate or tunnel call fails with an explicit deny from a service control policy | Expected: `IoTFleetGuardrails` lets only the management station do these. Use `iotctl` |

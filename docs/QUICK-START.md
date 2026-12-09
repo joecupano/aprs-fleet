@@ -10,7 +10,7 @@ The steps alone, for readers who already know AWS Organizations, IAM Identity Ce
 | 2. AWS console setup (by hand) | AWS console | 2.1 to 2.9 |
 | 3. AWS resources (scripts) | workstation | 3.1 to 3.11 |
 | 4. Management station | management station, workstation | 4.1 to 4.6 |
-| 5. Lock down administrator access | AWS console, TEAM | 5.1 to 5.4 |
+| 5. Track administrator access | AWS console | 5.1 to 5.2 |
 | 6. Device images | workstation | 6.1 to 6.4 |
 
 **Two paths.** The steps depend on where the management station runs:
@@ -63,13 +63,13 @@ Everything is done in the AWS console, in the management account. Click-by-click
 | Step | Do this | Done when |
 |---|---|---|
 | [2.1](FIRST-TIME-SETUP.md#step-21-secure-the-root-user) | Root user: MFA on, no access keys | root has MFA and no keys |
-| [2.2](FIRST-TIME-SETUP.md#step-22-create-the-organization-and-the-two-member-accounts) | An AWS Organization (all features) with two new member accounts: the **fleet account** (for example `aprs-fleet`) and the **TEAM account** (for example `aprs-team`). Root MFA on each | both accounts are listed |
+| [2.2](FIRST-TIME-SETUP.md#step-22-create-the-organization-and-the-fleet-account) | An AWS Organization (all features) with one new member account, the **fleet account** (for example `aprs-fleet`). Root MFA on each account | both accounts are listed |
 | [2.3](FIRST-TIME-SETUP.md#step-23-enable-iam-identity-center) | IAM Identity Center enabled as an **organization instance** | the dashboard shows it; note its region |
 | [2.4](FIRST-TIME-SETUP.md#step-24-require-mfa-at-every-sign-in) | MFA required at every sign-in | the setting shows "every time" |
-| [2.5](FIRST-TIME-SETUP.md#step-25-create-the-groups) | Groups (exact names): `IoTFleetAdmins`, `IoTFleetApprovers` (different people from the admins), `IoTFleetOperators`, `IoTFleetBreakGlass`, `IoTFleetOrgAdmins`, `TEAMAdmins`, `TEAMAuditors` | all seven exist |
+| [2.5](FIRST-TIME-SETUP.md#step-25-create-the-groups) | Groups (exact names): `IoTFleetAdmins`, `IoTFleetOperators`, `IoTFleetBreakGlass`, `IoTFleetOrgAdmins` | all four exist |
 | [2.6](FIRST-TIME-SETUP.md#step-26-create-users) | Users, added to their groups (you in `IoTFleetAdmins` and `IoTFleetOrgAdmins`) | you accepted the invitation and registered MFA |
 | [2.7](FIRST-TIME-SETUP.md#step-27-create-the-two-administrator-permission-sets) | Permission sets `AdministratorAccess` (4-hour sessions) and `IoTFleetOrgAdministrator` (the AdministratorAccess policy, 1-hour sessions) | both exist |
-| [2.8](FIRST-TIME-SETUP.md#step-28-assign-them-to-groups-not-to-users) | `AdministratorAccess` assigned to the **group** `IoTFleetAdmins` on the **fleet account** only; `IoTFleetOrgAdministrator` assigned to `IoTFleetOrgAdmins` on the **management account**. Never assign `AdministratorAccess` to the management account: TEAM couldn't manage it | both assignments are listed |
+| [2.8](FIRST-TIME-SETUP.md#step-28-assign-them-to-groups-not-to-users) | `AdministratorAccess` assigned to the **group** `IoTFleetAdmins` on the **fleet account** only; `IoTFleetOrgAdministrator` assigned to `IoTFleetOrgAdmins` on the **management account**. Don't assign `AdministratorAccess` to the management account | both assignments are listed |
 | [2.9](FIRST-TIME-SETUP.md#step-29-check-it) | Open the AWS access portal URL and sign in | the portal lists both accounts. Keep the access portal URL and the Identity Center region at hand |
 
 ## Part 3: AWS resources (workstation)
@@ -180,16 +180,14 @@ sudo usermod -aG iot-management <admin>        # once for each administrator
 iotctl endpoints                               # first AWS call; confirms the station's credentials work
 ```
 
-## Part 5: Lock down administrator access
+## Part 5: Track administrator access
 
-Once `iotctl endpoints` works ([FIRST-TIME-SETUP.md, Part 5](FIRST-TIME-SETUP.md#part-5-lock-down-administrator-access)):
+Once `iotctl endpoints` works ([FIRST-TIME-SETUP.md, Part 5](FIRST-TIME-SETUP.md#part-5-track-administrator-access)):
 
-1. **Step 5.1, deploy TEAM into the TEAM account**, following its [prerequisites](https://aws-samples.github.io/iam-identity-center-team/docs/deployment/prerequisites.html) and [deployment process](https://aws-samples.github.io/iam-identity-center-team/docs/deployment/deployment_process.html). Admin and auditor groups: `TEAMAdmins`, `TEAMAuditors`.
-2. **Step 5.2, in TEAM** ([admin guide](https://aws-samples.github.io/iam-identity-center-team/docs/guides/admin.html)): an eligibility policy for group `IoTFleetAdmins` → fleet account → `AdministratorAccess`, short max duration, approval required; an approver policy for the fleet account → `IoTFleetApprovers`.
-3. **Step 5.3, test it:** request, approve, sign in, see the `iot-fleet-access-elevated-session` alert, end the request.
-4. **Step 5.4, Identity Center console:** set `AdministratorAccess` to 1-hour sessions, then remove its assignment to `IoTFleetAdmins` on the fleet account. Check: a `DeleteAccountAssignment` alert email arrives, and `iotctl endpoints` still works.
+1. **Step 5.1, test the alert:** sign in to the access portal, open `AdministratorAccess` on the fleet account, and check that an `iot-fleet-access-elevated-session` alert email arrives.
+2. **Step 5.2, review:** check the members of `IoTFleetAdmins` and `IoTFleetOrgAdmins`, and optionally shorten the `AdministratorAccess` session.
 
-From then on, administrator access to the fleet account comes only through an approved TEAM request. Organization-level changes (`workstation/setup-org.sh`, the SCP, TEAM itself) use `IoTFleetOrgAdministrator`, which TEAM can't grant. Every session alerts.
+Administrator access to the fleet account is a standing assignment, tracked by alerts, with no approval step. Organization-level changes (`workstation/setup-org.sh`, the SCP) use `IoTFleetOrgAdministrator`. Every session alerts.
 
 ## Part 6: Build the device images (workstation)
 

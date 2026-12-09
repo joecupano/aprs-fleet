@@ -75,8 +75,7 @@ bootstrap_env() {
 }
 
 # The fleet lives in a MEMBER account of an AWS Organization: service control
-# policies (workstation/setup-org.sh) don't apply to the management account, and TEAM,
-# as Identity Center's delegated administrator, can't grant access to it.
+# policies (workstation/setup-org.sh) don't apply to the management account.
 # require_member_account <account id>: refuse otherwise. Uses the current profile.
 require_member_account() {
   local mgmt

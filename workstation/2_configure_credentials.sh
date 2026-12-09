@@ -8,7 +8,7 @@
 # must already be set up. This script only signs in to it; it creates nothing. The browser
 # page asks you to sign in as an Identity Center USER (not an IAM user, not the root user),
 # so these must exist first:
-#   - the AWS Organization with the fleet and TEAM member accounts
+#   - the AWS Organization with the fleet member account
 #   - IAM Identity Center enabled as an organization instance
 #   - the groups, and your user in IoTFleetAdmins and IoTFleetOrgAdmins
 #     (accept the invitation email, set a password, register MFA)

@@ -8,7 +8,7 @@ Steps are named as in [FIRST-TIME-SETUP.md](FIRST-TIME-SETUP.md#part-3-aws-resou
 
 ### 1.1 Administrator access: IAM Identity Center (SSO)
 
-Used by Steps 3.1 and 3.2 (`aws configure sso`, `aws sso login`). The administrator uses short-lived credentials, and no long-lived access keys exist. After the setup, standing administrator access is replaced by TEAM (section 1.1a).
+Used by Steps 3.1 and 3.2 (`aws configure sso`, `aws sso login`). The administrator uses short-lived credentials, and no long-lived access keys exist. Administrator access to the fleet is a standing assignment tracked by alerts (section 1.1a).
 
 - [What is IAM Identity Center](https://docs.aws.amazon.com/singlesignon/latest/userguide/what-is.html)
 - [Getting started with IAM Identity Center (enable it)](https://docs.aws.amazon.com/singlesignon/latest/userguide/get-set-up-for-idc.html)
@@ -27,7 +27,7 @@ Used by Steps 3.1 and 3.2 (`aws configure sso`, `aws sso login`). The administra
 
 ### 1.1a Accounts, people and guardrails (Part 2, Step 3.4 `workstation/setup-org.sh`, Step 3.10, Part 5)
 
-Used to put the fleet in its own member account, guard it with a service control policy, replace standing administrator access with read-only and break-glass permission sets and approved TEAM requests, and alert on Identity Center and Organization changes, elevated sessions and root activity.
+Used to put the fleet in its own member account, guard it with a service control policy, give people read-only and break-glass permission sets alongside the administrators' standing access, and alert on Identity Center and Organization changes, elevated sessions and root activity.
 
 - [AWS Organizations: terminology and concepts (management and member accounts)](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_getting-started_concepts.html)
 - [Creating a member account in your organization](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_accounts_create.html)
@@ -36,17 +36,12 @@ Used to put the fleet in its own member account, guard it with a service control
 - [SCP syntax](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps_syntax.html)
 - [Quotas for AWS Organizations (SCP size)](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_reference_limits.html)
 - [IAM condition key `aws:PrincipalArn`](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html#condition-keys-principalarn)
-- [IAM Identity Center delegated administration](https://docs.aws.amazon.com/singlesignon/latest/userguide/delegated-admin.html)
 - [Creating a trail for an organization](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/creating-trail-organization.html)
-- [TEAM: prerequisites (including that it can't grant management-account access)](https://aws-samples.github.io/iam-identity-center-team/docs/deployment/prerequisites.html)
-- [TEAM: deployment process](https://aws-samples.github.io/iam-identity-center-team/docs/deployment/deployment_process.html)
-- [TEAM: administrator guide (eligibility and approver policies)](https://aws-samples.github.io/iam-identity-center-team/docs/guides/admin.html)
 
 - [Root user best practices](https://docs.aws.amazon.com/IAM/latest/UserGuide/root-user-best-practices.html)
 - [Multi-factor authentication in IAM Identity Center](https://docs.aws.amazon.com/singlesignon/latest/userguide/enable-mfa.html)
 - [Add groups to the Identity Center directory](https://docs.aws.amazon.com/singlesignon/latest/userguide/addgroups.html)
 - [Logging IAM Identity Center API calls with CloudTrail](https://docs.aws.amazon.com/singlesignon/latest/userguide/logging-using-cloudtrail.html)
-- [Temporary elevated access management (TEAM) for IAM Identity Center](https://aws-samples.github.io/iam-identity-center-team/)
 - [Service control policies (they don't apply to the management account)](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html)
 - [Creating a CloudTrail trail](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-create-and-update-a-trail.html)
 - [Amazon S3 bucket policy for CloudTrail](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/create-s3-bucket-policy-for-cloudtrail.html)

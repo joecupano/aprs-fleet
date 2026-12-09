@@ -19,7 +19,6 @@ org_rules() {
   {"match": ["sso-admin list-instances"], "stdout": "arn:aws:sso:::instance/ssoins-1\td-1234567890"},
   {"match": ["get-group-id", "IoTFleetAdmins"], "stdout": "g-admins"},
   {"match": ["get-group-id", "IoTFleetOperators"], "stdout": "g-ops"},
-  {"match": ["get-group-id", "IoTFleetApprovers"], "stdout": "g-appr"},
   {"match": ["list-permission-sets"], "when": ["ro", "bg"], "stdout": "arn:ps-admin\tarn:ps-ro\tarn:ps-bg"},
   {"match": ["list-permission-sets"], "when": ["ro"], "stdout": "arn:ps-admin\tarn:ps-ro"},
   {"match": ["list-permission-sets"], "stdout": "arn:ps-admin"},
@@ -61,8 +60,7 @@ first_run_rules() {
   {"match": ["organizations list-policies"], "stdout": ""},
   {"match": ["organizations list-targets-for-policy"], "stdout": ""},
   {"match": ["cloudtrail describe-trails"], "stdout": ""},
-  {"match": ["sns list-subscriptions-by-topic"], "stdout": ""},
-  {"match": ["list-delegated-administrators"], "stdout": ""},'
+  {"match": ["sns list-subscriptions-by-topic"], "stdout": ""},'
 }
 run_org() { IDC_REGION=us-east-1 "$ORG" "$@"; }
 
@@ -72,7 +70,6 @@ test_first_run_sets_access_scp_trail_and_alerts() {
   assert_contains "$OUT" "management account $MGMT, fleet account 111122223333"
   assert_contains "$OUT" "AdministratorAccess on the fleet account is assigned to IoTFleetAdmins"
   assert_not_contains "$OUT" "assigned on the management account"
-  assert_contains "$OUT" "TEAM is deployed in Step 5.1"
   # every call goes to the management account profile
   ! grep -v -- '--profile fleet-org' "$FAKE_AWS_LOG" | grep -q . || fail "a call without --profile fleet-org"
   # permission sets: assigned to their groups on the FLEET account, never to users or AdministratorAccess
@@ -116,8 +113,7 @@ test_rerun_keeps_existing_objects() {
   {"match": ["organizations list-policies"], "stdout": "p-scp1"},
   {"match": ["organizations list-targets-for-policy"], "stdout": "111122223333"},
   {"match": ["cloudtrail describe-trails"], "stdout": "arn:aws:cloudtrail:us-east-1:444455556666:trail/iot-fleet-org-trail\tTrue"},
-  {"match": ["sns list-subscriptions-by-topic"], "stdout": "alerts@example.com"},
-  {"match": ["list-delegated-administrators"], "stdout": "777788889999"},'
+  {"match": ["sns list-subscriptions-by-topic"], "stdout": "alerts@example.com"},'
   run_ok run_org --alert-email "$EMAIL"
   assert_aws_count "create-permission-set" 0
   assert_aws_count "create-account-assignment" 0
@@ -129,7 +125,6 @@ test_rerun_keeps_existing_objects() {
   assert_aws_count "sns subscribe" 0
   assert_contains "$OUT" "assigned directly to a user"
   assert_contains "$OUT" "AdministratorAccess is assigned on the management account"
-  assert_contains "$OUT" "delegated administrator (TEAM account): 777788889999"
 }
 
 test_refuses_when_the_org_profile_is_not_the_management_account() {
@@ -159,9 +154,8 @@ test_refuses_a_fleet_account_outside_the_organization() {
 test_missing_groups_stop_before_any_change() {
   org_rules '
   {"match": ["get-group-id", "IoTFleetBreakGlass"], "exit": 254, "stderr": "ResourceNotFoundException"},'
-  sed -i 's/{"match": \["get-group-id", "IoTFleetApprovers"\], "stdout": "g-appr"},//' "$FAKE_AWS_RULES"
   run_fail run_org --alert-email "$EMAIL"
-  assert_contains "$OUT" "group(s) missing: IoTFleetBreakGlass IoTFleetApprovers"
+  assert_contains "$OUT" "group(s) missing: IoTFleetBreakGlass"
   assert_no_mutation
 }
 

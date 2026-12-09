@@ -6,7 +6,7 @@ A fleet of edge devices managed with **AWS IoT Greengrass nucleus lite**.
 - **Two device types, one OS:** Raspberry Pi 4/5 (arm64) and Intel N100 NUC (x86_64), both on Ubuntu 24.04 LTS Server. Every device has wired Ethernet (its only network), USB, Bluetooth LE and WiFi (scanning only, never connected).
 - **Generic devices:** devices carry no service software in their image. Everything a service needs arrives through Greengrass after enrollment, as self-contained components built for each architecture.
 
-A single **management station** is the control point and the devices' only trusted peer. Administrators log in to their own accounts on the management station and run `iotctl`. People never hold device keys. The fleet runs in its own AWS member account. After the one-time AWS setup, nobody keeps administrator access to it: people can view the fleet or stop things in an emergency, and administrator access is granted only for a limited time through an approved TEAM request. A service control policy lets only the management station deploy to the devices or issue their certificates.
+A single **management station** is the control point and the devices' only trusted peer. Administrators log in to their own accounts on the management station and run `iotctl`. People never hold device keys. The fleet runs in its own AWS member account. Operators can view the fleet, a small group can stop things in an emergency, and administrators hold `AdministratorAccess` as a standing assignment: tracked, not gated, because every administrator session sends an alert. A service control policy lets only the management station deploy to the devices or issue their certificates.
 
 ## How it works
 

@@ -49,7 +49,7 @@ Run this only when an AWS sandbox account, a sandbox management station and two 
 - Record results without secrets: no tokens, keys or account IDs. Certificate IDs may be truncated.
 
 **Setup:**
-1. [First-time setup](FIRST-TIME-SETUP.md) Parts 2 and 3 (Steps 2.1 to 3.10) in a sandbox Organization: its management account, a fleet member account and a TEAM member account.
+1. [First-time setup](FIRST-TIME-SETUP.md) Parts 2 and 3 (Steps 2.1 to 3.10) in a sandbox Organization: its management account, and a fleet member account.
 2. First-time setup Part 4: install the management station and run `iotctl endpoints`. Add one administrator, `alice`. Create a second account, `bob`, but do not add it to `iot-management`.
 3. Build both images ([DEVICE-SETUP.md](DEVICE-SETUP.md)): device A is a Raspberry Pi (rpi image), device B a NUC (nuc image, token on an `IOT-TOKEN` stick).
 4. On the workstation: pin Greengrass; record both images' package states (`workstation/hostupdate.sh states add arm64 build/image/<rpi image>.dpkg-status`, `states add amd64 build/image/<nuc image>.dpkg-status`); `workstation/image.sh hostupdate-artifact`; `workstation/hostupdate.sh build --snapshot <the images' snapshot>` (a change set with nothing to change); commit and update the station. `iotctl release prepare base p1`, `iotctl release publish-release base p1`; `iotctl release prepare aprs r1 --config MYCALL=N0CALL-10` (a synthetic callsign), then `iotctl release publish-release aprs r1`.
@@ -72,11 +72,11 @@ Run this only when an AWS sandbox account, a sandbox management station and two 
 | 14 | **Rotate A** (over IoT Jobs): `rotate start`, `verify`, `rollback`; again `start`, `verify`, `finalize`, `verify` | Device reconnects after rollback on the previous certificate. After finalize the old certificate is refused |
 | 15 | **Retire B:** preview, then `--apply` | B's certificate is REVOKED, B is gone from the core devices, its host key is unpinned, and its S3 data is still readable |
 | 16 | `gpasswd -d alice iot-management`; `alice` runs `iotctl token list` | Refused immediately. No device change needed |
-| 17 | **SCP:** with the standing `AdministratorAccess` (before Step 5.4), try `aws greengrassv2 create-deployment` and `aws iot create-certificate-from-csr` on the workstation; try `aws cloudtrail stop-logging --name iot-fleet-account-trail` (if it exists) with `IoTFleetBreakGlass` | Both fleet calls are denied by a service control policy. The trail call is denied. `iotctl` deployments still work |
-| 18 | **Steps 5.1 to 5.3:** deploy TEAM; request `AdministratorAccess` on the fleet account as an `IoTFleetAdmins` member, approve it as an `IoTFleetApprovers` member, sign in, then end the request | The session works while the request is active, and an `iot-fleet-access-elevated-session` alert arrives from the fleet account. After the request ends, the assignment is gone |
-| 19 | **Step 5.4:** remove the standing `AdministratorAccess` assignment from `IoTFleetAdmins` | A `DeleteAccountAssignment` alert arrives. `iotctl endpoints` still works. A bootstrap script now fails with access denied |
+| 17 | **SCP:** with `AdministratorAccess`, try `aws greengrassv2 create-deployment` and `aws iot create-certificate-from-csr` on the workstation; try `aws cloudtrail stop-logging --name iot-fleet-account-trail` (if it exists) with `IoTFleetBreakGlass` | Both fleet calls are denied by a service control policy. The trail call is denied. `iotctl` deployments still work |
+| 18 | **Step 5.1:** sign in to the access portal as an `IoTFleetAdmins` member and open `AdministratorAccess` on the fleet account | The session works, and an `iot-fleet-access-elevated-session` alert arrives from the fleet account |
+| 19 | **Step 5.2:** add a test user to `IoTFleetAdmins`, then remove them | An `iot-fleet-access-identity-center` alert arrives for each change |
 | 20 | Sign in with `IoTFleetReadOnly`; try to cancel a deployment and revoke a certificate | Views work; both changes are denied |
-| 21 | Sign in with `IoTFleetBreakGlass`; deactivate device A's certificate, then try to create a deployment | Session alert arrives. Deactivation works, and the deployment is denied. Reactivate it through a TEAM request afterwards |
+| 21 | Sign in with `IoTFleetBreakGlass`; deactivate device A's certificate, then try to create a deployment | Session alert arrives. Deactivation works, and the deployment is denied. Reactivate it with an `AdministratorAccess` session afterwards |
 
 Capture per step:
 
@@ -114,14 +114,12 @@ These are implemented to the documentation available, but only a sandbox can pro
    - `host-prep.sh apply --image` passes its final check in the chroot (arm64 under qemu-user-static); purging snapd and cloud-init inside the chroot leaves no seeded snaps or cloud-init state
    - installing `linux-generic` in the NUC cloud image's chroot updates GRUB, and the image boots on an N100 with UEFI (Secure Boot on and off)
    - the Pi image boots on a Pi 4 and a Pi 5; the root filesystem grows to the card on first boot
-8. **Access controls (`workstation/setup-org.sh`, Step 3.10, TEAM):**
+8. **Access controls (`workstation/setup-org.sh`, Step 3.10):**
    - the organization trail covers the fleet account for EventBridge: a member account's EventBridge receives `AWS API Call via CloudTrail` events with only the organization trail logging, and `describe-trails` in the member lists it with `IsOrganizationTrail` true (Step 3.10 relies on both)
    - `create-trail --is-organization-trail` works after `enable-aws-service-access` for CloudTrail, with the bucket policy's `AWSLogs/<org id>/` prefix
    - each alert fires in the region it's created for: Identity Center changes (Identity Center region), Organizations changes (`us-east-1`), `AssumeRoleWithSAML` for administrator or break-glass sessions, and root activity and console sign-ins (`us-east-1`)
-   - Identity Center changes TEAM makes as delegated administrator are recorded in the TEAM account, not the management account, so `iot-fleet-access-identity-center` doesn't see them. The fleet account's `iot-fleet-access-elevated-session` alert is what catches a TEAM-granted session. Confirm, and decide whether TEAM's own notifications are enough for requests and approvals
+   - Identity Center changes made from the management account (assignments, permission sets, group membership) raise `iot-fleet-access-identity-center`
    - the SCP: `aws:PrincipalArn` with `ArnNotLike` matches `IoTFleetStationRole` for both credential modes (instance profile and Roles Anywhere sessions), and the `AWSReservedSSO_AdministratorAccess_*` pattern matches Identity Center's role path
-   - registering TEAM's account as delegated administrator (Identity Center, CloudTrail Lake, account management) shows up as `RegisterDelegatedAdministrator` events that `iot-fleet-access-organization` matches
-   - TEAM, as delegated administrator, can assign and remove `AdministratorAccess` on the fleet account (it must not be provisioned to the management account)
    - the `wildcard` role-ARN pattern matches the actual `AWSReservedSSO_…` role ARN, including its region path segment
    - the alert email template renders as intended
    - the console pages operators use work with `IoTFleetReadOnly`, and the break-glass actions work with `IoTFleetBreakGlass` (the console may call actions the policies don't list)

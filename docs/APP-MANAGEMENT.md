@@ -171,7 +171,7 @@ APRS (`mgt-station/services/aprs/`):
    - **`deployment.template.json`**, which must deploy exactly the service's components, using `{{VERSION:<component>}}`. Copy `services/aprs/deployment.template.json` as a start.
 2. **Check it:** `tests/run.sh`. It refuses overlapping component prefixes, duplicate data prefixes, a component claimed by two services, and a template that doesn't match the release.
 3. **Install the update on the station:** commit, then re-run `mgt-station/install.sh` on the management station ([DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md#update-the-management-stations-code)).
-4. **Update AWS:** from the workstation, with temporary `AdministratorAccess` through TEAM:
+4. **Update AWS:** from the workstation, with an `AdministratorAccess` session (`aws sso login --profile fleet`):
    - re-run `workstation/7_create_iot-deployment-groups.sh` to create the new rings;
    - if the service has a `DATA_PREFIX`, also re-run Steps 3.6 and 3.9 of [FIRST-TIME-SETUP.md](FIRST-TIME-SETUP.md#part-3-aws-resources-scripts), so devices may upload under it and the station may read it.
 5. **Release it:** `iotctl release prepare <service> r1 …`, `publish-release`, then deploy to `<SERVICE>-Canary`.

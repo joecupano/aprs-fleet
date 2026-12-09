@@ -12,7 +12,7 @@ Use this document to wipe a lab or test installation and start again from [FIRST
 | Management station | a new VM. Destroy the old one's disk: it holds the CA keys and the SSH key that old device images trust | [Management station](#management-station) |
 | Edge devices | reflashing every Pi card and NUC disk with a new image | [Edge devices](#edge-devices) |
 | AWS, fleet resources | deleting everything Steps 3.5 to 3.10 and the management station created, wherever they live | [Remove the fleet's AWS resources](#remove-the-fleets-aws-resources) |
-| AWS, Organization level | undoing `workstation/setup-org.sh`, and TEAM's uninstall | [Organization-level resources](#organization-level-resources) |
+| AWS, Organization level | undoing `workstation/setup-org.sh` (and TEAM, if an earlier version deployed it) | [Organization-level resources](#organization-level-resources) |
 
 Do the AWS part **before** you retire the old workstation if you can: it already has a signed-in profile for the old account. Otherwise, configure a profile for it on the new workstation first ([Sign in to the old account](#sign-in-to-the-old-account)).
 
@@ -21,7 +21,7 @@ Do the AWS part **before** you retire the old workstation if you can: it already
 **A. Moving from the old single-account layout** (before `workstation/setup-org.sh` existed). The fleet's resources live in one AWS account, the one IAM Identity Center is enabled in. That account becomes the Organization's **management account**, so every fleet resource in it must go. Do:
 1. [Remove the fleet's AWS resources](#remove-the-fleets-aws-resources) in that account, including the access controls if you ran an earlier version of Step 3.10.
 2. [Prepare the old account as the management account](#prepare-the-old-account-as-the-management-account).
-3. Continue with [Part 2](FIRST-TIME-SETUP.md#part-2-aws-console-setup-by-hand): create the fleet and TEAM member accounts, then the rest.
+3. Continue with [Part 2](FIRST-TIME-SETUP.md#part-2-aws-console-setup-by-hand): create the fleet member account, then the rest.
 
 **B. Resetting the current multi-account layout.** Keep the Organization, Identity Center and the member accounts. Do:
 1. [Remove the fleet's AWS resources](#remove-the-fleets-aws-resources) in the **fleet account**. Clean it in place rather than closing it ([why](#closing-the-fleet-account-instead)).
@@ -236,7 +236,7 @@ if aws s3api head-bucket --bucket "iot-fleet-cloudtrail-$ACCT" 2>/dev/null; then
 fi
 ```
 
-The SNS email subscriptions go with the topics. In situation B, the fleet's service control policy lets only an `AdministratorAccess` session make these deletions, so do them with a TEAM request (or before Step 5.4).
+The SNS email subscriptions go with the topics. In situation B, the fleet's service control policy lets only an `AdministratorAccess` session make these deletions, so do them in an `AdministratorAccess` session.
 
 ### 10. Check nothing is left
 
@@ -248,10 +248,10 @@ Situation A only. Once the fleet's resources are gone, the old account holds Ide
 
 1. **Old permission sets.** If an earlier version of Step 3.10 created `IoTFleetReadOnly` and `IoTFleetBreakGlass`, go to **AWS accounts**, select this account, and remove their assignments. Then delete both sets under **Permission sets**. `workstation/setup-org.sh` creates them again, on the fleet account.
 2. **Keep or reset Identity Center.** Keeping it is simplest: users, MFA devices, groups and the access portal URL all stay. To reset it completely, delete the IAM Identity Center configuration (in its **Settings**). That deletes every user, group, permission set and assignment, and a new instance gets a new access portal URL. You then redo [Part 2](FIRST-TIME-SETUP.md#part-2-aws-console-setup-by-hand) from the start, signed in as root.
-3. **`AdministratorAccess` on this account.** The old setup assigned it here, which TEAM can't work with (it can't manage a permission set provisioned to the management account). Don't remove it yet: create `IoTFleetOrgAdministrator`, assign it to `IoTFleetOrgAdmins` on this account (Steps 2.7 and 2.8), and sign in with it. Only then remove the `AdministratorAccess` assignment here. If you remove it first, only the root user can get back in.
+3. **`AdministratorAccess` on this account.** The old setup assigned it here, which the current design avoids: the management account uses its own `IoTFleetOrgAdministrator` set. Don't remove it yet: create `IoTFleetOrgAdministrator`, assign it to `IoTFleetOrgAdmins` on this account (Steps 2.7 and 2.8), and sign in with it. Only then remove the `AdministratorAccess` assignment here. If you remove it first, only the root user can get back in.
 4. **IAM users and access keys.** Check **IAM → Users** for users or access keys made along the way, and delete what isn't needed. The project uses none.
 
-Then continue with Part 2: create the Organization if there isn't one, then the fleet and TEAM member accounts.
+Then continue with Part 2: create the Organization if there isn't one, then the fleet member account.
 
 ## Organization-level resources
 
@@ -265,7 +265,7 @@ Situation B, and only to remove these for good. Use the `fleet-org` profile (the
 | Permission sets `IoTFleetReadOnly`, `IoTFleetBreakGlass` | **IAM Identity Center → AWS accounts →** the fleet account: remove their assignments. Then delete the sets |
 | CloudTrail trusted access | only if nothing else uses it: **Organizations → Services → CloudTrail → Disable trusted access** |
 
-**TEAM account.** Follow TEAM's [uninstall guide](https://aws-samples.github.io/iam-identity-center-team/docs/deployment/uninstall.html): it runs `deployment/destroy.sh`, removes the TEAM application from Identity Center, and leaves the versioned Amplify bucket for you to empty and delete. The guide says it leaves the delegated administrator configuration in place. Deregister the TEAM account yourself (Identity Center, CloudTrail Lake, account management) from the management account, and delete the CloudTrail Lake organization event data store in the TEAM account. An event data store bills for the data it keeps, and it has termination protection that must be turned off before you can delete it.
+**TEAM account (only if an earlier version of this project deployed it).** Follow TEAM's [uninstall guide](https://aws-samples.github.io/iam-identity-center-team/docs/deployment/uninstall.html): it runs `deployment/destroy.sh`, removes the TEAM application from Identity Center, and leaves the versioned Amplify bucket for you to empty and delete. The guide says it leaves the delegated administrator configuration in place. Deregister the TEAM account yourself (Identity Center, CloudTrail Lake, account management) from the management account, and delete the CloudTrail Lake organization event data store in the TEAM account. An event data store bills for the data it keeps, and it has termination protection that must be turned off before you can delete it.
 
 ## Closing the fleet account instead
 

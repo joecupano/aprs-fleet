@@ -14,9 +14,8 @@
 #     multi-region trail that is logging; else it creates iot-fleet-account-trail
 #     (bucket iot-fleet-cloudtrail-<account>).
 #   Alerts: SNS topic iot-fleet-access-alerts (email) and EventBridge rules for
-#     AdministratorAccess or break-glass sessions in this account (whether
-#     granted through TEAM or a standing assignment), and any root user
-#     activity. Created in us-east-1 and AWS_REGION.
+#     AdministratorAccess or break-glass sessions in this account, and any root
+#     user activity. Created in us-east-1 and AWS_REGION.
 #
 # The fleet's service control policy lets only an AdministratorAccess session
 # change these rules, the topic and iot-fleet-account-trail.
@@ -51,4 +50,4 @@ require_member_account "$ACCOUNT_ID"
 ensure_trail "$TRAIL" "$TRAIL_BUCKET" "$P/trail-bucket.json"
 ensure_alerts "$email" "$A" "$P" "us-east-1 $AWS_REGION" "${KINDS[@]}"
 
-log "Done. Confirm the subscription emails. After the management station works (Step 4.6), deploy TEAM and remove the standing AdministratorAccess assignment (docs/FIRST-TIME-SETUP.md, Part 5)."
+log "Done. Confirm the subscription emails. Then continue with Step 3.11 (or Part 4)."

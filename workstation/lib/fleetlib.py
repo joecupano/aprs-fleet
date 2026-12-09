@@ -866,7 +866,7 @@ def alert_topic_policy(topic):
 #   1. only the station role may START anything on the Pis: deployments,
 #      component versions, jobs, tunnels, certificates, policy and ring changes.
 #      Break-glass actions (cancel, deactivate, close, disable) stay possible.
-#   2. only an AdministratorAccess session (granted through TEAM) may change the
+#   2. only an AdministratorAccess session may change the
 #      fleet account's trail and access alerts.
 # Every path to running code on a Pi, giving a device a working certificate, or
 # entering a tunnel. The station's own policy uses only the first eight; the
@@ -902,8 +902,8 @@ def fleet_scp():
 
 
 # EventBridge patterns for the access alerts (CloudTrail management events).
-# Sessions that alert (elevated-session): the fleet's administrator set (granted
-# through TEAM), break-glass, and the management account's own administrator set.
+# Sessions that alert (elevated-session): the fleet's administrator set,
+# break-glass, and the management account's own administrator set.
 ADMIN_SETS = ["AdministratorAccess", "IoTFleetBreakGlass", "IoTFleetOrgAdministrator"]
 
 
