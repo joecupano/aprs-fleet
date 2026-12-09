@@ -16,6 +16,8 @@ FLEET_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FLEET_STATE_DIR="${FLEET_STATE_DIR:-$FLEET_ROOT}"
 export FLEET_STATE_DIR
 FLEET_POLL_SLEEP="${FLEET_POLL_SLEEP:-10}"
+# Never open the AWS CLI pager (the "less" prompt that waits for q) in scripts.
+export AWS_PAGER=""
 # Service registry (one folder per service: service.conf, deployment template,
 # components). On the station it is $FLEET_ROOT/services; the workstation reads
 # the checkout's mgt-station/services.
