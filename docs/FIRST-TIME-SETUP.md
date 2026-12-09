@@ -413,8 +413,14 @@ Run it now, after Step 3.3 and before Step 3.5. It needs both profiles signed in
   - Re-run it after adding a service ([APP-MANAGEMENT.md](APP-MANAGEMENT.md#adding-a-service)).
 - **Asks:** nothing.
 - **Creates in AWS:** empty thing groups, tagged `fleet=iot-fleet`.
+- **Next:** EC2 station, Step 3.9. **On-premises (Roles Anywhere) station, skip Step 3.9 and go to Step 3.10.**
 
 ### Step 3.9: Create the management station's AWS role
+
+> **Decide first: where will the management station run?**
+>
+> - **On EC2:** do this step now.
+> - **On an on-premises VM (IAM Roles Anywhere): SKIP this step and go to Step 3.10.** The step needs the station's own CA certificate, which doesn't exist until you install the station in Part 4. **Step 4.5 runs this script for you.** Nothing is missing if you skip it now.
 
 > **Where:** workstation · **Account:** fleet · **Needs:** Step 3.8. **EC2 station: do it now. On-premises station: skip; Step 4.5 does it** · **Done when:** EC2: the script prints a reminder to attach `IoTFleetStationProfile` to the instance. On-premises: nothing to do now
 
