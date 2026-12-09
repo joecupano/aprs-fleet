@@ -33,7 +33,7 @@
 #
 #   workstation/2_configure_credentials.sh --org
 # configures a second profile, "fleet-org", for the Organization's MANAGEMENT account
-# (choose that account and AdministratorAccess in the wizard). Only workstation/setup-org.sh
+# (choose that account and the IoTFleetOrgAdministrator permission set in the wizard). Only workstation/setup-org.sh
 # uses it. Reuse the same SSO session name (fleet): one sign-in serves both profiles.
 #
 # Running on a VM, VDI, or over SSH (no local browser)?
@@ -82,6 +82,13 @@ fi
 
 aws configure list-profiles | grep -qx "$PROFILE" \
   || { echo "ERROR: profile '$PROFILE' was not created (was the SSO start URL left blank?). Re-run." >&2; exit 1; }
+
+# The CLI default region must not be empty: commands typed by hand would fail with
+# "Invalid endpoint: https://iot..amazonaws.com". The scripts use AWS_REGION from env.sh.
+if [ -z "$(aws configure get region --profile "$PROFILE" 2>/dev/null || true)" ]; then
+  aws configure set region "${AWS_REGION:-us-east-1}" --profile "$PROFILE"
+  echo "No default region was set for '$PROFILE'; set it to ${AWS_REGION:-us-east-1}."
+fi
 
 # Check it worked
 AWS_PROFILE=$PROFILE aws sts get-caller-identity

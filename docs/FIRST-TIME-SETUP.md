@@ -302,7 +302,7 @@ workstation/2_configure_credentials.sh --org    # fleet-org: the management acco
 | SSO region | the region where you enabled IAM Identity Center | shown at the top right of the IAM Identity Center console, and under **Settings** |
 | SSO registration scopes | press Enter to accept the default | none needed |
 | *(browser opens)* | sign in as your user and approve the request. Then choose the **fleet account** and `AdministratorAccess` for `fleet`, or the **management account** and `IoTFleetOrgAdministrator` for `fleet-org` | your invitation email set the password and MFA |
-| CLI default client Region | the region to deploy the fleet into, for example `us-east-1`. This is separate from the SSO region. Keep it the same as `AWS_REGION` in `workstation/env.sh` (Step 3.3, default `us-east-1`) | you choose it |
+| CLI default client Region | the region to deploy the fleet into, for example `us-east-1`. This is separate from the SSO region. Enter a region, don't leave it blank (a blank region breaks commands you type by hand: `Invalid endpoint: https://iot..amazonaws.com`). Keep it the same as `AWS_REGION` in `workstation/env.sh` (Step 3.3, default `us-east-1`) | you choose it |
 | CLI default output format | `json` | you choose it |
 
 The session lasts as long as the permission set's session duration. When a later command fails with `Token has expired`, run `aws sso login --profile fleet` (or `--profile fleet-org`).
