@@ -90,6 +90,9 @@ if [ -z "$(aws configure get region --profile "$PROFILE" 2>/dev/null || true)" ]
   echo "No default region was set for '$PROFILE'; set it to ${AWS_REGION:-us-east-1}."
 fi
 
+# No pager: commands typed by hand would otherwise stop at a ":" prompt until you press q.
+aws configure set cli_pager "" --profile "$PROFILE"
+
 # Check it worked
 AWS_PROFILE=$PROFILE aws sts get-caller-identity
 
