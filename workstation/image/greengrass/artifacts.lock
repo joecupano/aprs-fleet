@@ -1,0 +1,15 @@
+# Greengrass nucleus lite for edge images, per architecture (arm64: Pi, amd64: NUC).
+# Written by: workstation/image.sh pin-greengrass --arch ... Commit this file.
+ARM64_GREENGRASS_LITE_VERSION=2.7.0
+ARM64_GREENGRASS_LITE_PACKAGE=aws-greengrass-lite
+ARM64_GREENGRASS_LITE_DEB=aws-greengrass-lite_2.7.0_arm64.deb
+ARM64_GREENGRASS_LITE_SHA256=31b96635577297ca146b5bca2ac9f3c83e94e279f875f9fb7450d6c9662e7af0
+ARM64_GREENGRASS_LITE_URL=https://github.com/aws-greengrass/aws-greengrass-lite/releases/download/v2.7.0/aws-greengrass-lite-deb-arm64.zip
+ARM64_GREENGRASS_LITE_ZIP_SHA256=bcf9906a697bf102e22aad6fa7ea21f4e2dc8918c70012a1bbc9e1e98c5d6e35
+AMAZON_ROOT_CA1_SHA256=2c43952ee9e000ff2acc4e2ed0897c0a72ad5fa72c3d934e81741cbd54f05bd1
+AMD64_GREENGRASS_LITE_VERSION=2.7.0
+AMD64_GREENGRASS_LITE_PACKAGE=aws-greengrass-lite
+AMD64_GREENGRASS_LITE_DEB=aws-greengrass-lite_2.7.0_amd64.deb
+AMD64_GREENGRASS_LITE_SHA256=6558ec206f9877ac4903a48733252daa872f90b8afbcb09b5b2bd1bdbcfea70d
+AMD64_GREENGRASS_LITE_URL=https://github.com/aws-greengrass/aws-greengrass-lite/releases/download/v2.7.0/aws-greengrass-lite-deb-x86-64.zip
+AMD64_GREENGRASS_LITE_ZIP_SHA256=5932bcdad632b1e1bf4dab95aae766ed15f82d9acb8dcbe842fc4101fff682e6

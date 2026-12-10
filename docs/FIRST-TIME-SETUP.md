@@ -83,7 +83,7 @@ The AWS CLI is installed by a script in Step 3.1. Do not use the Ubuntu `awscli`
 Clone the repository on the workstation. This clone is **the workstation's clone**; the management station gets its own in Step 4.2. Everything you run on the workstation is in `workstation/`; the management station never runs or installs those files.
 
 ```bash
-git clone <repo-url> aprs-fleet && cd aprs-fleet
+git clone https://github.com/joecupano/aprs-fleet aprs-fleet && cd aprs-fleet
 tests/run.sh                     # all local checks; no AWS, network or device needed
 ```
 
@@ -490,7 +490,7 @@ You set up the management station from the workstation over SSH.
 
 > **Where:** management station · **Needs:** Step 4.1 · **Done when:** `cd aprs-fleet` works on the management station
 
-**Get this repository** onto the management station (`git clone <repo-url> aprs-fleet`, then `cd aprs-fleet`). Every later command on the management station runs from this clone. Install nothing else by hand: `install.sh` (Step 4.4) installs AWS CLI v2 and the other tools. Don't run the scripts in `workstation/` here.
+**Get this repository** onto the management station (`git clone https://github.com/joecupano/aprs-fleet aprs-fleet`, then `cd aprs-fleet`). Every later command on the management station runs from this clone. Install nothing else by hand: `install.sh` (Step 4.4) installs AWS CLI v2 and the other tools. Don't run the scripts in `workstation/` here.
 
 ### Step 4.3: Create `station.env`
 

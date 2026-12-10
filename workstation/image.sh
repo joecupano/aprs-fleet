@@ -146,9 +146,9 @@ cmd_pin_base() {
   local file dir; file="$(basename "$url")"; dir="${url%/*}"
   case "$plat" in
     rpi) [[ "$file" =~ ^ubuntu-24\.04(\.[0-9]+)?-preinstalled-server-arm64\+raspi\.img\.xz$ ]] \
-           || die "rpi needs the Ubuntu 24.04 preinstalled server image for Raspberry Pi (ubuntu-24.04.N-preinstalled-server-arm64+raspi.img.xz)" ;;
+           || die "rpi needs the Ubuntu 24.04 preinstalled server image for Raspberry Pi (for example ubuntu-24.04.5-preinstalled-server-arm64+raspi.img.xz)" ;;
     nuc) [[ "$file" =~ ^(noble|ubuntu-24\.04)-server-cloudimg-amd64\.img$ ]] \
-           || die "nuc needs the Ubuntu 24.04 amd64 server cloud image (noble-server-cloudimg-amd64.img)" ;;
+           || die "nuc needs the Ubuntu 24.04 amd64 server cloud image (ubuntu-24.04-server-cloudimg-amd64.img)" ;;
   esac
   local kr; kr="$(base_keyring "$plat")"; [ -s "$kr" ] || die "Ubuntu keyring $kr missing (sudo apt install ubuntu-keyring ubuntu-cloudimage-keyring)"
   install -d -m 0700 "$BASE_CACHE"

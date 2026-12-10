@@ -1,0 +1,12 @@
+# Ubuntu 24.04 base images for edge images (workstation/image/build-image.sh).
+# Written by: workstation/image.sh pin-base <rpi|nuc> <url> <sha256>. Commit this file.
+RPI_BASE_URL=https://cdimage.ubuntu.com/releases/24.04/release/ubuntu-24.04.5-preinstalled-server-arm64+raspi.img.xz
+RPI_BASE_FILE=ubuntu-24.04.5-preinstalled-server-arm64+raspi.img.xz
+RPI_BASE_SHA256=b23371a5c8d02f612c26e7c18cacb81c5a48f968c7c66a2645391320aa94351e
+RPI_BASE_SIGNED_BY=3B4FE6ACC0B21F32
+RPI_BASE_PINNED=2026-12-10 by joe
+NUC_BASE_URL=https://cloud-images.ubuntu.com/releases/noble/release-20261017/ubuntu-24.04-server-cloudimg-amd64.img
+NUC_BASE_FILE=ubuntu-24.04-server-cloudimg-amd64.img
+NUC_BASE_SHA256=04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94
+NUC_BASE_SIGNED_BY=1A5D6C4C7DB87C81
+NUC_BASE_PINNED=2026-12-10 by joe

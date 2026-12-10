@@ -79,7 +79,7 @@ Edge devices never start an update and never fetch a package. They have no packa
 
 | Change | How |
 |---|---|
-| **Packages**: OS, libraries, programs; added, upgraded or removed | a **change set** built on the workstation: `workstation/hostupdate.sh build --snapshot <YYYYMMDDTHHMMSSZ> [--add PKG]... [--remove PKG]...` writes `changes-aarch64.zip` and `changes-x86_64.zip` into the component: the `.deb` files to add or upgrade, and the names of the packages to remove. Bump the component version, publish a Base release |
+| **Packages**: OS, libraries, programs; added, upgraded or removed | a **change set** built on the workstation: `workstation/hostupdate.sh build --snapshot 20261208T000000Z [--add PKG]... [--remove PKG]...` writes `changes-aarch64.zip` and `changes-x86_64.zip` into the component: the `.deb` files to add or upgrade, and the names of the packages to remove. Bump the component version, publish a Base release |
 | **The host baseline**: netplan, udev/modprobe, firewall, sshd, the first-boot, jobs and rotation agents, the list of packages the baseline requires and purges | edit `edge/host-prep.sh` (bump `HOST_PREP_VERSION`), copy it into the component (`cp edge/host-prep.sh mgt-station/services/base/components/com.ne2z.platform.HostUpdate/`), bump the component version, publish a Base release. A package the baseline newly requires must also be added by a change set |
 | **Greengrass nucleus lite** | pin the new `.deb` on the workstation (`workstation/image.sh pin-greengrass`), run `workstation/image.sh hostupdate-artifact`, bump the component version, publish a Base release. Nucleus lite cannot replace itself during a deployment, so the package is staged and installed at the next reboot |
 

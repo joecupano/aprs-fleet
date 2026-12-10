@@ -124,7 +124,7 @@ ssh <you>@<management-station>
 ### Step 4.2: Get the code (management station)
 
 ```bash
-git clone <repo-url> aprs-fleet && cd aprs-fleet
+git clone https://github.com/joecupano/aprs-fleet aprs-fleet && cd aprs-fleet
 ```
 
 Don't install compilers or `-dev` packages on the management station, and don't run anything in `workstation/` there. `install.sh` installs AWS CLI v2, and `localproxy` and `aws_signing_helper` from `mgt-station/bin/`.
@@ -195,11 +195,16 @@ Everything here runs on the workstation. The management station builds nothing: 
 
 ### Step 6.1: Pin the base images and Greengrass (once per version)
 
+The repository already pins the releases below (checked 2026-12-10). You can skip to Step 6.2 unless you want newer ones.
+
 ```bash
-workstation/image.sh pin-base rpi <ubuntu-24.04.N-preinstalled-server-arm64+raspi.img.xz URL> <sha256>
-workstation/image.sh pin-base nuc <noble-server-cloudimg-amd64.img URL> <sha256>
-workstation/image.sh pin-greengrass --arch arm64 <version> <deb-url> <sha256>
-workstation/image.sh pin-greengrass --arch amd64 <version> <deb-url> <sha256>
+# Raspberry Pi: Ubuntu 24.04.5 preinstalled server image (Pi 4 and Pi 5)
+workstation/image.sh pin-base rpi https://cdimage.ubuntu.com/releases/24.04/release/ubuntu-24.04.5-preinstalled-server-arm64+raspi.img.xz b23371a5c8d02f612c26e7c18cacb81c5a48f968c7c66a2645391320aa94351e
+# NUC: Ubuntu 24.04 server cloud image, release 20261017
+workstation/image.sh pin-base nuc https://cloud-images.ubuntu.com/releases/noble/release-20261017/ubuntu-24.04-server-cloudimg-amd64.img 04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94
+# Greengrass nucleus lite 2.7.0, one release .zip per architecture (arm64: Pi, amd64: NUC)
+workstation/image.sh pin-greengrass --arch arm64 2.7.0 https://github.com/aws-greengrass/aws-greengrass-lite/releases/download/v2.7.0/aws-greengrass-lite-deb-arm64.zip bcf9906a697bf102e22aad6fa7ea21f4e2dc8918c70012a1bbc9e1e98c5d6e35
+workstation/image.sh pin-greengrass --arch amd64 2.7.0 https://github.com/aws-greengrass/aws-greengrass-lite/releases/download/v2.7.0/aws-greengrass-lite-deb-x86-64.zip 5932bcdad632b1e1bf4dab95aae766ed15f82d9acb8dcbe842fc4101fff682e6
 workstation/image.sh hostupdate-artifact               # the same nucleus lite pins, for host updates (HostUpdate component)
 git add workstation/image/base-images.lock workstation/image/greengrass/artifacts.lock mgt-station/services/base/components/com.ne2z.platform.HostUpdate/nucleus-*.zip && git commit -m "Pin edge image inputs"
 ```
@@ -230,7 +235,7 @@ The images are written to `build/image/edge-<platform>-<date>-<baseline>.img.xz`
 workstation/hostupdate.sh states add arm64 build/image/edge-rpi-<date>-<baseline>.dpkg-status
 workstation/hostupdate.sh states add amd64 build/image/edge-nuc-<date>-<baseline>.dpkg-status
 workstation/image.sh hostupdate-artifact                         # nucleus lite, from the Greengrass pin
-workstation/hostupdate.sh build --snapshot <YYYYMMDDTHHMMSSZ>    # first change set: updates since the images were built
+workstation/hostupdate.sh build --snapshot 20261208T000000Z       # first change set: updates since the images were built
 git add mgt-station/services/base/components/com.ne2z.platform.HostUpdate && git commit -m "HostUpdate artifacts"
 ```
 

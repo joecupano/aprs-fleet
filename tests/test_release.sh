@@ -347,10 +347,11 @@ test_publish_only_the_fleets_own_components() {
   assert_contains "$OUT" "only the fleet's own components are published"
   run_fail "$R" publish com.ne2z.adsb.Decoder 1.0.0
   assert_contains "$OUT" "unknown component"
-  # HostUpdate ships the nucleus package per architecture, built on the workstation
+  # HostUpdate ships artifacts built on the workstation (the nucleus package and the change
+  # sets): publishing refuses while any the recipe references is missing
   write_base_manifest b1 2.12.0
   run_fail "$R" publish-release base b1
-  assert_contains "$OUT" "nucleus-aarch64.zip referenced by recipe is missing"
+  assert_contains "$OUT" "referenced by recipe is missing"
   assert_no_aws
 }
 
