@@ -78,7 +78,7 @@ flowchart LR
 
 | I want to… | Read |
 |---|---|
-| Set everything up for the first time, step by step (Step 1.1 to 5.4): my workstation, the AWS console, the AWS resources and the management station | [docs/FIRST-TIME-SETUP.md](docs/FIRST-TIME-SETUP.md) |
+| Set everything up for the first time, step by step (Step 1.1 to 5.2): my workstation, the AWS console, the AWS resources and the management station | [docs/FIRST-TIME-SETUP.md](docs/FIRST-TIME-SETUP.md) |
 | Get just the setup steps for the workstation, the management station and the device images, without the explanations | [docs/QUICK-START.md](docs/QUICK-START.md) |
 | Understand the security model: keys, certificates, AWS roles and who trusts whom | [docs/SECURITY-MODEL.md](docs/SECURITY-MODEL.md) |
 | See exactly how the project uses PKI: CAs, certificate profiles, trust anchors, enrollment binding, renewal and revocation (for readers who know PKI) | [docs/CREDENTIAL.md](docs/CREDENTIAL.md) |
@@ -87,6 +87,7 @@ flowchart LR
 | Release a service's software with Greengrass, add a service, change settings, roll back | [docs/APP-MANAGEMENT.md](docs/APP-MANAGEMENT.md) |
 | Write a new service: the device baseline contract, building artifacts, naming, using USB, Bluetooth and WiFi without root | [docs/SERVICE-AUTHORING.md](docs/SERVICE-AUTHORING.md) |
 | Change the code and test it | [docs/TESTING.md](docs/TESTING.md) |
+| Add a workstation or another administrator to an existing deployment, or replace a workstation | [docs/ADD-WORKSTATION.md](docs/ADD-WORKSTATION.md) |
 | Wipe a lab installation (AWS, workstation, management station, devices) to start again from scratch | [docs/LAB-SETUP.md](docs/LAB-SETUP.md) |
 | Look up the AWS documentation behind each service the project uses | [docs/AWS-REFERENCES.md](docs/AWS-REFERENCES.md) |
 | Fix an error during setup | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |

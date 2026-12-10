@@ -200,7 +200,7 @@ sudo usermod -aG iot-management alice          # add: alice logs out and back in
 sudo gpasswd -d alice iot-management           # remove: takes effect immediately
 ```
 
-Removing someone is one step. Nothing on the devices changes, because people never hold device keys, and `iotctl` uses the station's own AWS role, not theirs.
+A new administrator also needs their own workstation, if they build images or run AWS changes: [ADD-WORKSTATION.md](ADD-WORKSTATION.md). Removing someone is one step. Nothing on the devices changes, because people never hold device keys, and `iotctl` uses the station's own AWS role, not theirs.
 
 **AWS console access** is separate, and managed in IAM Identity Center by group membership: `IoTFleetOperators` (read-only) and `IoTFleetBreakGlass` (emergency stop only). Members of `IoTFleetAdmins` hold `AdministratorAccess` on the fleet account, and every session sends an alert ([FIRST-TIME-SETUP.md, Part 5](FIRST-TIME-SETUP.md#part-5-track-administrator-access)). Even then, the fleet's service control policy keeps deployments, device certificates and tunnels to the management station. Every group-membership change sends an alert email.
 

@@ -18,6 +18,8 @@ When you finish, continue with [What next](#what-next).
 
 **Script file names are not step numbers.** The AWS scripts are named `1_…sh` to `9_…sh`, and `workstation/setup-org.sh` has no number. Part 3 gives each one a step number; the table in Part 3 maps them.
 
+Setting up a further workstation for a deployment that already exists? Use [ADD-WORKSTATION.md](ADD-WORKSTATION.md) instead of this guide.
+
 Related documents: [SECURITY-MODEL.md](SECURITY-MODEL.md) explains the keys, roles and trust (read it before Part 3 if you want the reasoning), and [TROUBLESHOOTING.md](TROUBLESHOOTING.md) lists errors and fixes.
 
 ## The three machines
