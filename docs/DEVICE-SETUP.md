@@ -46,12 +46,12 @@ See [Who proves what, and how](SECURITY-MODEL.md#who-proves-what-and-how) for ho
 In the workstation's clone. Pinning is done once per version and committed, so every image built from that commit uses exactly those inputs:
 
 ```bash
-# Ubuntu 24.04 base images (URL and sha256 from the release's SHA256SUMS)
+# Ubuntu 24.04 base images (URL and sha256 from the release's SHA256SUMS: see "Where to find the values" below)
 workstation/image.sh pin-base rpi https://cdimage.ubuntu.com/releases/24.04/release/ubuntu-24.04.N-preinstalled-server-arm64+raspi.img.xz <sha256>
 workstation/image.sh pin-base nuc https://cloud-images.ubuntu.com/releases/noble/release-YYYYMMDD/noble-server-cloudimg-amd64.img <sha256>
-# Greengrass nucleus lite, per architecture (sha256 from the release page)
-workstation/image.sh pin-greengrass --arch arm64 2.2.0 <arm64-deb-url> <sha256>
-workstation/image.sh pin-greengrass --arch amd64 2.2.0 <amd64-deb-url> <sha256>
+# Greengrass nucleus lite, per architecture (the release's .zip for that architecture, and that zip's sha256)
+workstation/image.sh pin-greengrass --arch arm64 <version> <arm64-zip-url> <sha256>
+workstation/image.sh pin-greengrass --arch amd64 <version> <amd64-zip-url> <sha256>
 workstation/image.sh hostupdate-artifact               # the same nucleus lite pins, for host updates (HostUpdate component)
 git add workstation/image/base-images.lock workstation/image/greengrass/artifacts.lock mgt-station/services/base/components/com.ne2z.platform.HostUpdate/nucleus-*.zip && git commit -m "Pin edge image inputs"
 
@@ -60,8 +60,13 @@ workstation/image.sh bundle --platform rpi --station <you>@<management-station> 
 workstation/image.sh bundle --platform nuc --station <you>@<management-station>   # writes edge-image-bundle-nuc.tar
 ```
 
+- **Where to find the values.** The commands above are templates: replace every `<…>`, `N` and `YYYYMMDD`, and don't type the angle brackets. You only pin the platform you are building for (`rpi` and `arm64`, or `nuc` and `amd64`).
+  - **Pi base image:** open `https://cdimage.ubuntu.com/releases/24.04/release/SHA256SUMS`, take the line for the highest `ubuntu-24.04.N-preinstalled-server-arm64+raspi.img.xz` (the first column is the sha256; ignore the `*` before the name), and use `N` from that file name.
+  - **NUC base image:** open `https://cloud-images.ubuntu.com/releases/noble/`, choose the newest `release-YYYYMMDD` folder, and take the `noble-server-cloudimg-amd64.img` line from its `SHA256SUMS`.
+  - **Greengrass nucleus lite:** the releases are at `https://github.com/aws-greengrass/aws-greengrass-lite/releases`. Use the version number of the latest release (without the `v`), and for each architecture the asset `aws-greengrass-lite-deb-arm64.zip` or `aws-greengrass-lite-deb-x86-64.zip` (right-click → copy link). The sha256 is the **digest** GitHub shows next to the asset. `pin-greengrass` checks it, unpacks the one `.deb` inside and records both hashes in the lock. It also accepts a direct `.deb` URL.
+  - You don't have to trust the numbers you copy: `pin-base` checks the sha256 against Ubuntu's signed `SHA256SUMS`, and every pin refuses a download that doesn't match.
 - **`pin-base`** downloads the release's `SHA256SUMS` and its signature `SHA256SUMS.gpg`, verifies the signature with Ubuntu's own keyring (`ubuntu-archive-keyring` for cdimage.ubuntu.com, `ubuntu-cloudimage-keyring` for cloud-images.ubuntu.com), checks that the signed list holds the sha256 you gave, then downloads the image and checks it. It writes `workstation/image/base-images.lock`. The Pi image (`preinstalled-server-arm64+raspi`) boots both Pi 4 and Pi 5. The NUC image is Ubuntu's amd64 server cloud image; the baseline adds the generic kernel, firmware and microcode for real hardware.
-- **`pin-greengrass`** downloads the nucleus lite `.deb` for one architecture, checks it against the release page's SHA-256 and its `Architecture` field, checks Amazon Root CA 1, and writes `workstation/image/greengrass/artifacts.lock` (pinning one architecture keeps the other's pin). The downloads are cached under `build/` and not committed; on another clone they are downloaded again and checked against the locks.
+- **`pin-greengrass`** downloads the nucleus lite release for one architecture (a `.zip` holding one `.deb`, or the `.deb` itself), checks it against the release's SHA-256, checks that the package is for that architecture (its `Architecture` field, or, for a package labelled `all`, the machine type of every binary inside), checks Amazon Root CA 1, and writes `workstation/image/greengrass/artifacts.lock` (pinning one architecture keeps the other's pin). The downloads are cached under `build/` and not committed; on another clone they are downloaded again and checked against the locks.
 - **`hostupdate-artifact`** packs the same pinned `.deb` per architecture into `nucleus-aarch64.zip` and `nucleus-x86_64.zip` in the HostUpdate component, so enrolled devices get that nucleus lite through a Base release. Re-run it, and bump the component's version, whenever you pin a new Greengrass version.
 - **`bundle`** copies the management station's public files from `/etc/iot-fleet/public/` with `scp`, checks them, and packs the platform's bundle: this clone's `host-prep.sh` (the device baseline), the station's `station.conf`, CA certificate and SSH public key, and that architecture's pinned Greengrass files. It contains **no secrets**.
 - **Same baseline as the station.** The management station also publishes the SHA-256 of its `host-prep.sh`. `bundle` refuses to continue if this clone's copy differs, because new devices would then start on a different baseline from the one the Base release's HostUpdate component maintains. Check out the commit the station runs, or update the station first. `--allow-baseline-mismatch` overrides the check; such devices converge on the Base release's baseline once enrolled.

@@ -10,10 +10,13 @@
 #       Ubuntu's keyring (cdimage: ubuntu-archive-keyring, cloud images:
 #       ubuntu-cloudimage-keyring), checks the given sha256 is the signed one,
 #       then downloads and checks the image. Writes workstation/image/base-images.lock.
-#   workstation/image.sh pin-greengrass --arch <arm64|amd64> <version> <deb-url> <sha256> [--package NAME]
+#   workstation/image.sh pin-greengrass --arch <arm64|amd64> <version> <deb-or-zip-url> <sha256> [--package NAME]
 #       Pin ONE explicit Greengrass nucleus lite .deb for one architecture:
 #       checked against the sha256 published with that release and its
-#       Architecture field, plus the Amazon Root CA 1 fingerprint. Writes
+#       architecture (the Architecture field, or the ELF binaries inside when
+#       the package is labelled "all"), plus the Amazon Root CA 1 fingerprint. The URL may
+#       be the .deb itself or the release's .zip (aws-greengrass-lite-deb-<arch>.zip,
+#       which holds one .deb); the sha256 is then the zip's. Writes
 #       workstation/image/greengrass/artifacts.lock (the other arch's pin is kept).
 #   workstation/image.sh bundle --platform <rpi|nuc> --station <user@host> [--out FILE] [--allow-baseline-mismatch]
 #   workstation/image.sh bundle --platform <rpi|nuc> --from <dir> [--out FILE] [--allow-baseline-mismatch]
@@ -82,6 +85,52 @@ fetch_checked() {   # fetch_checked <url> <sha256> <out>
   mv -f "$3.new" "$3"
 }
 deb_arch() { dpkg-deb -f "$1" Architecture 2>/dev/null || true; }
+# deb_matches_arch <deb> <arm64|amd64>: the Architecture field says so; or, for a package
+# labelled "all" (Greengrass lite 2.7.0 labels both architectures that way), every ELF
+# binary inside is built for that architecture (and there is at least one).
+deb_matches_arch() {
+  local label; label="$(deb_arch "$1")"
+  [ "$label" = "$2" ] && return 0
+  [ "$label" = all ] || return 1
+  local d; d="$(mktemp -d)"
+  dpkg-deb -x "$1" "$d" 2>/dev/null || { rm -rf "$d"; return 1; }
+  python3 -I - "$d" "$2" <<'PY'
+import os, struct, sys
+root, arch = sys.argv[1:3]
+want = {"arm64": 183, "amd64": 62}[arch]    # ELF e_machine: AArch64, x86-64
+seen = 0
+for dp, _, names in os.walk(root):
+    for n in names:
+        p = os.path.join(dp, n)
+        if os.path.islink(p) or not os.path.isfile(p):
+            continue
+        with open(p, "rb") as f:
+            h = f.read(20)
+        if h[:4] == b"\x7fELF":
+            seen += 1
+            if struct.unpack("<H", h[18:20])[0] != want:
+                sys.exit(1)
+sys.exit(0 if seen else 1)
+PY
+  local rc=$?; rm -rf "$d"; return $rc
+}
+# fetch_gg_deb <url> <download-sha256> <out.deb>: a .deb, or the one .deb inside a release .zip
+fetch_gg_deb() {
+  if [[ "$1" != *.zip ]]; then fetch_checked "$1" "$2" "$3"; return; fi
+  local z; z="$(mktemp)"
+  fetch_checked "$1" "$2" "$z"
+  python3 -I - "$z" "$3.new" <<'PY' || { rm -f "$z" "$3.new"; die "$(basename "$1") must hold exactly one .deb"; }
+import sys, zipfile
+src, out = sys.argv[1:3]
+zf = zipfile.ZipFile(src)
+debs = [i for i in zf.infolist() if i.filename.endswith(".deb")]
+if len(debs) != 1:
+    sys.exit(1)
+with open(out, "wb") as f:
+    f.write(zf.read(debs[0]))
+PY
+  rm -f "$z"; mv -f "$3.new" "$3"
+}
 
 # ---------------------------------------------------------------- base images
 base_keyring() {
@@ -129,13 +178,15 @@ cmd_pin_gg() {
   [ "${1:-}" = "--package" ] && pkg="${2:-}"
   [[ "$arch" =~ ^(arm64|amd64)$ ]] || die "--arch must be arm64 (Pi) or amd64 (NUC)"
   [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version must be X.Y.Z"
-  [[ "$url" =~ ^https://[A-Za-z0-9./_+-]+\.deb$ ]] || die "deb-url must be an https URL ending in .deb"
+  [[ "$url" =~ ^https://[A-Za-z0-9./_+-]+\.(deb|zip)$ ]] || die "the URL must be an https URL ending in .deb or .zip"
   [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || die "sha256 must be 64 lowercase hex characters (from the release page)"
   [[ "$pkg" =~ ^[a-z0-9][a-z0-9+.-]+$ ]] || die "invalid package name"
   install -d -m 0700 "$CACHE"
-  local deb; deb="$(basename "$url")"
-  fetch_checked "$url" "$sha" "$CACHE/$deb"
-  [ "$(deb_arch "$CACHE/$deb")" = "$arch" ] || { rm -f "$CACHE/$deb"; die "$deb is not an $arch package"; }
+  local deb zipsha="" debsha
+  if [[ "$url" == *.zip ]]; then deb="${pkg}_${ver}_${arch}.deb"; zipsha="$sha"; else deb="$(basename "$url")"; fi
+  fetch_gg_deb "$url" "$sha" "$CACHE/$deb"
+  deb_matches_arch "$CACHE/$deb" "$arch" || { rm -f "$CACHE/$deb"; die "$deb is not an $arch package"; }
+  debsha="$(sha256_file "$CACHE/$deb")"
   fetch_ca
   local A; A="$(ARCH_UC "$arch")"
   replace_keys "$LOCK" "(${A}_|AMAZON_ROOT_CA1_SHA256=)" "# Greengrass nucleus lite for edge images, per architecture (arm64: Pi, amd64: NUC).
@@ -144,8 +195,9 @@ cmd_pin_gg() {
 ${A}_GREENGRASS_LITE_VERSION=$ver
 ${A}_GREENGRASS_LITE_PACKAGE=$pkg
 ${A}_GREENGRASS_LITE_DEB=$deb
-${A}_GREENGRASS_LITE_SHA256=$sha
-${A}_GREENGRASS_LITE_URL=$url"
+${A}_GREENGRASS_LITE_SHA256=$debsha
+${A}_GREENGRASS_LITE_URL=$url${zipsha:+
+${A}_GREENGRASS_LITE_ZIP_SHA256=$zipsha}"
   cat "$LOCK"
   log "Pinned Greengrass nucleus lite $ver for $arch. Commit ${LOCK#"$FLEET_ROOT"/}."
 }
@@ -155,15 +207,18 @@ greengrass_files() {
   local A; A="$(ARCH_UC "$1")"
   [ -s "$LOCK" ] && [ -n "$(lock_val "${A}_GREENGRASS_LITE_DEB")" ] \
     || die "pin Greengrass nucleus lite for $1 first: workstation/image.sh pin-greengrass --arch $1 ..."
-  local deb sha url
+  local deb sha url zipsha dlsha
   deb="$(lock_val "${A}_GREENGRASS_LITE_DEB")"; sha="$(lock_val "${A}_GREENGRASS_LITE_SHA256")"; url="$(lock_val "${A}_GREENGRASS_LITE_URL")"
-  [[ "$deb" =~ ^[A-Za-z0-9._+-]+\.deb$ && "$sha" =~ ^[0-9a-f]{64}$ && "$url" =~ ^https://[A-Za-z0-9./_+-]+\.deb$ ]] \
+  zipsha="$(lock_val "${A}_GREENGRASS_LITE_ZIP_SHA256")"
+  [[ "$url" == *.zip ]] && dlsha="$zipsha" || dlsha="$sha"
+  [[ "$deb" =~ ^[A-Za-z0-9._+-]+\.deb$ && "$sha" =~ ^[0-9a-f]{64}$ && "$dlsha" =~ ^[0-9a-f]{64}$ && "$url" =~ ^https://[A-Za-z0-9./_+-]+\.(deb|zip)$ ]] \
     || die "$LOCK is incomplete for $1: pin again with workstation/image.sh pin-greengrass --arch $1"
   install -d -m 0700 "$CACHE"
   if [ ! -f "$CACHE/$deb" ] || [ "$(sha256_file "$CACHE/$deb")" != "$sha" ]; then
-    log "downloading $deb"; fetch_checked "$url" "$sha" "$CACHE/$deb"
+    log "downloading $deb"; fetch_gg_deb "$url" "$dlsha" "$CACHE/$deb"
+    [ "$(sha256_file "$CACHE/$deb")" = "$sha" ] || { rm -f "$CACHE/$deb"; die "$deb does not match the sha256 in $LOCK"; }
   fi
-  [ "$(deb_arch "$CACHE/$deb")" = "$1" ] || die "$deb is not an $1 package"
+  deb_matches_arch "$CACHE/$deb" "$1" || die "$deb is not an $1 package"
   if [ ! -f "$CACHE/AmazonRootCA1.pem" ] || [ "$(sha256_file "$CACHE/AmazonRootCA1.pem")" != "$(lock_val AMAZON_ROOT_CA1_SHA256)" ]; then
     fetch_ca
     [ "$(sha256_file "$CACHE/AmazonRootCA1.pem")" = "$(lock_val AMAZON_ROOT_CA1_SHA256)" ] || die "AmazonRootCA1.pem does not match $LOCK"
