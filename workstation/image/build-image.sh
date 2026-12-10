@@ -56,11 +56,14 @@ P="$(tr a-z A-Z <<<"$plat")"
 [ -f "$bundle" ] || die "--bundle <edge-image-bundle-$plat.tar from workstation/image.sh bundle> is required"
 
 TMPD="$(mktemp -d)"
-MNT="" LOOP=""
+MNT="" LOOP="" RAW="" PART=""
 cleanup() {
   if [ -n "$MNT" ] && mountpoint -q "$MNT" 2>/dev/null; then umount -R "$MNT" || umount -lR "$MNT" || true; fi
   if [ -n "$LOOP" ]; then losetup -d "$LOOP" 2>/dev/null || true; fi
   rm -rf "$TMPD"
+  # a failed or interrupted build must not leave multi-GB partial files behind
+  [ -z "$RAW" ] || rm -f "$RAW"
+  [ -z "$PART" ] || rm -f "$PART"
 }
 trap cleanup EXIT
 
@@ -205,6 +208,7 @@ sync; umount -R "$MNT"; MNT=""
 losetup -d "$LOOP"; LOOP=""
 
 log "compressing"
+PART="$out/$IMG_NAME.img.xz.part"
 xz -T0 -6 -c "$RAW" > "$out/$IMG_NAME.img.xz.part" && mv -f "$out/$IMG_NAME.img.xz.part" "$out/$IMG_NAME.img.xz"
 rm -f "$RAW"
 echo "IMAGE_SHA256=$(sha256_file "$out/$IMG_NAME.img.xz")  $IMG_NAME.img.xz" >> "$MANIFEST"
