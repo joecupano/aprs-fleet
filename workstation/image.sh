@@ -303,7 +303,11 @@ cmd_bundle() {
   if [ -n "$station" ]; then
     local srcs=(); for f in "${PUBLIC_FILES[@]}"; do srcs+=("$station:$PUBLIC_DIR/$f"); done
     log "fetching the management station's public identity from $station:$PUBLIC_DIR"
-    scp -q "${srcs[@]}" "$t/station/" || die "could not copy $PUBLIC_DIR from $station (is the station installed, and can you ssh to it?)"
+    # one SSH login for all the files: scp opens a new connection per remote source otherwise
+    local cm=(-o ControlMaster=auto -o "ControlPath=$t/cm-%C" -o ControlPersist=30)
+    scp -q "${cm[@]}" "${srcs[@]}" "$t/station/" \
+      || { ssh "${cm[@]}" -O exit "$station" 2>/dev/null; die "could not copy $PUBLIC_DIR from $station (is the station installed, and can you ssh to it?)"; }
+    ssh "${cm[@]}" -O exit "$station" 2>/dev/null || true
   else
     for f in "${PUBLIC_FILES[@]}"; do [ ! -f "$from/$f" ] || cp "$from/$f" "$t/station/"; done
   fi

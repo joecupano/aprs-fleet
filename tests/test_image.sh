@@ -24,10 +24,15 @@ EOF
   # scp -q host:/path ... dir: copy from $T/remote/path
   cat > "$T/bin/scp" <<'EOF'
 #!/bin/bash
-args=(); for a in "$@"; do [ "$a" = -q ] || args+=("$a"); done
+args=(); skip=0
+for a in "$@"; do
+  if [ "$skip" = 1 ]; then skip=0; continue; fi
+  case "$a" in -q) ;; -o) skip=1 ;; *) args+=("$a") ;; esac
+done
 dest="${args[-1]}"; unset 'args[-1]'
 for s in "${args[@]}"; do echo "scp $s" >> "$T/scp.log"; cp "$T/remote/${s#*:}" "$dest/" || exit 1; done
 EOF
+  printf '#!/bin/bash\necho "ssh $*" >> "$T/ssh.log"\n' > "$T/bin/ssh"   # only the "-O exit" for the shared connection
   chmod +x "$T/bin/"*; export PATH="$T/bin:$PATH" T
   mkdeb arm64; mkdeb amd64
 }
