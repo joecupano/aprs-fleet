@@ -30,6 +30,14 @@ Do the AWS part **before** you retire the old workstation if you can: it already
 
 The project's first versions (the numbered scripts up to `22_…sh`) also created fleet provisioning, claim certificate and Systems Manager resources. The steps below remove those too. Skip any command whose resource doesn't exist.
 
+**C. Replacing only the administrator workstation.** AWS and the management station stay as they are. Do:
+1. Build the new VM and follow [Part 1](FIRST-TIME-SETUP.md#part-1-the-administrator-workstation) (Steps 1.1 and 1.2; 1.3 for the image tools).
+2. [Step 3.1](FIRST-TIME-SETUP.md#step-31-install-the-aws-cli), then [Step 3.2](FIRST-TIME-SETUP.md#step-32-sign-in-from-the-workstation) twice (`fleet`, then `--org` for `fleet-org`). The same Identity Center user works, so there's nothing to create.
+3. [Step 3.3](FIRST-TIME-SETUP.md#step-33-create-workstationenvsh) with the same `AWS_REGION` as before. It only writes `workstation/env.sh`: it finds the existing resources by name.
+4. Don't re-run Steps 3.4 to 3.10: the resources exist. (Re-running them is safe if you want to check.)
+5. Give the new workstation SSH access to the management station: `ssh-copy-id <you>@<management-station>` from the new workstation. On the station, remove the old workstation's public key from `~/<you>/.ssh/authorized_keys`.
+6. Pull the same commit on the station and the workstation (`git fetch origin && git reset --hard origin/main` on each, if history was rewritten), then rebuild the images with [DEVICE-SETUP.md](DEVICE-SETUP.md). Devices already enrolled are unaffected, because their trust is in the station's CA and key, not the workstation.
+
 ## Sign in to the old account
 
 From a workstation with the AWS CLI (Step 3.1), make a profile for the account that holds the fleet's resources, and use it for everything in the next section. A separate name keeps it apart from the new `fleet` and `fleet-org` profiles:

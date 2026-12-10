@@ -65,6 +65,7 @@ Steps in this part: **1.1** check requirements and install the base tools · **1
 > **Where:** workstation · **Needs:** nothing · **Done when:** `git --version` and `python3 --version` work (the AWS CLI comes in Step 3.1)
 
 - **Operating system:** Ubuntu 24.04 (desktop, server, a VM, or WSL2 on Windows). Other recent Debian-based systems usually work, but the commands here are tested on Ubuntu 24.04.
+- **Size of a VM:** **4 GB RAM, 2 or more CPUs and a 60 GB disk** (40 GB at the very least). A workstation that only does the AWS setup runs in much less, but building device images needs about 25 GB free for one platform and 50 GB for both ([DEVICE-SETUP.md](DEVICE-SETUP.md#what-you-need)), and a failed build is expensive to find out about late. The Ubuntu Server installer's default layout (LVM) may allocate only about half the disk to `/`; after installing, check with `df -h /`, and extend it with `sudo lvextend -r -l +100%FREE /dev/ubuntu-vg/ubuntu-lv` if needed. An x86-64 host is best: it runs the Pi image's arm64 chroot through `qemu-user-static`, slowly but correctly.
 - **Network:** internet access (AWS, GitHub, Ubuntu package mirrors) and SSH access to the management station. The workstation does not need to be on the device network.
 - **A web browser** for the AWS sign-in (IAM Identity Center opens a browser page to approve the login).
 
