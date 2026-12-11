@@ -13,8 +13,25 @@ Use this document to wipe a lab or test installation and start again from [FIRST
 | Edge devices | reflashing every Pi card and NUC disk with a new image | [Edge devices](#edge-devices) |
 | AWS, fleet resources | deleting everything Steps 3.5 to 3.10 and the management station created, wherever they live | [Remove the fleet's AWS resources](#remove-the-fleets-aws-resources) |
 | AWS, Organization level | undoing `workstation/setup-org.sh` (and TEAM, if an earlier version deployed it) | [Organization-level resources](#organization-level-resources) |
+| Lab state committed in the repository | retiring the HostUpdate package states and change sets recorded from the old images | [Lab state in the repository](#lab-state-in-the-repository) |
 
 Do the AWS part **before** you retire the old workstation if you can: it already has a signed-in profile for the old account. Otherwise, configure a profile for it on the new workstation first ([Sign in to the old account](#sign-in-to-the-old-account)).
+
+## Complete lab rebuild, in order
+
+Use this checklist to tear down a lab and build it again from nothing. Each step links to the details below.
+
+1. **Keep what you need.** Download any APRS data you want from `iot-fleet-data-<account>`. Note the values you'll reuse: the fleet region, the Identity Center region, the station's address and edge networks, and `DEVICE_EXTRA_BUCKETS` from the old `/etc/iot-fleet/station.env` (the AWS-owned Greengrass bucket names you found in the lab still apply).
+2. **Stop everything that talks to AWS.** Power off every device and the old management station, so nothing re-creates what you delete.
+3. **Sign in to the fleet account** from the workstation ([Sign in to the old account](#sign-in-to-the-old-account)). In situation B, use an `AdministratorAccess` session: the fleet's service control policy blocks some deletions from anything else.
+4. **Take the inventory** ([Take an inventory first](#take-an-inventory-first)), and check that everything listed belongs to the fleet.
+5. **Remove the fleet's AWS resources**, parts 1 to 9 in order ([Remove the fleet's AWS resources](#remove-the-fleets-aws-resources)).
+6. **Check nothing is left** ([part 10](#10-check-nothing-is-left)): run the inventory again.
+7. **Organization level**, only if you're changing its design or tearing everything down ([Organization-level resources](#organization-level-resources)). Otherwise re-running `workstation/setup-org.sh` later repairs it.
+8. **Management station:** delete the old VM and its disk ([Management station](#management-station)).
+9. **Workstation:** clear its local state, or start a new VM ([Administrator workstation](#administrator-workstation)).
+10. **Repository:** retire the old images' package states and rebuild the change sets after the new images exist ([Lab state in the repository](#lab-state-in-the-repository)).
+11. **Rebuild** from [FIRST-TIME-SETUP.md](FIRST-TIME-SETUP.md) Step 3.3 (situation B) or Part 2 (situation A), then the new images and devices ([Edge devices](#edge-devices), [Then](#then)).
 
 ## Which situation you're in
 
@@ -31,6 +48,21 @@ Do the AWS part **before** you retire the old workstation if you can: it already
 The project's first versions (the numbered scripts up to `22_…sh`) also created fleet provisioning, claim certificate and Systems Manager resources. The steps below remove those too. Skip any command whose resource doesn't exist.
 
 **C. Replacing only the administrator workstation.** Nothing here needs resetting. Follow [ADD-WORKSTATION.md](ADD-WORKSTATION.md): AWS, the management station and the devices stay as they are.
+
+**D. Starting a new test run on the same setup.** Keep AWS, the management station and the workstation, and reset only the devices and what they left behind. See [Reset between test runs](#reset-between-test-runs).
+
+## Reset between test runs
+
+Situation D. Use this to put the lab devices back to a just-flashed state while keeping the AWS setup and the management station. It's much quicker than a full rebuild, and it re-tests enrollment and the first deployment. On the management station, as an `iot-management` member:
+
+1. **Stop rollouts.** Cancel any job still in progress with `iotctl device cancel <job-id>` (see [DEVICE-MANAGEMENT.md](DEVICE-MANAGEMENT.md)). Leave the ring deployments in place: a re-enrolled device joining a ring receives that ring's current deployment.
+2. **Retire each device:** `iotctl retire <thing>` to preview, then `iotctl retire <thing> --apply --confirm <thing> --skip-drain`. This revokes and detaches the device's certificate, removes it from its rings, deletes its core device record and its thing, closes its tunnels and unpins its SSH host key. Its S3 data stays. REVOKED certificates stay in AWS for audit; delete them with [part 3](#3-things-and-certificates) if you want a clean list.
+3. **Clear refused or stale enrollment requests:** `iotctl enroll queue`, and reject anything left from the old run.
+4. **Optional: return the rings to a known release.** To start from the first releases again, deploy them to each ring (`iotctl release deploy …`). A canary pass recorded for a release stays recorded; re-run `verify-canary` after the devices are back.
+5. **Optional: the device logs.** Delete the old devices' log groups ([part 8](#8-cloudwatch-log-groups)) so the new run's logs start empty.
+6. **Reflash and re-enroll.** Reflash each device with the current image ([Edge devices](#edge-devices)), write a new token, boot it and approve it again. Thing names don't change: a NUC's name comes from its hardware, and a Pi's from its serial number.
+
+The image doesn't need rebuilding unless the management station changed (a new station means new CAs and a new SSH key, so a [complete rebuild](#complete-lab-rebuild-in-order)). The HostUpdate package states stay valid as long as you flash the same image builds.
 
 ## Sign in to the old account
 
@@ -111,7 +143,13 @@ for j in $(aws iot list-jobs --query 'jobs[].jobId' --output text); do
 done
 ```
 
-Greengrass carries out each deployment as an IoT job; any left after part 1 are deleted here.
+Greengrass carries out each deployment as an IoT job in its own namespace; any left after part 1 are deleted by the second loop. `--force` also deletes jobs that are still in progress.
+
+```bash
+for j in $(aws iot list-jobs --namespace-id aws-gg-deployment --query 'jobs[].jobId' --output text 2>/dev/null); do
+  aws iot delete-job --job-id "$j" --namespace-id aws-gg-deployment --force
+done
+```
 
 ### 3. Things and certificates
 
@@ -299,6 +337,28 @@ ssh-keygen -R <management-station>
 
 `git clean -X` removes only ignored files. Committed files, including the pins `workstation/image/base-images.lock` and `workstation/image/greengrass/artifacts.lock`, stay. Delete old image files (`edge-*.img.xz`, `edge-image-bundle-*.tar`) too: they contain the old management station's CA certificate and SSH key.
 
+## Lab state in the repository
+
+Most of the lab's state lives in ignored files (`env.sh`, `build/`, `enrollments/`, …), and the workstation section removes them. HostUpdate keeps some lab state in **committed** files, because Base releases publish them:
+
+| Committed file | After a rebuild |
+|---|---|
+| `mgt-station/services/base/components/com.ne2z.platform.HostUpdate/states/<arch>/<sha>.status.xz` | the package states of the old images and old change sets. New images have new states, and no device will report the old ones again: retire them all (below) |
+| `…/com.ne2z.platform.HostUpdate/changes-aarch64.zip`, `changes-x86_64.zip` | built from the old states; rebuild them after the new images' states are recorded |
+| `…/com.ne2z.platform.HostUpdate/nucleus-aarch64.zip`, `nucleus-x86_64.zip`, `workstation/image/greengrass/artifacts.lock`, `workstation/image/base-images.lock` | version pins, not lab state. Keep them, or re-pin if you want newer versions |
+| `recipe.yaml` component versions | keep them. The new account has no components, so the versions can stay where they are |
+
+Retire the old states:
+
+```bash
+workstation/hostupdate.sh states list        # one line per state: <arm64|amd64> <sha256>
+workstation/hostupdate.sh states list | while read -r arch sha; do
+  workstation/hostupdate.sh states retire "$arch" "$sha"
+done
+```
+
+After the new images are built: record their states (`workstation/hostupdate.sh states add arm64 build/image/<rpi image>.dpkg-status`, then `amd64` with the NUC image), then run `workstation/hostupdate.sh build --snapshot <the images' snapshot>` and commit. `iotctl release publish-release base` refuses until the change sets exist.
+
 ## Management station
 
 **New VM:** follow [Part 4](FIRST-TIME-SETUP.md#part-4-the-management-station). The installer creates new CAs, a new SSH key and new enrollment state.
@@ -311,4 +371,11 @@ Every device must be reflashed with an image built from the **new** management s
 
 ## Then
 
-Start at [FIRST-TIME-SETUP.md](FIRST-TIME-SETUP.md): situation A from Part 2 (Organization and member accounts), situation B from Step 3.3. Afterwards, the [sandbox acceptance sequence](TESTING.md#sandbox-acceptance-sequence-one-pi-and-one-nuc) is a good first exercise of the new installation.
+Start at [FIRST-TIME-SETUP.md](FIRST-TIME-SETUP.md): situation A from Part 2 (Organization and member accounts), situation B from Step 3.3. When you install the new management station, put the saved `DEVICE_EXTRA_BUCKETS` back in its `station.env`.
+
+Before the first Base release:
+1. Build both images from the new station's bundle ([DEVICE-SETUP.md](DEVICE-SETUP.md)).
+2. Record their package states and build the change sets ([Lab state in the repository](#lab-state-in-the-repository)).
+3. Commit, and update the management station.
+
+Afterwards, the [sandbox acceptance sequence](TESTING.md#sandbox-acceptance-sequence-one-pi-and-one-nuc) is a good first exercise of the new installation.
